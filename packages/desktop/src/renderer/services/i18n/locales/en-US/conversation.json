@@ -484,8 +484,8 @@
       "genericError": "Voice input failed. Please try again"
     },
     "quotaApplyTitle": "Model quota is insufficient",
-    "quotaApplyBody": "The current model quota is insufficient. Please contact your department owner to request quota.",
-    "quotaApplyNoLink": "The current model quota is insufficient. Please contact your department owner to request quota.",
+    "quotaApplyBody": "Model quota is insufficient. Please request quota in Hesi Expense Management.",
+    "quotaApplyNoLink": "Model quota is insufficient. Please request quota in Hesi Expense Management.",
     "quotaApplyOk": "Apply for quota"
   },
   "sideQuestion": {
