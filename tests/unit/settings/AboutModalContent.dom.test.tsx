@@ -7,7 +7,11 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RuntimeDiagnosticItem, RuntimeDiagnosticStatus } from '@/common/adapter/ipcBridge';
+import type {
+  RuntimeDiagnosticBatchInstallResult,
+  RuntimeDiagnosticItem,
+  RuntimeDiagnosticStatus,
+} from '@/common/adapter/ipcBridge';
 
 const mocks = vi.hoisted(() => ({
   quitAndInstallMock: vi.fn(),
@@ -24,7 +28,6 @@ const mocks = vi.hoisted(() => ({
   runtimeDiagnosticsSetBootstrapMock: vi.fn(),
   runtimeDiagnosticsStatusOnMock: vi.fn(),
   runtimeLocalStatusOnMock: vi.fn(),
-  clipboardWriteTextMock: vi.fn(),
   shellOpenFileMock: vi.fn(),
 }));
 
@@ -216,12 +219,6 @@ describe('AboutModalContent update ready state', () => {
           versionOutput: 'codex 0.151.0',
         });
       }),
-    });
-    mocks.clipboardWriteTextMock.mockResolvedValue(undefined);
-    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText: mocks.clipboardWriteTextMock },
     });
   });
 
@@ -423,6 +420,162 @@ describe('AboutModalContent update ready state', () => {
     ).toBeInTheDocument();
   });
 
+  it('upgrades only eligible CLIs while excluding uv, Python, pinned, current and unavailable targets', async () => {
+    const overrides: Record<string, Partial<RuntimeDiagnosticItem>> = {
+      dws: { updateAvailable: false },
+      'googleworkspace-cli': { installable: false },
+      'noxinfluencer-cli': { status: 'unsupported' },
+      opencode: { status: 'checking' },
+      'shopify-cli': { status: 'installing' },
+    };
+    mocks.runtimeDiagnosticsProbeMock.mockResolvedValue(
+      createDiagnosticItems().map((item) =>
+        Object.assign(item, { latestVersion: '2.0.0', updateAvailable: true }, overrides[item.id])
+      )
+    );
+    render(<AboutModalContent />);
+    expandRuntimeDiagnostics();
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'settings.runtimeDiagnostics.upgradeAll' })).not.toBeDisabled()
+    );
+    const upgradeButton = screen.getByRole('button', { name: 'settings.runtimeDiagnostics.upgradeAll' });
+    fireEvent.click(upgradeButton);
+
+    await waitFor(() => {
+      expect(mocks.runtimeDiagnosticsInstallMock).toHaveBeenCalledWith({
+        ids: ['beisen-cli', 'officecli', 'ziniao-open'],
+      });
+    });
+  });
+
+  it('disables batch upgrade when no CLI has an eligible update', async () => {
+    render(<AboutModalContent />);
+    expandRuntimeDiagnostics();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'settings.runtimeDiagnostics.checkAll' })).not.toBeDisabled()
+    );
+
+    const upgradeButton = screen.getByRole('button', { name: 'settings.runtimeDiagnostics.upgradeAll' });
+    expect(upgradeButton).toBeDisabled();
+    fireEvent.click(upgradeButton);
+    expect(mocks.runtimeDiagnosticsInstallMock).not.toHaveBeenCalled();
+  });
+
+  it('disables batch actions during upgrade and merges the completed CLI versions', async () => {
+    const updates = createDiagnosticItems()
+      .filter((item) => item.id === 'beisen-cli' || item.id === 'ziniao-open')
+      .map((item) => Object.assign(item, { latestVersion: '2.0.0', updateAvailable: true }));
+    let finishInstall!: (result: RuntimeDiagnosticBatchInstallResult) => void;
+    mocks.runtimeDiagnosticsProbeMock.mockResolvedValue(updates);
+    mocks.runtimeDiagnosticsInstallMock.mockImplementation(
+      () =>
+        new Promise<RuntimeDiagnosticBatchInstallResult>((resolve) => {
+          finishInstall = resolve;
+        })
+    );
+    render(<AboutModalContent />);
+    expandRuntimeDiagnostics();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'settings.runtimeDiagnostics.upgradeAll' })).not.toBeDisabled()
+    );
+    const upgradeButton = screen.getByRole('button', { name: 'settings.runtimeDiagnostics.upgradeAll' });
+
+    fireEvent.click(upgradeButton);
+
+    expect(screen.getByRole('button', { name: 'settings.runtimeDiagnostics.upgradeAll' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'settings.runtimeDiagnostics.upgradeAll' })).toHaveClass(
+      'arco-btn-loading'
+    );
+    expect(screen.getByRole('button', { name: 'settings.runtimeDiagnostics.checkAll' })).toBeDisabled();
+    await act(async () => {
+      finishInstall({
+        failedIds: [],
+        items: updates.map((item) =>
+          Object.assign(item, {
+            versionOutput: `${item.command} 2.0.0`,
+            installedVersion: '2.0.0',
+            updateAvailable: false,
+          })
+        ),
+      });
+    });
+
+    expect(screen.getByRole('button', { name: 'settings.runtimeDiagnostics.upgradeAll' })).not.toHaveClass(
+      'arco-btn-loading'
+    );
+    expect(screen.getByRole('button', { name: 'settings.runtimeDiagnostics.upgradeAll' })).toBeDisabled();
+    expect(within(screen.getByRole('group', { name: 'Beisen CLI' })).getByText('beisen-cli 2.0.0')).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('group', { name: 'Ziniao Open' })).getByText('ziniao-cli 2.0.0')
+    ).toBeInTheDocument();
+  });
+
+  it('retains only failed CLI upgrades for retry after a partial batch failure', async () => {
+    const beisen = {
+      ...createDiagnosticItems().find((item) => item.id === 'beisen-cli')!,
+      latestVersion: '2.0.0',
+      updateAvailable: true,
+    };
+    const ziniao = {
+      ...createDiagnosticItems().find((item) => item.id === 'ziniao-open')!,
+      latestVersion: '2.0.0',
+      updateAvailable: true,
+    };
+    mocks.runtimeDiagnosticsProbeMock.mockResolvedValue([beisen, ziniao]);
+    mocks.runtimeDiagnosticsInstallMock.mockResolvedValueOnce({
+      failedIds: ['ziniao-open'],
+      items: [
+        { ...beisen, installedVersion: '2.0.0', updateAvailable: false },
+        { ...ziniao, status: 'failed', error: 'registry request timed out' },
+      ],
+    });
+    render(<AboutModalContent />);
+    expandRuntimeDiagnostics();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'settings.runtimeDiagnostics.upgradeAll' })).not.toBeDisabled()
+    );
+    const upgradeButton = screen.getByRole('button', { name: 'settings.runtimeDiagnostics.upgradeAll' });
+    fireEvent.click(upgradeButton);
+    await waitFor(() =>
+      expect(mocks.messageErrorMock).toHaveBeenCalledWith('settings.runtimeDiagnostics.repairFailed')
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'settings.runtimeDiagnostics.upgradeAll' })).not.toBeDisabled()
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'settings.runtimeDiagnostics.upgradeAll' }));
+
+    await waitFor(() => expect(mocks.runtimeDiagnosticsInstallMock).toHaveBeenLastCalledWith({ ids: ['ziniao-open'] }));
+  });
+
+  it('allows retrying the pending CLI updates after a batch transport error', async () => {
+    mocks.runtimeDiagnosticsProbeMock.mockResolvedValue(
+      createDiagnosticItems().map((item) =>
+        item.id === 'ziniao-open' ? Object.assign(item, { latestVersion: '2.0.0', updateAvailable: true }) : item
+      )
+    );
+    mocks.runtimeDiagnosticsInstallMock.mockRejectedValueOnce(new Error('IPC unavailable'));
+    render(<AboutModalContent />);
+    expandRuntimeDiagnostics();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'settings.runtimeDiagnostics.upgradeAll' })).not.toBeDisabled()
+    );
+    const upgradeButton = screen.getByRole('button', { name: 'settings.runtimeDiagnostics.upgradeAll' });
+    fireEvent.click(upgradeButton);
+    await waitFor(() =>
+      expect(mocks.messageErrorMock).toHaveBeenCalledWith('settings.runtimeDiagnostics.repairFailed')
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'settings.runtimeDiagnostics.upgradeAll' })).not.toBeDisabled()
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'settings.runtimeDiagnostics.upgradeAll' }));
+
+    await waitFor(() => expect(mocks.runtimeDiagnosticsInstallMock).toHaveBeenCalledTimes(2));
+    expect(mocks.runtimeDiagnosticsInstallMock).toHaveBeenLastCalledWith({ ids: ['ziniao-open'] });
+  });
+
   it('checks the selected CLI and displays its latest version with an upgrade badge', async () => {
     render(<AboutModalContent />);
     expandRuntimeDiagnostics();
@@ -606,19 +759,11 @@ describe('AboutModalContent update ready state', () => {
     }
   );
 
-  it('copies the runtime diagnostic summary', async () => {
+  it('removes the runtime diagnostic summary copy action', async () => {
     render(<AboutModalContent />);
     expandRuntimeDiagnostics();
+    await screen.findByRole('button', { name: 'settings.runtimeDiagnostics.checkAll' });
 
-    const copyButton = await screen.findByRole('button', { name: 'settings.runtimeDiagnostics.copySummary' });
-    await waitFor(() => {
-      expect(copyButton).not.toBeDisabled();
-    });
-    fireEvent.click(copyButton);
-
-    await waitFor(() => {
-      expect(mocks.clipboardWriteTextMock).toHaveBeenCalledWith(expect.stringContaining('uv'));
-      expect(mocks.messageSuccessMock).toHaveBeenCalledWith('settings.runtimeDiagnostics.copied');
-    });
+    expect(screen.queryByRole('button', { name: 'settings.runtimeDiagnostics.copySummary' })).not.toBeInTheDocument();
   });
 });

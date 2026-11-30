@@ -194,7 +194,7 @@ const AboutModalContent: React.FC = () => {
                     {t('settings.clientLogUpload.action')}
                   </Button>
                 </div>
-                <CliRuntimeDiagnostics appVersion={__APP_VERSION__} />
+                <CliRuntimeDiagnostics />
               </div>
             )}
           </div>

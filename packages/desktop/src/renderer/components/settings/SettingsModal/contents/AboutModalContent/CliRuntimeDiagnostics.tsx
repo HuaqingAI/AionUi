@@ -5,17 +5,12 @@
  */
 
 import { Badge, Button, Collapse, Message, Switch, Tag, Tooltip, Typography } from '@arco-design/web-react';
-import { Copy, Download, Refresh } from '@icon-park/react';
+import { Download, Refresh } from '@icon-park/react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { IRuntimeStatusEvent, RuntimeDiagnosticItem, RuntimeDiagnosticStatus } from '@/common/adapter/ipcBridge';
 import { ipcBridge } from '@/common';
 import { formatDateTime } from '@/renderer/services/i18n/format';
-import { copyText } from '@/renderer/utils/ui/clipboard';
-
-type CliRuntimeDiagnosticsProps = {
-  appVersion: string;
-};
 
 const UNAVAILABLE_STATUSES = new Set<RuntimeDiagnosticStatus>(['missing', 'broken', 'failed']);
 const PANEL_KEY = 'runtime-diagnostics';
@@ -52,7 +47,7 @@ function runtimeStatusItemId(event: IRuntimeStatusEvent): string | null {
   return null;
 }
 
-const CliRuntimeDiagnostics: React.FC<CliRuntimeDiagnosticsProps> = ({ appVersion }) => {
+const CliRuntimeDiagnostics: React.FC = () => {
   const { t, i18n } = useTranslation();
   const tRef = useRef(t);
   const [items, setItems] = useState<RuntimeDiagnosticItem[]>([]);
@@ -171,6 +166,23 @@ const CliRuntimeDiagnostics: React.FC<CliRuntimeDiagnosticsProps> = ({ appVersio
     [items]
   );
 
+  const upgradeIds = useMemo(
+    () =>
+      items
+        .filter(
+          (item) =>
+            item.kind === 'managed-node-tool' &&
+            item.installable &&
+            item.updateAvailable &&
+            !item.requiredVersion &&
+            item.status !== 'unsupported' &&
+            item.status !== 'checking' &&
+            item.status !== 'installing'
+        )
+        .map((item) => item.id),
+    [items]
+  );
+
   const summary = useMemo(() => {
     const ready = items.filter((item) => item.status === 'ready').length;
     const repair = items.filter((item) => UNAVAILABLE_STATUSES.has(item.status)).length;
@@ -228,51 +240,6 @@ const CliRuntimeDiagnostics: React.FC<CliRuntimeDiagnosticsProps> = ({ appVersio
     [mergeItems]
   );
 
-  const buildSummaryText = useCallback(() => {
-    const lines = [
-      t('settings.runtimeDiagnostics.summaryTitle'),
-      `${t('settings.runtimeDiagnostics.summaryAppVersion')}: ${appVersion}`,
-      `${t('settings.runtimeDiagnostics.summaryCheckedAt')}: ${formatDateTime(Date.now(), i18n.language)}`,
-      '',
-    ];
-    for (const item of items) {
-      lines.push(`${item.label}: ${t(`settings.runtimeDiagnostics.status.${item.status}`)}`);
-      lines.push(`  ${t('settings.runtimeDiagnostics.summaryCommand')}: ${commandText(item)}`);
-      if (item.versionOutput ?? item.installedVersion) {
-        lines.push(
-          `  ${t('settings.runtimeDiagnostics.summaryOutput')}: ${item.versionOutput ?? item.installedVersion}`
-        );
-      }
-      if (item.latestVersion) {
-        lines.push(`  ${t('settings.runtimeDiagnostics.columns.latestVersion')}: ${item.latestVersion}`);
-      }
-      if (item.latestVersionError) {
-        lines.push(`  ${t('settings.runtimeDiagnostics.latestVersionFailed')}: ${item.latestVersionError}`);
-      }
-      if (item.kind === 'managed-node-tool' && item.requiredVersion) {
-        lines.push(`  ${t('settings.runtimeDiagnostics.columns.pinnedVersion')}: ${item.requiredVersion}`);
-      }
-      const itemPath = item.resolvedPath ?? item.expectedPath;
-      if (itemPath) {
-        lines.push(`  ${t('settings.runtimeDiagnostics.summaryPath')}: ${itemPath}`);
-      }
-      if (item.error) {
-        lines.push(`  ${t('settings.runtimeDiagnostics.summaryError')}: ${item.error}`);
-      }
-      lines.push('');
-    }
-    return lines.join('\n').trim();
-  }, [appVersion, i18n.language, items, t]);
-
-  const copySummary = async () => {
-    try {
-      await copyText(buildSummaryText());
-      Message.success(t('settings.runtimeDiagnostics.copied'));
-    } catch {
-      Message.error(t('settings.runtimeDiagnostics.copyFailed'));
-    }
-  };
-
   return (
     <div className='w-full pt-20px border-t border-b-base'>
       <Collapse
@@ -312,6 +279,17 @@ const CliRuntimeDiagnostics: React.FC<CliRuntimeDiagnosticsProps> = ({ appVersio
                   >
                     {t('settings.runtimeDiagnostics.checkAll')}
                   </Button>
+                  <Tooltip content={t('settings.runtimeDiagnostics.upgradeAllTooltip')}>
+                    <Button
+                      size='small'
+                      icon={<Download size={14} />}
+                      loading={installingIds.size > 0}
+                      disabled={busy || upgradeIds.length === 0}
+                      onClick={() => void runInstall(upgradeIds)}
+                    >
+                      {t('settings.runtimeDiagnostics.upgradeAll')}
+                    </Button>
+                  </Tooltip>
                   <Button
                     size='small'
                     icon={<Download size={14} />}
@@ -320,14 +298,6 @@ const CliRuntimeDiagnostics: React.FC<CliRuntimeDiagnosticsProps> = ({ appVersio
                     onClick={() => void runInstall(repairIds)}
                   >
                     {t('settings.runtimeDiagnostics.repairUnavailable')}
-                  </Button>
-                  <Button
-                    size='small'
-                    icon={<Copy size={14} />}
-                    disabled={items.length === 0}
-                    onClick={() => void copySummary()}
-                  >
-                    {t('settings.runtimeDiagnostics.copySummary')}
                   </Button>
                 </div>
               </div>
