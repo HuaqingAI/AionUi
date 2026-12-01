@@ -4,7 +4,16 @@ import type { Socket } from 'node:net';
 
 export type RemoteIdentity = { id: string; username: string; email?: string };
 
-export type RemoteBackendSession = { identity: RemoteIdentity; headers: Record<string, string> };
+export type RemoteBackendSession = { identity: RemoteIdentity; headers: Record<string, string>; expiresAt?: number };
+
+export type PersistedRemoteSession = {
+  id: string;
+  cookieHash: string;
+  csrfHash: string;
+  identity: RemoteIdentity;
+  createdAt: number;
+  expiresAt: number;
+};
 
 export type RemoteDesktopOperation =
   | 'account'
@@ -19,6 +28,10 @@ export type RemoteAuthControllerOptions = {
   getIdentity: () => Promise<RemoteIdentity | null>;
   createBackendSession: (identity: RemoteIdentity) => Promise<RemoteBackendSession>;
   getDesktopInfo?: (operation: RemoteDesktopOperation, query: URLSearchParams) => Promise<unknown>;
+  sessionStore?: {
+    load: () => Promise<PersistedRemoteSession[]>;
+    save: (sessions: PersistedRemoteSession[]) => Promise<void>;
+  };
 };
 
 export type AuthorizedRemoteRequest = { headers: Record<string, string>; sessionId: string };
@@ -30,8 +43,10 @@ type RemoteSession = {
   csrfHash: Buffer;
   identity: RemoteIdentity;
   headers: Record<string, string>;
+  backendExpiresAt?: number;
+  backendRefresh?: Promise<boolean>;
   createdAt: number;
-  lastSeenAt: number;
+  expiresAt: number;
   sockets: Set<Socket>;
 };
 
@@ -39,8 +54,7 @@ const SESSION_COOKIE = 'hqbuddy-webui-session';
 const CSRF_COOKIE = 'hqbuddy-webui-csrf';
 const PAIRING_LIFETIME_MS = 3 * 60 * 1000;
 const PRE_SESSION_CSRF_LIFETIME_MS = 5 * 60 * 1000;
-const IDLE_LIFETIME_MS = 30 * 60 * 1000;
-const ABSOLUTE_LIFETIME_MS = 8 * 60 * 60 * 1000;
+const BACKEND_RENEWAL_LEAD_MS = 60 * 1000;
 const MAX_SESSIONS = 32;
 const MAX_PENDING_CSRF = 256;
 const MAX_PAIRING_FAILURES = 5;
@@ -57,6 +71,29 @@ const DESKTOP_OPERATIONS = new Set<RemoteDesktopOperation>([
   'quota-summary',
 ]);
 
+function sessionExpiresAt(createdAt: number): number {
+  const date = new Date(createdAt);
+  const day = date.getUTCDate();
+  date.setUTCDate(1);
+  date.setUTCMonth(date.getUTCMonth() + 3);
+  const lastDay = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+  date.setUTCDate(Math.min(day, lastDay));
+  return date.getTime();
+}
+
+function persistedSession(session: RemoteSession): PersistedRemoteSession {
+  return {
+    id: session.id,
+    cookieHash: session.cookieHash,
+    csrfHash: session.csrfHash.toString('hex'),
+    identity: { ...session.identity },
+    createdAt: session.createdAt,
+    expiresAt: session.expiresAt,
+  };
+}
+
+class RemoteSessionInactiveError extends Error {}
+
 /**
  * Keeps remote browser credentials separate from desktop/Core credentials.
  * The host exposes this controller through its HTTP listener.
@@ -65,6 +102,12 @@ export class RemoteAuthController {
   private readonly sessions = new Map<string, RemoteSession>();
   private readonly sessionsById = new Map<string, RemoteSession>();
   private readonly pendingCsrf = new Map<string, number>();
+  private committedSessions: RemoteSession[] = [];
+  private initialization?: Promise<void>;
+  private shutdown?: Promise<void>;
+  private sessionOperation: Promise<void> = Promise.resolve();
+  private storeFailed = false;
+  private revoking = false;
   private pairingCode: PairingCode | null = null;
   private identityId: string | null = null;
   private identityVersion = 0;
@@ -77,6 +120,146 @@ export class RemoteAuthController {
   constructor(private readonly options: RemoteAuthControllerOptions) {
     this.sweepTimer = setInterval(() => void this.sweep(), 5000);
     this.sweepTimer.unref();
+  }
+
+  /** Restore only browser credential hashes; Core credentials are renewed on demand. */
+  initialize(): Promise<void> {
+    this.initialization ??= this.restoreSessions();
+    return this.initialization;
+  }
+
+  private async restoreSessions(): Promise<void> {
+    if (!this.options.sessionStore) return;
+    try {
+      const saved: unknown = await this.options.sessionStore.load();
+      if (!Array.isArray(saved) || saved.length > MAX_SESSIONS) throw new Error('Invalid remote session store');
+      const restored: RemoteSession[] = [];
+      const ids = new Set<string>();
+      const hashes = new Set<string>();
+      for (const value of saved) {
+        if (!value || typeof value !== 'object') throw new Error('Invalid remote session store');
+        const item = value as Partial<PersistedRemoteSession>;
+        if (
+          typeof item.id !== 'string' ||
+          !item.id ||
+          ids.has(item.id) ||
+          typeof item.cookieHash !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(item.cookieHash) ||
+          hashes.has(item.cookieHash) ||
+          typeof item.csrfHash !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(item.csrfHash) ||
+          !item.identity ||
+          typeof item.identity.id !== 'string' ||
+          !item.identity.id ||
+          typeof item.identity.username !== 'string' ||
+          (item.identity.email !== undefined && typeof item.identity.email !== 'string') ||
+          typeof item.createdAt !== 'number' ||
+          !Number.isSafeInteger(item.createdAt) ||
+          item.createdAt > Date.now() ||
+          typeof item.expiresAt !== 'number' ||
+          item.expiresAt !== sessionExpiresAt(item.createdAt) ||
+          (restored[0] && restored[0].identity.id !== item.identity.id)
+        )
+          throw new Error('Invalid remote session store');
+        ids.add(item.id);
+        hashes.add(item.cookieHash);
+        if (item.expiresAt <= Date.now()) continue;
+        restored.push({
+          id: item.id,
+          cookieHash: item.cookieHash,
+          csrfHash: Buffer.from(item.csrfHash, 'hex'),
+          identity: {
+            id: item.identity.id,
+            username: item.identity.username,
+            ...(item.identity.email !== undefined ? { email: item.identity.email } : {}),
+          },
+          createdAt: item.createdAt,
+          expiresAt: item.expiresAt,
+          headers: {},
+          sockets: new Set(),
+        });
+      }
+      this.committedSessions = restored;
+      this.identityId = restored[0]?.identity.id ?? null;
+      if (!this.stopped)
+        for (const session of restored) {
+          this.sessions.set(session.cookieHash, session);
+          this.sessionsById.set(session.id, session);
+        }
+    } catch (error) {
+      this.failClosed();
+      throw error;
+    }
+  }
+
+  /** Durably revoke all browser sessions, including after the listener has stopped. */
+  async revokeSessions(): Promise<void> {
+    this.revoking = true;
+    this.identityVersion++;
+    this.pairingCode = null;
+    this.pendingCsrf.clear();
+    this.revokeAll('revoked');
+    try {
+      await this.initialize().catch(() => {});
+      this.revokeAll('revoked');
+      await this.commitSessions(() => []);
+      this.storeFailed = false;
+      this.initialization = Promise.resolve();
+    } finally {
+      this.revoking = false;
+    }
+  }
+
+  private commitSessions(
+    change: (current: RemoteSession[]) => RemoteSession[],
+    expectedVersion?: number,
+    exceptSocket?: Socket
+  ): Promise<void> {
+    const operation = this.sessionOperation
+      .catch(() => {})
+      .then(async () => {
+        if (
+          expectedVersion !== undefined &&
+          (this.stopped || this.storeFailed || this.identityVersion !== expectedVersion)
+        ) {
+          throw new RemoteSessionInactiveError('Remote session operation is no longer active');
+        }
+        const next = change(this.committedSessions);
+        try {
+          await this.options.sessionStore?.save(next.map(persistedSession));
+        } catch (error) {
+          this.failClosed();
+          throw error;
+        }
+        if (expectedVersion !== undefined && (this.stopped || this.identityVersion !== expectedVersion)) {
+          try {
+            await this.options.sessionStore?.save(this.committedSessions.map(persistedSession));
+          } catch (error) {
+            this.failClosed();
+            throw error;
+          }
+          throw new RemoteSessionInactiveError('Remote session operation is no longer active');
+        }
+        for (const session of this.sessions.values()) {
+          if (!next.includes(session)) this.revokeSession(session, 'revoked', exceptSocket);
+        }
+        this.committedSessions = next;
+        if (this.stopped) return;
+        for (const session of next) {
+          this.sessions.set(session.cookieHash, session);
+          this.sessionsById.set(session.id, session);
+        }
+      });
+    this.sessionOperation = operation;
+    return operation;
+  }
+
+  private failClosed(): void {
+    this.storeFailed = true;
+    this.identityVersion++;
+    this.pairingCode = null;
+    this.pendingCsrf.clear();
+    this.revokeAll('storage_unavailable');
   }
 
   /** Rotate the desktop-visible, single-use six-digit pairing code. */
@@ -132,7 +315,11 @@ export class RemoteAuthController {
     const identity = await this.refreshIdentity();
     const session = this.findSession(req, identity);
     if (isStatus) {
-      if (!session) this.ensurePreSessionCsrf(req, res);
+      const storedSession = this.findStoredSession(req);
+      const csrfCookie = this.readCookie(req, CSRF_COOKIE);
+      const preserveSessionCsrf =
+        storedSession && csrfCookie && timingSafeEqual(this.hash(csrfCookie), storedSession.csrfHash);
+      if (!session && !preserveSessionCsrf) this.ensurePreSessionCsrf(req, res);
       this.respond(res, 200, {
         success: true,
         remote_pairing: true,
@@ -141,11 +328,14 @@ export class RemoteAuthController {
       });
       return true;
     }
+    if (!identity && this.findStoredSession(req)) {
+      this.respond(res, 503, { success: false, code: 'REMOTE_IDENTITY_UNAVAILABLE' });
+      return true;
+    }
     if (isUser) {
       if (!session) {
         this.respond(res, 401, { success: false, code: 'REMOTE_AUTH_REQUIRED' });
       } else {
-        session.lastSeenAt = Date.now();
         this.respond(res, 200, { success: true, user: { ...session.identity } });
       }
       return true;
@@ -160,7 +350,16 @@ export class RemoteAuthController {
         this.respond(res, 401, { success: false, code: 'REMOTE_AUTH_REQUIRED' });
         return true;
       }
-      this.revokeSession(session, 'logout', req.socket);
+      try {
+        await this.commitSessions(
+          (current) => current.filter((item) => item !== session),
+          this.identityVersion,
+          req.socket
+        );
+      } catch {
+        this.respond(res, 503, { success: false, code: 'REMOTE_SESSION_STORE_UNAVAILABLE' });
+        return true;
+      }
       res.setHeader('Set-Cookie', [this.cookie(SESSION_COOKIE, '', true, 0), this.cookie(CSRF_COOKIE, '', false, 0)]);
       res.once('finish', () => req.socket.destroy());
       this.respond(res, 200, { success: true });
@@ -184,8 +383,50 @@ export class RemoteAuthController {
     if ((isUpgrade || isUnsafeMethod) && !this.hasSameOrigin(req)) return null;
     if (req.headers.origin && !this.hasSameOrigin(req)) return null;
     if (isUnsafeMethod && !this.hasSessionCsrf(req, session)) return null;
-    session.lastSeenAt = Date.now();
+    if (!(await this.ensureBackendSession(session))) return null;
+    if (this.stopped || this.storeFailed || this.sessionsById.get(session.id) !== session || this.isExpired(session))
+      return null;
     return { headers: { ...session.headers }, sessionId: session.id };
+  }
+
+  private async ensureBackendSession(session: RemoteSession): Promise<boolean> {
+    if (
+      Object.keys(session.headers).length > 0 &&
+      (session.backendExpiresAt === undefined || session.backendExpiresAt - Date.now() > BACKEND_RENEWAL_LEAD_MS)
+    )
+      return true;
+    if (session.backendRefresh) return session.backendRefresh;
+    const version = this.identityVersion;
+    const refresh = this.renewBackendSession(session, version);
+    session.backendRefresh = refresh;
+    try {
+      return await refresh;
+    } finally {
+      if (session.backendRefresh === refresh) session.backendRefresh = undefined;
+    }
+  }
+
+  private async renewBackendSession(session: RemoteSession, version: number): Promise<boolean> {
+    try {
+      const backend = await this.options.createBackendSession({ ...session.identity });
+      const identity = await this.refreshIdentity();
+      if (
+        !identity ||
+        identity.id !== session.identity.id ||
+        backend.identity.id !== session.identity.id ||
+        this.identityVersion !== version ||
+        this.sessionsById.get(session.id) !== session ||
+        this.isExpired(session) ||
+        !Object.keys(backend.headers).length ||
+        (backend.expiresAt !== undefined && (!Number.isFinite(backend.expiresAt) || backend.expiresAt <= Date.now()))
+      )
+        return false;
+      session.headers = { ...backend.headers };
+      session.backendExpiresAt = backend.expiresAt;
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** Associate a live HTTP/WS socket with its revocable browser session. */
@@ -201,14 +442,33 @@ export class RemoteAuthController {
     socket.once('close', () => session.sockets.delete(socket));
   }
 
-  /** Revoke every remote session and close live connections. */
-  stop(): void {
-    if (this.stopped) return;
+  /** Close live connections while preserving committed sessions for restart. */
+  stop(): Promise<void> {
+    if (this.stopped) return this.shutdown ?? Promise.resolve();
     this.stopped = true;
+    this.identityVersion++;
     clearInterval(this.sweepTimer);
     this.pairingCode = null;
     this.pendingCsrf.clear();
     this.revokeAll('stopped');
+    for (const session of this.committedSessions) {
+      session.headers = {};
+      session.backendExpiresAt = undefined;
+      session.backendRefresh = undefined;
+    }
+    this.shutdown = this.waitForSessionOperations().finally(() => {
+      this.committedSessions = [];
+    });
+    return this.shutdown;
+  }
+
+  private async waitForSessionOperations(): Promise<void> {
+    await this.initialization?.catch(() => {});
+    try {
+      await this.sessionOperation;
+    } catch (error) {
+      if (this.storeFailed && !(error instanceof RemoteSessionInactiveError)) throw error;
+    }
   }
 
   private async readDesktopInfo(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
@@ -263,7 +523,6 @@ export class RemoteAuthController {
       this.respond(res, 401, { success: false, code: 'REMOTE_AUTH_REQUIRED' });
       return;
     }
-    session.lastSeenAt = Date.now();
     this.respond(res, 200, { success: true, data });
   }
 
@@ -322,11 +581,6 @@ export class RemoteAuthController {
       this.respond(res, 503, { success: false, code: 'REMOTE_IDENTITY_UNAVAILABLE' });
       return;
     }
-    if (previousSession) this.revokeSession(previousSession, 'repaired', req.socket);
-    if (this.sessions.size >= MAX_SESSIONS) {
-      const oldest = this.sessions.values().next().value;
-      if (oldest) this.revokeSession(oldest, 'session_limit');
-    }
     const sessionToken = randomBytes(32).toString('base64url');
     const csrf = randomBytes(32).toString('base64url');
     const now = Date.now();
@@ -336,15 +590,37 @@ export class RemoteAuthController {
       csrfHash: this.hash(csrf),
       identity: { ...backend.identity },
       headers: { ...backend.headers },
+      backendExpiresAt: backend.expiresAt,
       createdAt: now,
-      lastSeenAt: now,
+      expiresAt: sessionExpiresAt(now),
       sockets: new Set(),
     };
-    this.sessions.set(session.cookieHash, session);
-    this.sessionsById.set(session.id, session);
+    try {
+      await this.commitSessions(
+        (current) => {
+          const retained = current.filter((item) => item !== previousSession && !this.isExpired(item));
+          if (retained.length >= MAX_SESSIONS) throw new Error('REMOTE_SESSION_LIMIT');
+          return [...retained, session];
+        },
+        pairingCode.identityVersion,
+        req.socket
+      );
+    } catch (error) {
+      const limitReached = error instanceof Error && error.message === 'REMOTE_SESSION_LIMIT';
+      this.respond(res, limitReached ? 409 : 503, {
+        success: false,
+        code: limitReached ? 'REMOTE_SESSION_LIMIT' : 'REMOTE_SESSION_STORE_UNAVAILABLE',
+      });
+      return;
+    }
+    if (this.stopped || this.storeFailed || this.sessionsById.get(session.id) !== session) {
+      this.respond(res, 503, { success: false, code: 'REMOTE_WEBUI_STOPPED' });
+      return;
+    }
+    const maxAge = Math.max(0, Math.floor((session.expiresAt - Date.now()) / 1000));
     res.setHeader('Set-Cookie', [
-      this.cookie(SESSION_COOKIE, sessionToken, true, ABSOLUTE_LIFETIME_MS / 1000),
-      this.cookie(CSRF_COOKIE, csrf, false, ABSOLUTE_LIFETIME_MS / 1000),
+      this.cookie(SESSION_COOKIE, sessionToken, true, maxAge),
+      this.cookie(CSRF_COOKIE, csrf, false, maxAge),
     ]);
     console.info('[RemoteWebUI] session created', { sessionId: session.id });
     this.respond(res, 200, { success: true, user: { ...session.identity } });
@@ -411,18 +687,29 @@ export class RemoteAuthController {
 
   private async refreshIdentity(): Promise<RemoteIdentity | null> {
     if (this.stopped) return null;
+    try {
+      await this.initialize();
+      await this.sessionOperation.catch(() => {});
+    } catch {
+      return null;
+    }
+    if (this.stopped || this.storeFailed || this.revoking) return null;
     let identity: RemoteIdentity | null;
     try {
       identity = await this.options.getIdentity();
     } catch {
       identity = null;
     }
-    if (this.stopped) return null;
-    if (identity?.id !== this.identityId) {
-      this.revokeAll('identity_changed');
-      this.pairingCode = null;
-      this.pendingCsrf.clear();
-      this.identityId = identity?.id ?? null;
+    if (this.stopped || this.storeFailed || this.revoking || !identity) return null;
+    if (identity.id !== this.identityId) {
+      if (this.identityId !== null) {
+        try {
+          await this.revokeSessions();
+        } catch {
+          return null;
+        }
+      }
+      this.identityId = identity.id;
       this.identityVersion++;
     }
     return identity;
@@ -433,13 +720,18 @@ export class RemoteAuthController {
     this.sweeping = true;
     try {
       await this.refreshIdentity();
-      for (const session of this.sessions.values()) {
-        if (this.isExpired(session)) this.revokeSession(session, 'expired');
+      if (!this.stopped && !this.storeFailed && this.committedSessions.some((session) => this.isExpired(session))) {
+        await this.commitSessions(
+          (current) => current.filter((session) => !this.isExpired(session)),
+          this.identityVersion
+        );
       }
       for (const [hash, expiresAt] of this.pendingCsrf) {
         if (expiresAt <= Date.now()) this.pendingCsrf.delete(hash);
       }
       if (this.pairingCode && this.pairingCode.expiresAt <= Date.now()) this.pairingCode = null;
+    } catch {
+      console.warn('[RemoteWebUI] session maintenance unavailable');
     } finally {
       this.sweeping = false;
     }
@@ -447,11 +739,17 @@ export class RemoteAuthController {
 
   private findSession(req: IncomingMessage, identity: RemoteIdentity | null): RemoteSession | null {
     if (!identity) return null;
+    const session = this.findStoredSession(req);
+    if (!session || session.identity.id !== identity.id) return null;
+    return session;
+  }
+
+  private findStoredSession(req: IncomingMessage): RemoteSession | null {
     const token = this.readCookie(req, SESSION_COOKIE);
     if (!token) return null;
     const session = this.sessions.get(this.hash(token).toString('hex'));
     if (!session) return null;
-    if (session.identity.id !== identity.id || this.isExpired(session)) {
+    if (this.isExpired(session)) {
       this.revokeSession(session, 'expired');
       return null;
     }
@@ -459,8 +757,7 @@ export class RemoteAuthController {
   }
 
   private isExpired(session: RemoteSession): boolean {
-    const now = Date.now();
-    return now - session.lastSeenAt >= IDLE_LIFETIME_MS || now - session.createdAt >= ABSOLUTE_LIFETIME_MS;
+    return Date.now() >= session.expiresAt;
   }
 
   private revokeSession(session: RemoteSession, reason: string, exceptSocket?: Socket): void {

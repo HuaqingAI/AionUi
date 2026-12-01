@@ -436,14 +436,18 @@ export async function startStaticServer(opts: StaticServerOptions): Promise<Stat
     localUrl,
     networkUrl,
     lanIP,
-    stop: () =>
-      new Promise<void>((resolve) => {
-        opts.remoteAuth?.stop();
-        for (const socket of connections) socket.destroy();
-        tcp_server.close(() => {
-          http_server.close(() => resolve());
+    stop: async () => {
+      try {
+        await opts.remoteAuth?.stop();
+      } finally {
+        await new Promise<void>((resolve) => {
+          for (const socket of connections) socket.destroy();
+          tcp_server.close(() => {
+            http_server.close(() => resolve());
+          });
         });
-      }),
+      }
+    },
   };
 }
 

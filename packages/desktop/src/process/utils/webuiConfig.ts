@@ -10,6 +10,7 @@ import * as path from 'path';
 import { resolvePreferredLanIPv4 } from '@process/services/hth/client/clientEnvironment';
 import { getSystemDir } from './initStorage';
 import {
+  FileRemoteSessionStore,
   RemoteAuthController,
   startWebHost,
   type WebHostHandle,
@@ -208,6 +209,24 @@ let currentHandle: ActiveWebUI | null = null;
 let lifecycleOperation: Promise<unknown> = Promise.resolve();
 let autoRestoredIdentity: string | undefined;
 let restoringPreferences = false;
+let sessionStore: FileRemoteSessionStore | undefined;
+
+function getRemoteSessionStore(): FileRemoteSessionStore {
+  sessionStore ??= new FileRemoteSessionStore(path.join(app.getPath('userData'), 'webui', 'sessions.json'));
+  return sessionStore;
+}
+
+async function closeDesktopWebUI(handle: ActiveWebUI): Promise<void> {
+  try {
+    await handle.remoteAuth.stop();
+  } finally {
+    try {
+      await handle.stop();
+    } finally {
+      webui.statusChanged.emit({ running: false });
+    }
+  }
+}
 
 /** Start or restart the HTTP gateway using the active desktop identity. */
 export function startDesktopWebUI(opts: { port?: number; allowRemote?: boolean }): Promise<DesktopWebUIHandle> {
@@ -217,28 +236,32 @@ export function startDesktopWebUI(opts: { port?: number; allowRemote?: boolean }
     if (!service || !identity) throw new Error('Sign in on the desktop before enabling WebUI');
     const backendPort = (globalThis as typeof globalThis & { __backendPort?: number }).__backendPort;
     if (!backendPort) throw new Error('The desktop backend is not running');
+    const allowRemote = opts.allowRemote === true;
     if (currentHandle) {
       const previous = currentHandle;
       currentHandle = null;
-      previous.remoteAuth.stop();
-      await previous.stop();
-      webui.statusChanged.emit({ running: false });
+      try {
+        if (previous.allowRemote && !allowRemote) await previous.remoteAuth.revokeSessions();
+      } finally {
+        await closeDesktopWebUI(previous);
+      }
     }
-    const allowRemote = opts.allowRemote === true;
     const preferredPort = parsePortValue(opts.port) ?? DEFAULT_WEBUI_PORT;
     const sysDir = getSystemDir();
     const remoteAuth = new RemoteAuthController({
+      sessionStore: getRemoteSessionStore(),
       getIdentity: async () => {
         const active = await service.getRemoteIdentity();
         return active?.id === identity.id ? active : null;
       },
       createBackendSession: (expected) => service.createRemoteSession(expected),
-      getDesktopInfo: (operation, query) => {
+      getDesktopInfo: (desktopOperation, query) => {
         if (!readDesktopInfo) throw new Error('Remote desktop information is unavailable');
-        return readDesktopInfo(operation, query);
+        return readDesktopInfo(desktopOperation, query);
       },
     });
     try {
+      await remoteAuth.initialize();
       const handle = await startWebHost({
         app: {
           version: app.getVersion(),
@@ -264,7 +287,7 @@ export function startDesktopWebUI(opts: { port?: number; allowRemote?: boolean }
       webui.statusChanged.emit({ ...getDesktopWebUIStatus(), running: true });
       return getDesktopWebUIStatus();
     } catch (error) {
-      remoteAuth.stop();
+      await remoteAuth.stop();
       console.error('[WebUI] HTTP gateway startup failed', error instanceof Error ? error.name : 'UnknownError');
       throw error;
     }
@@ -273,17 +296,33 @@ export function startDesktopWebUI(opts: { port?: number; allowRemote?: boolean }
   return operation;
 }
 
-/** Stop the gateway and revoke every remote session and pending pairing code. */
+/** Explicitly disable remote access and revoke saved pairings, including while the gateway is stopped. */
 export function stopDesktopWebUI(): Promise<void> {
   const operation = lifecycleOperation.then(async () => {
     const handle = currentHandle;
     currentHandle = null;
     autoRestoredIdentity = undefined;
-    if (!handle) return;
-    handle.remoteAuth.stop();
-    await handle.stop();
-    webui.statusChanged.emit({ running: false });
+    try {
+      if (handle) await handle.remoteAuth.revokeSessions();
+      else await getRemoteSessionStore().save([]);
+    } finally {
+      if (handle) {
+        await closeDesktopWebUI(handle);
+      }
+    }
     console.info('[WebUI] HTTP gateway stopped');
+  });
+  lifecycleOperation = operation.catch((): void => {});
+  return operation;
+}
+
+/** Close the listener for a failed start without discarding existing device pairings. */
+export function suspendDesktopWebUI(): Promise<void> {
+  const operation = lifecycleOperation.then(async () => {
+    const handle = currentHandle;
+    currentHandle = null;
+    if (!handle) return;
+    await closeDesktopWebUI(handle);
   });
   lifecycleOperation = operation.catch((): void => {});
   return operation;

@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Socket } from 'node:net';
 import { Readable } from 'node:stream';
@@ -8,6 +9,7 @@ import {
   type RemoteBackendSession,
   type RemoteDesktopOperation,
   type RemoteIdentity,
+  type PersistedRemoteSession,
 } from './index.js';
 
 const { randomIntMock } = vi.hoisted(() => ({ randomIntMock: vi.fn<(min: number, max: number) => number>() }));
@@ -93,6 +95,24 @@ function cookieHeader(cookies: Record<string, string>): string {
     .join('; ');
 }
 
+function sessionStoreFixture(initial: PersistedRemoteSession[] = []) {
+  let saved = structuredClone(initial);
+  return {
+    load: vi.fn(async () => structuredClone(saved)),
+    save: vi.fn(async (sessions: PersistedRemoteSession[]) => {
+      saved = structuredClone(sessions);
+    }),
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
+
 async function pair(
   controller: RemoteAuthController
 ): Promise<{ cookies: string; csrf: string; response: ResponseFixture }> {
@@ -115,6 +135,7 @@ async function pair(
 describe('remote browser authorization', () => {
   let controller: RemoteAuthController;
   let identity: RemoteIdentity | null;
+  let getIdentity: ReturnType<typeof vi.fn<() => Promise<RemoteIdentity | null>>>;
   let createBackendSession: ReturnType<typeof vi.fn<(user: RemoteIdentity) => Promise<RemoteBackendSession>>>;
   let getDesktopInfo: ReturnType<
     typeof vi.fn<(operation: RemoteDesktopOperation, query: URLSearchParams) => Promise<unknown>>
@@ -127,17 +148,18 @@ describe('remote browser authorization', () => {
     vi.spyOn(console, 'info').mockImplementation(() => undefined);
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     identity = { id: 'account-a', username: 'Alice', email: 'alice@example.test' };
+    getIdentity = vi.fn(async () => identity);
     createBackendSession = vi.fn(async (user) => ({ identity: { ...user }, headers: { ...CORE_HEADERS } }));
     getDesktopInfo = vi.fn(async (operation) => ({ operation, available: true }));
     controller = new RemoteAuthController({
-      getIdentity: async () => identity,
+      getIdentity,
       createBackendSession,
       getDesktopInfo,
     });
   });
 
-  afterEach(() => {
-    controller.stop();
+  afterEach(async () => {
+    await controller.stop().catch(() => {});
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -272,9 +294,9 @@ describe('remote browser authorization', () => {
     expect(authorized?.headers).toEqual(CORE_HEADERS);
     expect(cookieValues).toEqual([
       expect.stringMatching(
-        /^hqbuddy-webui-session=[A-Za-z0-9_-]{43}; Path=\/; SameSite=Strict; Max-Age=28800; HttpOnly$/
+        /^hqbuddy-webui-session=[A-Za-z0-9_-]{43}; Path=\/; SameSite=Strict; Max-Age=7776000; HttpOnly$/
       ),
-      expect.stringMatching(/^hqbuddy-webui-csrf=[A-Za-z0-9_-]{43}; Path=\/; SameSite=Strict; Max-Age=28800$/),
+      expect.stringMatching(/^hqbuddy-webui-csrf=[A-Za-z0-9_-]{43}; Path=\/; SameSite=Strict; Max-Age=7776000$/),
     ]);
     expect(JSON.stringify([paired.response.body, cookieValues, vi.mocked(console.info).mock.calls])).not.toContain(
       'test-core-'
@@ -403,6 +425,7 @@ describe('remote browser authorization', () => {
     const pending = pair(controller);
     await vi.waitFor(() => expect(createBackendSession).toHaveBeenCalledOnce());
     identity = null;
+    await controller.revokeSessions();
     await handle(controller, request('/api/auth/status'));
     identity = originalIdentity;
     await handle(controller, request('/api/auth/status'));
@@ -529,7 +552,7 @@ describe('remote browser authorization', () => {
     expect(await controller.authorizeRequest(request(path, { cookies: paired.cookies }))).toBeNull();
   });
 
-  it('expires idle browser sessions and closes their live sockets at the thirty-minute boundary', async () => {
+  it('keeps idle browser sessions active after the former thirty-minute timeout', async () => {
     const paired = await pair(controller);
     const authorized = await controller.authorizeRequest(
       request('/ws', { cookies: paired.cookies, upgrade: 'websocket' })
@@ -538,19 +561,19 @@ describe('remote browser authorization', () => {
     controller.trackSocket(authorized!.sessionId, socket);
     vi.setSystemTime(Date.now() + 30 * 60 * 1000);
 
-    expect(await controller.authorizeRequest(request('/api/conversations', { cookies: paired.cookies }))).toBeNull();
-    expect(socket.destroyed).toBe(true);
+    expect(
+      await controller.authorizeRequest(request('/api/conversations', { cookies: paired.cookies }))
+    ).not.toBeNull();
+    expect(socket.destroyed).toBe(false);
   });
 
-  it('enforces absolute expiry even when recent activity has kept a browser session alive', async () => {
+  it('expires sessions at three calendar months without extending the lifetime on activity', async () => {
     const paired = await pair(controller);
-    const beginning = Date.now();
-    for (const minutes of [29, 58, 87, 116, 145, 174, 203, 232, 261, 290, 319, 348, 377, 406, 435, 464, 479]) {
-      vi.setSystemTime(beginning + minutes * 60 * 1000);
-      // eslint-disable-next-line no-await-in-loop -- Each request must observe its own simulated activity time.
-      await controller.authorizeRequest(request('/api/conversations', { cookies: paired.cookies }));
-    }
-    vi.setSystemTime(beginning + 8 * 60 * 60 * 1000);
+    vi.setSystemTime(new Date('2027-02-28T23:59:59.999Z'));
+    expect(
+      await controller.authorizeRequest(request('/api/conversations', { cookies: paired.cookies }))
+    ).not.toBeNull();
+    vi.setSystemTime(new Date('2027-03-01T00:00:00Z'));
 
     expect(await controller.authorizeRequest(request('/api/conversations', { cookies: paired.cookies }))).toBeNull();
   });
@@ -799,4 +822,352 @@ describe('remote browser authorization', () => {
       );
     }
   );
+
+  describe('persistent browser sessions', () => {
+    let store: ReturnType<typeof sessionStoreFixture>;
+
+    async function restartController(): Promise<void> {
+      await controller.stop();
+      controller = new RemoteAuthController({ getIdentity, createBackendSession, getDesktopInfo, sessionStore: store });
+      await controller.initialize();
+    }
+
+    beforeEach(async () => {
+      store = sessionStoreFixture();
+      await restartController();
+    });
+
+    it.each([
+      { start: '2026-01-31T12:34:56.789Z', end: '2026-04-30T12:34:56.789Z' },
+      { start: '2026-11-30T12:34:56.789Z', end: '2027-02-28T12:34:56.789Z' },
+      { start: '2023-11-30T12:34:56.789Z', end: '2024-02-29T12:34:56.789Z' },
+    ])('clamps a three-month session from $start to $end in UTC', async ({ start, end }) => {
+      vi.setSystemTime(new Date(start));
+      const paired = await pair(controller);
+      const [saved] = await store.load();
+      const maxAge = Math.floor((Date.parse(end) - Date.parse(start)) / 1000);
+
+      expect([saved.createdAt, saved.expiresAt]).toEqual([Date.parse(start), Date.parse(end)]);
+      expect(paired.response.headers['set-cookie']).toEqual([
+        expect.stringContaining(`Max-Age=${maxAge}; HttpOnly`),
+        expect.stringContaining(`Max-Age=${maxAge}`),
+      ]);
+    });
+
+    it('restores after a long idle restart with only hashes on disk and freshly minted Core credentials', async () => {
+      const paired = await pair(controller);
+      const snapshot = await store.load();
+      const cookies = responseCookies(paired.response);
+      expect(Object.keys(snapshot[0]).toSorted()).toEqual([
+        'cookieHash',
+        'createdAt',
+        'csrfHash',
+        'expiresAt',
+        'id',
+        'identity',
+      ]);
+      expect(JSON.stringify(snapshot)).not.toMatch(
+        new RegExp(`${cookies['hqbuddy-webui-session']}|${cookies[CSRF_COOKIE]}|test-core-`)
+      );
+      vi.setSystemTime(new Date('2027-01-10T00:00:00Z'));
+      createBackendSession.mockResolvedValueOnce({
+        identity: identity!,
+        headers: { Authorization: 'Bearer renewed-core' },
+        expiresAt: Date.now() + 60 * 60 * 1000,
+      });
+
+      await restartController();
+      const authorized = await controller.authorizeRequest(request('/api/conversations', { cookies: paired.cookies }));
+
+      expect(authorized?.headers).toEqual({ Authorization: 'Bearer renewed-core' });
+      expect(createBackendSession).toHaveBeenCalledTimes(2);
+      expect(await store.load()).toEqual(snapshot);
+    });
+
+    it.each(['null', 'error'] as const)(
+      'retains a browser session through temporary identity %s results',
+      async (failure) => {
+        const paired = await pair(controller);
+        const snapshot = await store.load();
+        if (failure === 'null') getIdentity.mockResolvedValueOnce(null);
+        else getIdentity.mockRejectedValueOnce(new Error('temporarily unavailable'));
+
+        expect(
+          await controller.authorizeRequest(request('/api/conversations', { cookies: paired.cookies }))
+        ).toBeNull();
+        expect(
+          await controller.authorizeRequest(request('/api/conversations', { cookies: paired.cookies }))
+        ).not.toBeNull();
+        expect(await store.load()).toEqual(snapshot);
+      }
+    );
+
+    it.each(['null', 'error'] as const)(
+      'preserves a saved session CSRF cookie while status sees temporary identity %s',
+      async (failure) => {
+        const paired = await pair(controller);
+        const originalIdentity = identity;
+        identity = null;
+        if (failure === 'error') getIdentity.mockRejectedValueOnce(new Error('Core restarting'));
+
+        const unavailableStatus = await handle(controller, request('/api/auth/status', { cookies: paired.cookies }));
+        const unavailablePair = await handle(
+          controller,
+          request('/api/webui/pair', {
+            method: 'POST',
+            cookies: paired.cookies,
+            csrf: paired.csrf,
+            body: { code: '123456' },
+          })
+        );
+        identity = originalIdentity;
+        const write = await controller.authorizeRequest(
+          request('/api/conversations', { method: 'POST', cookies: paired.cookies, csrf: paired.csrf })
+        );
+        const logout = await handle(
+          controller,
+          request('/logout', { method: 'POST', cookies: paired.cookies, csrf: paired.csrf })
+        );
+
+        expect([
+          JSON.parse(unavailableStatus.body).is_authenticated,
+          unavailableStatus.headers['set-cookie'],
+          unavailablePair.statusCode,
+        ]).toEqual([false, undefined, 503]);
+        expect(write).not.toBeNull();
+        expect(logout.statusCode).toBe(200);
+      }
+    );
+
+    it('durably revokes a browser logout before reporting success and keeps the other device', async () => {
+      const first = await pair(controller);
+      const second = await pair(controller);
+      const saveEntered = deferred<void>();
+      const finishSave = deferred<void>();
+      const originalSave = store.save.getMockImplementation()!;
+      store.save.mockImplementationOnce(async (sessions) => {
+        saveEntered.resolve();
+        await finishSave.promise;
+        await originalSave(sessions);
+      });
+      let completed = false;
+      const pending = handle(
+        controller,
+        request('/logout', { method: 'POST', cookies: first.cookies, csrf: first.csrf })
+      ).then((result) => {
+        completed = true;
+        return result;
+      });
+      await saveEntered.promise;
+      expect(completed).toBe(false);
+      finishSave.resolve();
+      const result = await pending;
+      await restartController();
+
+      expect(result.statusCode).toBe(200);
+      expect(await controller.authorizeRequest(request('/api/conversations', { cookies: first.cookies }))).toBeNull();
+      expect(
+        await controller.authorizeRequest(request('/api/conversations', { cookies: second.cookies }))
+      ).not.toBeNull();
+    });
+
+    it('can explicitly revoke persisted sessions after stop so a subsequent restart requires pairing', async () => {
+      const paired = await pair(controller);
+      await controller.stop();
+      await controller.revokeSessions();
+
+      await restartController();
+
+      expect(await store.load()).toEqual([]);
+      expect(await controller.authorizeRequest(request('/api/conversations', { cookies: paired.cookies }))).toBeNull();
+    });
+
+    it('persists a real account change and never restores the previous account session', async () => {
+      const paired = await pair(controller);
+      identity = { id: 'account-b', username: 'Bob' };
+
+      expect(await controller.authorizeRequest(request('/api/conversations', { cookies: paired.cookies }))).toBeNull();
+      await restartController();
+
+      expect(await store.load()).toEqual([]);
+      expect(await controller.authorizeRequest(request('/api/conversations', { cookies: paired.cookies }))).toBeNull();
+    });
+
+    it('does not issue browser cookies when saving a new pairing fails', async () => {
+      store.save.mockRejectedValueOnce(new Error('disk unavailable'));
+
+      const paired = await pair(controller);
+
+      expect([paired.response.statusCode, paired.response.headers['set-cookie']]).toEqual([503, undefined]);
+      expect(await store.load()).toEqual([]);
+      await controller.revokeSessions();
+      expect((await pair(controller)).response.statusCode).toBe(200);
+    });
+
+    it('rejects an unsuccessful logout and blocks local authentication until revocation can be saved', async () => {
+      const paired = await pair(controller);
+      store.save.mockRejectedValueOnce(new Error('disk unavailable'));
+
+      const result = await handle(
+        controller,
+        request('/logout', { method: 'POST', cookies: paired.cookies, csrf: paired.csrf })
+      );
+
+      expect([result.statusCode, result.headers['set-cookie']]).toEqual([503, undefined]);
+      expect(await controller.authorizeRequest(request('/api/conversations', { cookies: paired.cookies }))).toBeNull();
+      await controller.revokeSessions();
+      await restartController();
+      expect(await controller.authorizeRequest(request('/api/conversations', { cookies: paired.cookies }))).toBeNull();
+    });
+
+    it('rejects failed explicit revocation while preserving the ability to retry it after stop', async () => {
+      const paired = await pair(controller);
+      store.save.mockRejectedValueOnce(new Error('disk unavailable'));
+
+      await expect(controller.revokeSessions()).rejects.toThrow('disk unavailable');
+      expect(await controller.authorizeRequest(request('/api/conversations', { cookies: paired.cookies }))).toBeNull();
+      await controller.stop().catch(() => {});
+      await controller.revokeSessions();
+
+      expect(await store.load()).toEqual([]);
+    });
+
+    it('waits for an in-flight pairing save during stop and rolls it back without issuing cookies', async () => {
+      const existing = await pair(controller);
+      const snapshot = await store.load();
+      const saveEntered = deferred<void>();
+      const finishSave = deferred<void>();
+      const originalSave = store.save.getMockImplementation()!;
+      store.save.mockImplementationOnce(async (sessions) => {
+        saveEntered.resolve();
+        await finishSave.promise;
+        await originalSave(sessions);
+      });
+      const pendingPair = pair(controller);
+      await saveEntered.promise;
+      const stopping = controller.stop();
+      finishSave.resolve();
+
+      const paired = await pendingPair;
+      await stopping;
+
+      expect([paired.response.statusCode, paired.response.headers['set-cookie']]).toEqual([503, undefined]);
+      expect(await store.load()).toEqual(snapshot);
+      await restartController();
+      expect(
+        await controller.authorizeRequest(request('/api/conversations', { cookies: existing.cookies }))
+      ).not.toBeNull();
+    });
+
+    it('fails closed when persisted credential hashes are malformed', async () => {
+      await pair(controller);
+      const saved = await store.load();
+      saved[0].csrfHash = 'not-a-valid-hash';
+      store = sessionStoreFixture(saved);
+      await controller.stop();
+      controller = new RemoteAuthController({ getIdentity, createBackendSession, sessionStore: store });
+
+      await expect(controller.initialize()).rejects.toThrow('Invalid remote session store');
+      await expect(controller.createPairingCode()).rejects.toThrow('signed-in desktop identity');
+    });
+
+    it('rejects a new device at capacity while preserving every existing session', async () => {
+      const rawToken = 'a'.repeat(43);
+      const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+      const records = Array.from(
+        { length: 32 },
+        (_, index): PersistedRemoteSession => ({
+          id: `browser-${index}`,
+          cookieHash: hash(index === 0 ? rawToken : `device-${index}`),
+          csrfHash: hash('b'.repeat(43)),
+          identity: identity!,
+          createdAt: Date.now(),
+          expiresAt: Date.parse('2027-03-01T00:00:00Z'),
+        })
+      );
+      store = sessionStoreFixture(records);
+      await restartController();
+
+      const paired = await pair(controller);
+
+      expect([paired.response.statusCode, JSON.parse(paired.response.body).code]).toEqual([
+        409,
+        'REMOTE_SESSION_LIMIT',
+      ]);
+      expect(await store.load()).toEqual(records);
+      expect(
+        await controller.authorizeRequest(
+          request('/api/conversations', { cookies: `hqbuddy-webui-session=${rawToken}` })
+        )
+      ).not.toBeNull();
+    });
+
+    it('renews expiring Core credentials once for concurrent requests without changing browser expiry', async () => {
+      createBackendSession.mockResolvedValueOnce({
+        identity: identity!,
+        headers: CORE_HEADERS,
+        expiresAt: Date.now() + 120000,
+      });
+      const paired = await pair(controller);
+      const snapshot = await store.load();
+      vi.setSystemTime(Date.now() + 60000);
+      const renewal = deferred<RemoteBackendSession>();
+      createBackendSession.mockReturnValueOnce(renewal.promise);
+      const first = controller.authorizeRequest(request('/api/conversations', { cookies: paired.cookies }));
+      const second = controller.authorizeRequest(request('/ws', { cookies: paired.cookies, upgrade: 'websocket' }));
+      await vi.waitFor(() => expect(createBackendSession).toHaveBeenCalledTimes(2));
+      renewal.resolve({
+        identity: identity!,
+        headers: { Authorization: 'Bearer refreshed' },
+        expiresAt: Date.now() + 3600000,
+      });
+
+      expect((await Promise.all([first, second])).map((result) => result?.headers)).toEqual([
+        { Authorization: 'Bearer refreshed' },
+        { Authorization: 'Bearer refreshed' },
+      ]);
+      expect(await store.load()).toEqual(snapshot);
+    });
+
+    it('retains the browser session after Core renewal fails and succeeds on the next request', async () => {
+      const paired = await pair(controller);
+      await restartController();
+      createBackendSession.mockRejectedValueOnce(new Error('Core restarting'));
+
+      expect(await controller.authorizeRequest(request('/api/conversations', { cookies: paired.cookies }))).toBeNull();
+      expect(
+        await controller.authorizeRequest(request('/api/conversations', { cookies: paired.cookies }))
+      ).not.toBeNull();
+      expect(await store.load()).toHaveLength(1);
+    });
+
+    it.each(['logout', 'identity change', 'stop'] as const)(
+      'discards a pending Core renewal after %s',
+      async (action) => {
+        const paired = await pair(controller);
+        await restartController();
+        const renewal = deferred<RemoteBackendSession>();
+        createBackendSession.mockReturnValueOnce(renewal.promise);
+        const pending = controller.authorizeRequest(request('/api/conversations', { cookies: paired.cookies }));
+        await vi.waitFor(() => expect(createBackendSession).toHaveBeenCalledTimes(2));
+        const oldIdentity = identity!;
+        if (action === 'logout') {
+          const loggedOut = await handle(
+            controller,
+            request('/logout', { method: 'POST', cookies: paired.cookies, csrf: paired.csrf })
+          );
+          expect(loggedOut.statusCode).toBe(200);
+        } else if (action === 'identity change') {
+          identity = { id: 'account-b', username: 'Bob' };
+          await handle(controller, request('/api/auth/status'));
+        } else {
+          await controller.stop();
+        }
+        renewal.resolve({ identity: oldIdentity, headers: CORE_HEADERS });
+
+        expect(await pending).toBeNull();
+        expect(await store.load()).toHaveLength(action === 'stop' ? 1 : 0);
+      }
+    );
+  });
 });

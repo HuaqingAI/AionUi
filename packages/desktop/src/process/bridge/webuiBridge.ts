@@ -12,6 +12,7 @@ import {
   persistDesktopWebUIEnabled,
   startDesktopWebUI,
   stopDesktopWebUI,
+  suspendDesktopWebUI,
 } from '@process/utils/webuiConfig';
 
 /** Register lifecycle and pairing operations available only to the desktop. */
@@ -27,7 +28,7 @@ export function initWebuiBridge(): void {
       await persistDesktopWebUIEnabled(true);
       return handle;
     } catch (error) {
-      await stopDesktopWebUI();
+      await suspendDesktopWebUI();
       await persistDesktopWebUIEnabled(false).catch((): void => {});
       throw error;
     }

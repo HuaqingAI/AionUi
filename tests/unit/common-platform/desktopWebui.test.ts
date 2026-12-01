@@ -5,16 +5,24 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { IncomingMessage } from 'node:http';
+import { Socket } from 'node:net';
+import { FileRemoteSessionStore, type PersistedRemoteSession } from '@aionui/web-host';
 import type { WebHostHandle, WebHostOptions } from '@aionui/web-host';
 
-const { startWebHostMock, statusChangedMock } = vi.hoisted(() => ({
+const { startWebHostMock, statusChangedMock, profile } = vi.hoisted(() => ({
   startWebHostMock: vi.fn<(options: WebHostOptions) => Promise<WebHostHandle>>(),
   statusChangedMock: vi.fn(),
+  profile: { directory: '' },
 }));
 
 vi.mock('electron', () => ({
   app: {
-    getPath: () => 'C:/desktop-profile',
+    getPath: () => profile.directory,
     getVersion: () => '1.1.6',
     getAppPath: () => 'C:/desktop-app',
     isPackaged: false,
@@ -35,6 +43,33 @@ vi.mock('@aionui/web-host', async (importOriginal) => ({
 
 const backendPort = 38427;
 const desktopIdentity = { id: 'core-employee', username: 'Employee', email: 'employee@example.test' };
+const browserToken = 'a'.repeat(43);
+
+function savedSession(): PersistedRemoteSession {
+  const createdAt = Date.now();
+  const expires = new Date(createdAt);
+  const day = expires.getUTCDate();
+  expires.setUTCDate(1);
+  expires.setUTCMonth(expires.getUTCMonth() + 3);
+  const lastDay = new Date(Date.UTC(expires.getUTCFullYear(), expires.getUTCMonth() + 1, 0)).getUTCDate();
+  expires.setUTCDate(Math.min(day, lastDay));
+  return {
+    id: 'paired-phone',
+    cookieHash: createHash('sha256').update(browserToken).digest('hex'),
+    csrfHash: 'b'.repeat(64),
+    identity: desktopIdentity,
+    createdAt,
+    expiresAt: expires.getTime(),
+  };
+}
+
+function browserRequest(): IncomingMessage {
+  const request = new IncomingMessage(new Socket());
+  request.method = 'GET';
+  request.url = '/api/settings/client';
+  request.headers = { host: '127.0.0.1:25911', cookie: `hqbuddy-webui-session=${browserToken}` };
+  return request;
+}
 
 function serverHandle(port: number) {
   return {
@@ -63,6 +98,7 @@ describe('desktop WebUI lifecycle', () => {
   const releasePendingOperations: Array<() => void> = [];
 
   beforeEach(async () => {
+    profile.directory = await fs.mkdtemp(path.join(os.tmpdir(), 'hqbuddy-webui-lifecycle-'));
     vi.resetModules();
     vi.clearAllMocks();
     vi.stubGlobal('__backendPort', backendPort);
@@ -72,7 +108,9 @@ describe('desktop WebUI lifecycle', () => {
     startWebHostMock.mockReset().mockResolvedValue(host);
     service = {
       getRemoteIdentity: vi.fn().mockResolvedValue(desktopIdentity),
-      createRemoteSession: vi.fn().mockResolvedValue({ identity: desktopIdentity, headers: {} }),
+      createRemoteSession: vi
+        .fn()
+        .mockResolvedValue({ identity: desktopIdentity, headers: { Authorization: 'Bearer fixture' } }),
       fetch: vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ success: true, data: {} })),
     };
     webui = await import('@/process/utils/webuiConfig');
@@ -87,6 +125,7 @@ describe('desktop WebUI lifecycle', () => {
       for (const [options] of startWebHostMock.mock.calls) options.remoteAuth?.stop();
       vi.unstubAllGlobals();
       vi.restoreAllMocks();
+      await fs.rm(profile.directory, { recursive: true, force: true });
     }
   });
 
@@ -186,6 +225,43 @@ describe('desktop WebUI lifecycle', () => {
     await expect(previousAuth.createPairingCode()).rejects.toThrow('signed-in desktop identity');
     expect(host.stop).toHaveBeenCalledOnce();
     expect(webui.getDesktopWebUIStatus()).toMatchObject({ running: true, port: replacement.port });
+  });
+
+  it('restores existing device pairings through listener restarts and app suspension', async () => {
+    const store = new FileRemoteSessionStore(path.join(profile.directory, 'webui', 'sessions.json'));
+    await store.save([savedSession()]);
+    await webui.startDesktopWebUI({ allowRemote: true });
+    await expect(
+      startWebHostMock.mock.calls[0][0].remoteAuth!.authorizeRequest(browserRequest())
+    ).resolves.not.toBeNull();
+
+    await webui.suspendDesktopWebUI();
+    await webui.startDesktopWebUI({ allowRemote: true });
+
+    await expect(
+      startWebHostMock.mock.calls[1][0].remoteAuth!.authorizeRequest(browserRequest())
+    ).resolves.not.toBeNull();
+    expect(await store.load()).toHaveLength(1);
+  });
+
+  it('permanently clears device pairings when remote network access is disabled', async () => {
+    const store = new FileRemoteSessionStore(path.join(profile.directory, 'webui', 'sessions.json'));
+    await store.save([savedSession()]);
+    await webui.startDesktopWebUI({ allowRemote: true });
+
+    await webui.startDesktopWebUI({ allowRemote: false });
+
+    expect(await store.load()).toEqual([]);
+    await expect(startWebHostMock.mock.calls[1][0].remoteAuth!.authorizeRequest(browserRequest())).resolves.toBeNull();
+  });
+
+  it('clears saved pairings on desktop logout even when no WebUI listener is active', async () => {
+    const store = new FileRemoteSessionStore(path.join(profile.directory, 'webui', 'sessions.json'));
+    await store.save([savedSession()]);
+
+    await webui.stopDesktopWebUI();
+
+    expect(await store.load()).toEqual([]);
   });
 
   it('serializes overlapping start, stop and start requests through listener shutdown', async () => {

@@ -1,4 +1,5 @@
 import type { WebHostOptions, WebHostHandle } from './types.js';
+export { FileRemoteSessionStore } from './auth/FileRemoteSessionStore.js';
 
 export type { AppMetadata, BackendBinaryResolver, WebHostOptions, WebHostHandle } from './types.js';
 export {
@@ -6,6 +7,7 @@ export {
   type AuthorizedRemoteRequest,
   type RemoteAuthControllerOptions,
   type RemoteBackendSession,
+  type PersistedRemoteSession,
   type RemoteIdentity,
 } from './auth/index.js';
 export { startStaticServer, stopStaticServer } from './static-server.js';
@@ -67,8 +69,11 @@ export async function startWebHost(opts: WebHostOptions): Promise<WebHostHandle>
     });
   } catch (err) {
     // If static-server fails, clean up backend
-    opts.remoteAuth?.stop();
-    await backendHandle.stop();
+    try {
+      await opts.remoteAuth?.stop();
+    } finally {
+      await backendHandle.stop();
+    }
     throw err;
   }
 
@@ -81,9 +86,11 @@ export async function startWebHost(opts: WebHostOptions): Promise<WebHostHandle>
     networkUrl: staticHandle.networkUrl,
     lanIP: staticHandle.lanIP,
     async stop() {
-      opts.remoteAuth?.stop();
-      await staticHandle.stop();
-      await backendHandle.stop();
+      try {
+        await staticHandle.stop();
+      } finally {
+        await backendHandle.stop();
+      }
     },
   };
 }
