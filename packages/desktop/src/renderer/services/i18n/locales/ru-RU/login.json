@@ -37,5 +37,12 @@
     "callbackMissing": "HTH sign-in callback is missing required data",
     "exchangeFailed": "HTH sign-in failed",
     "success": "HTH sign-in successful"
-  }
+  },
+  "pairingTitle": "Сопряжение браузера",
+  "pairingDescription": "Введите код сопряжения, показанный в 华青智能助手 с выполненным входом.",
+  "pairingConnecting": "Сопряжение…",
+  "pairingFailed": "Не удалось выполнить сопряжение. Проверьте код или обновите его в 华青智能助手 и повторите попытку.",
+  "pairingCodeLabel": "Код сопряжения",
+  "pairingCodePlaceholder": "Введите 6-значный цифровой код сопряжения",
+  "pairingSubmit": "Подключить браузер"
 }

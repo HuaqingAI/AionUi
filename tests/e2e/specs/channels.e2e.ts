@@ -14,6 +14,8 @@ const ACTIVE_CHANNEL_IDS = ['telegram', 'lark', 'dingtalk'] as const;
 const COMING_SOON_CHANNEL_IDS = ['slack', 'discord'] as const;
 
 test.describe('Channels', () => {
+  test.skip(true, 'Channel settings are not exposed in this build.');
+
   test('channels settings page renders', async ({ page }) => {
     await goToChannelsTab(page);
     await expect(page.locator(channelItemById('telegram'))).toBeVisible({ timeout: 8_000 });

@@ -37,5 +37,12 @@
     "callbackMissing": "HTH sign-in callback is missing required data",
     "exchangeFailed": "HTH sign-in failed",
     "success": "HTH sign-in successful"
-  }
+  },
+  "pairingTitle": "瀏覽器配對",
+  "pairingDescription": "輸入已登入华青智能助手中顯示的配對碼。",
+  "pairingConnecting": "正在配對…",
+  "pairingFailed": "配對失敗。請核對配對碼，或在华青智能助手中更新後重試。",
+  "pairingCodeLabel": "配對碼",
+  "pairingCodePlaceholder": "輸入 6 位數字配對碼",
+  "pairingSubmit": "配對瀏覽器"
 }

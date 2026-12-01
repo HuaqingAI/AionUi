@@ -38,9 +38,11 @@ const loadSerializingBridge = async () => {
   vi.resetModules();
   const { bridge } = await import('@/common/platform/bridge');
   let incoming: TransportEmitter | undefined;
+  const outbound: Array<{ name: string; data: unknown }> = [];
 
   bridge.adapter({
     emit(name, data) {
+      outbound.push({ name, data });
       const wire = JSON.stringify({ name, data });
       const parsed = JSON.parse(wire) as { name: string; data: unknown };
       return incoming?.emit(parsed.name, parsed.data);
@@ -50,7 +52,7 @@ const loadSerializingBridge = async () => {
     },
   });
 
-  return { bridge };
+  return { bridge, getIncoming: () => incoming, outbound };
 };
 
 describe('local bridge', () => {
@@ -79,6 +81,15 @@ describe('local bridge', () => {
     expect(first).not.toHaveBeenCalled();
   });
 
+  it('returns successful payloads with error fields unchanged', async () => {
+    const { bridge } = await loadSerializingBridge();
+    const result = { error: 'business result', message: 'unchanged', success: false };
+    const endpoint = bridge.buildProvider<typeof result, void>('test.result');
+    endpoint.provider(() => result);
+
+    await expect(endpoint.invoke()).resolves.toEqual(result);
+  });
+
   it('ignores malformed requests without invoking the provider', async () => {
     const { bridge, getIncoming } = await loadLoopbackBridge();
     const handler = vi.fn(() => 'unused');
@@ -104,17 +115,45 @@ describe('local bridge', () => {
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
-  it('logs rejected providers without emitting a success callback', async () => {
+  it.each(['synchronous', 'asynchronous'] as const)(
+    'rejects %s provider failures without sending private error details',
+    async (failureMode) => {
+      const { bridge, outbound } = await loadSerializingBridge();
+      const error = Object.assign(new Error('private password and token'), { secret: 'private value' });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const interceptor = vi.fn(async () => {});
+      bridge.intercept(interceptor);
+      const endpoint = bridge.buildProvider<string, void>('test.failure');
+      endpoint.provider(() => {
+        if (failureMode === 'synchronous') throw error;
+        return Promise.reject(error);
+      });
+
+      await expect(endpoint.invoke()).rejects.toThrow('Bridge provider "test.failure" failed');
+      expect(outbound.slice(1)).toEqual([
+        { name: expect.stringMatching(/^subscribe\.error-test\.failure/), data: undefined },
+      ]);
+      expect(interceptor).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['success', 'failure'] as const)('removes both reply listeners after %s', async (outcome) => {
     const { bridge, getIncoming, outbound } = await loadLoopbackBridge();
-    const error = new Error('provider failed');
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    bridge.buildProvider<string, void>('test.failure').provider(() => Promise.reject(error));
+    const endpoint = bridge.buildProvider<string, void>('test.cleanup');
+    endpoint.provider(() => {
+      if (outcome === 'failure') throw new Error('failure');
+      return 'result';
+    });
 
-    getIncoming()?.emit('subscribe-test.failure', { id: 'request-1', data: undefined });
-    await Promise.resolve();
-    await Promise.resolve();
+    if (outcome === 'failure') {
+      await expect(endpoint.invoke()).rejects.toThrow('Bridge provider "test.cleanup" failed');
+    } else {
+      await expect(endpoint.invoke()).resolves.toBe('result');
+    }
 
-    expect(console.error).toHaveBeenCalledWith('[bridge] Provider "test.failure" failed:', error);
-    expect(outbound.some(({ name }) => name === 'subscribe.callback-test.failurerequest-1')).toBe(false);
+    const { id } = outbound[0].data as { id: string };
+    expect(getIncoming()?.emit(`subscribe.callback-test.cleanup${id}`, 'late reply')).toBe(false);
+    expect(getIncoming()?.emit(`subscribe.error-test.cleanup${id}`, undefined)).toBe(false);
   });
 });

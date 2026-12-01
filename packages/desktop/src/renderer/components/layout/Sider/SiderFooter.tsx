@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Tooltip } from '@arco-design/web-react';
 import { ArrowCircleLeft, CloseOne, Moon, Refresh, SettingTwo, SunOne, Wallet } from '@icon-park/react';
@@ -41,18 +41,24 @@ const SiderFooter: React.FC<SiderFooterProps> = ({
   const { t } = useTranslation();
   const [quotaSummary, setQuotaSummary] = useState<HTHQuotaSummary | null>(null);
   const [quotaLoading, setQuotaLoading] = useState(false);
+  const quotaRefreshRequest = useRef(0);
+  const hasFreshQuota = useRef(false);
 
   const refreshQuota = useCallback(async (): Promise<HTHQuotaSummary | null> => {
+    const requestId = ++quotaRefreshRequest.current;
     setQuotaLoading(true);
     try {
       const summary = await ipcBridge.hth.refreshQuotaSummary.invoke();
+      if (requestId !== quotaRefreshRequest.current) return null;
+      hasFreshQuota.current = true;
       setQuotaSummary(summary);
       return summary;
     } catch (error) {
+      if (requestId !== quotaRefreshRequest.current) return null;
       console.warn('[HTHQuota] Failed to refresh quota summary:', error);
       return null;
     } finally {
-      setQuotaLoading(false);
+      if (requestId === quotaRefreshRequest.current) setQuotaLoading(false);
     }
   }, []);
 
@@ -61,7 +67,7 @@ const SiderFooter: React.FC<SiderFooterProps> = ({
     void ipcBridge.hth.quotaSummary
       .invoke()
       .then((summary) => {
-        if (mounted && summary) {
+        if (mounted && summary && !hasFreshQuota.current) {
           setQuotaSummary(summary);
         }
       })
@@ -71,6 +77,7 @@ const SiderFooter: React.FC<SiderFooterProps> = ({
     void refreshQuota();
     return () => {
       mounted = false;
+      quotaRefreshRequest.current += 1;
     };
   }, [refreshQuota]);
 

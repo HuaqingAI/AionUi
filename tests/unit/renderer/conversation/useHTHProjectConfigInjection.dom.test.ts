@@ -15,6 +15,11 @@ import { resetEnsureConversationRuntimeStateForTests } from '@/renderer/pages/co
 
 const ensureRuntimeInvokeMock = vi.fn();
 const injectProjectConfigInvokeMock = vi.fn();
+const isElectronDesktopMock = vi.fn();
+
+vi.mock('@/renderer/utils/platform', () => ({
+  isElectronDesktop: () => isElectronDesktopMock(),
+}));
 
 vi.mock('@/common', () => ({
   ipcBridge: {
@@ -33,6 +38,7 @@ vi.mock('@/common', () => ({
 
 describe('useHTHProjectConfigInjection', () => {
   beforeEach(() => {
+    isElectronDesktopMock.mockReturnValue(true);
     resetHTHProjectConfigInjectionStateForTests();
     resetEnsureConversationRuntimeStateForTests();
     ensureRuntimeInvokeMock.mockReset();
@@ -86,6 +92,43 @@ describe('useHTHProjectConfigInjection', () => {
 
     expect(ensureRuntimeInvokeMock).not.toHaveBeenCalled();
     expect(injectProjectConfigInvokeMock).not.toHaveBeenCalled();
+  });
+
+  it('waits for remote runtime preparation without invoking desktop configuration IPC', async () => {
+    isElectronDesktopMock.mockReturnValue(false);
+    injectProjectConfigInvokeMock.mockImplementation(() => new Promise(() => {}));
+    const { result } = renderHook(() =>
+      useHTHProjectConfigInjection({
+        conversationId: 'conv-1',
+        workspace: 'C:/workspace',
+        assistantId: 'hth-assistant',
+      })
+    );
+    await act(async () => {
+      await result.current();
+    });
+
+    expect(ensureRuntimeInvokeMock).toHaveBeenCalledWith({ conversation_id: 'conv-1' });
+    expect(injectProjectConfigInvokeMock).not.toHaveBeenCalled();
+  });
+
+  it('propagates a remote runtime preparation failure before a message can be sent', async () => {
+    isElectronDesktopMock.mockReturnValue(false);
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    ensureRuntimeInvokeMock.mockRejectedValue(new Error('remote runtime preparation failed'));
+    const { result } = renderHook(() =>
+      useHTHProjectConfigInjection({
+        conversationId: 'conv-1',
+        workspace: 'C:/workspace',
+        assistantId: 'hth-assistant',
+      })
+    );
+    await act(async () => {
+      await expect(result.current()).rejects.toThrow('remote runtime preparation failed');
+    });
+
+    expect(injectProjectConfigInvokeMock).not.toHaveBeenCalled();
+    warning.mockRestore();
   });
 
   it('skips injection when workspace is missing', async () => {

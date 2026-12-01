@@ -37,5 +37,12 @@
     "callbackMissing": "HTH sign-in callback is missing required data",
     "exchangeFailed": "HTH sign-in failed",
     "success": "HTH sign-in successful"
-  }
+  },
+  "pairingTitle": "Сполучення браузера",
+  "pairingDescription": "Введіть код сполучення, показаний у 华青智能助手 з виконаним входом.",
+  "pairingConnecting": "Сполучення…",
+  "pairingFailed": "Не вдалося виконати сполучення. Перевірте код або оновіть його в 华青智能助手 та повторіть спробу.",
+  "pairingCodeLabel": "Код сполучення",
+  "pairingCodePlaceholder": "Введіть 6-значний цифровий код сполучення",
+  "pairingSubmit": "Сполучити браузер"
 }

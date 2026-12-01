@@ -243,6 +243,11 @@ if (win.electronAPI) {
 
   bridge.adapter({
     emit(name, data) {
+      // Core only implements the show-open provider protocol. Other native
+      // providers have no reply on this transport, so reject before queueing.
+      if (name.startsWith('subscribe-') && name !== 'subscribe-show-open') {
+        throw new Error('Desktop operation is not supported in the browser');
+      }
       const message: QueuedMessage = { name, data };
 
       ensureSocket();

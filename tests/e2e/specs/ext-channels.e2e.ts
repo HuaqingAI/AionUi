@@ -14,6 +14,8 @@ import {
 } from '../helpers';
 
 test.describe('Extension: Channel Plugins', () => {
+  test.skip(true, 'Channel settings are not exposed in this build.');
+
   test('channels page renders', async ({ page }) => {
     await goToChannelsTab(page);
     await expectBodyContainsAny(page, ['Telegram', 'Lark', 'DingTalk', 'Channel', '频道']);

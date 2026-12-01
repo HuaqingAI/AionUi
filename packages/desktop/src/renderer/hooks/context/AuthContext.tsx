@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { getRemoteCsrfToken } from '@/common/adapter/httpBridge';
 // M6: CSRF removed with legacy webserver — stub functions for compatibility, re-implement in M7
 const withCsrfToken = <T extends Record<string, unknown>>(data: T): T => data;
 const hasValidCsrfToken = (): boolean => true;
@@ -250,24 +251,21 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
       return;
     }
 
-    try {
-      await fetch('/logout', {
-        method: 'POST',
-        // Logout also needs CSRF token / 登出同样需要 CSRF Token
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        credentials: 'include',
-        body: JSON.stringify(withCsrfToken({})),
-      });
-    } catch (error) {
-      console.error('Logout request failed:', error);
-    } finally {
-      setUser(null);
-      setStatus('unauthenticated');
-      // Clear cache on logout for security
-      clearAuthCache();
-    }
+    const csrfToken = getRemoteCsrfToken();
+    const response = await fetch('/logout', {
+      method: 'POST',
+      // Logout also needs CSRF token / 登出同样需要 CSRF Token
+      headers: {
+        'Content-Type': 'application/json',
+        ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}),
+      },
+      credentials: 'include',
+      body: JSON.stringify(withCsrfToken({})),
+    });
+    if (!response.ok) throw new Error('Remote logout failed');
+    setUser(null);
+    setStatus('unauthenticated');
+    clearAuthCache();
   }, []);
 
   const value = useMemo<AuthContextValue>(

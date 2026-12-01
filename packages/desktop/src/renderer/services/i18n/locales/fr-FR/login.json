@@ -37,5 +37,12 @@
     "callbackMissing": "HTH sign-in callback is missing required data",
     "exchangeFailed": "HTH sign-in failed",
     "success": "HTH sign-in successful"
-  }
+  },
+  "pairingTitle": "Appairage du navigateur",
+  "pairingDescription": "Saisissez le code d’appairage affiché dans 华青智能助手 lorsque vous y êtes connecté.",
+  "pairingConnecting": "Appairage…",
+  "pairingFailed": "L’appairage a échoué. Vérifiez le code ou renouvelez-le dans 华青智能助手, puis réessayez.",
+  "pairingCodeLabel": "Code d’appairage",
+  "pairingCodePlaceholder": "Saisissez le code d’appairage à 6 chiffres",
+  "pairingSubmit": "Appairer le navigateur"
 }

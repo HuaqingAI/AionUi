@@ -6,6 +6,7 @@
 
 import { ipcBridge } from '@/common';
 import { useCallback, useEffect } from 'react';
+import { isElectronDesktop } from '@/renderer/utils/platform';
 import { ensureConversationRuntime } from '../utils/ensureConversationRuntime';
 
 type HTHProjectConfigInjectionParams = {
@@ -72,6 +73,8 @@ export function useHTHProjectConfigInjection({
 
     const promise = (async () => {
       await (prepareRuntime?.() ?? ensureConversationRuntime(conversationId));
+      // Remote runtime startup already waits for the host's workspace preparation.
+      if (!isElectronDesktop()) return;
       const result = await ipcBridge.hth.injectProjectConfig.invoke({
         conversationId,
         workspace,

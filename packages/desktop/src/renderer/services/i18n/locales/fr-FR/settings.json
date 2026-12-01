@@ -1543,5 +1543,12 @@
   "crossSessionMessageDesc": "Permet aux agents d'envoyer des messages à vos autres conversations. La désactivation coupe aussi la mention @@ dans la zone de saisie.",
   "crossSessionMessageDisabledBanner": "Les messages entre conversations sont désactivés, la mention @@ est indisponible.",
   "crossSessionMessageResume": "Réactiver",
-  "crossSessionMessageUpdateFailed": "Échec de la mise à jour du réglage des messages entre conversations"
+  "crossSessionMessageUpdateFailed": "Échec de la mise à jour du réglage des messages entre conversations",
+  "webui.pairingTitle": "Appairage du navigateur",
+  "webui.pairingDescription": "Ouvrez l’adresse WebUI dans un navigateur et saisissez le code d’appairage pour accéder au compte actuel de l’application de bureau. Chaque code ne peut être utilisé qu’une seule fois et expire au bout de 3 minutes.",
+  "webui.pairingIdle": "Activez WebUI pour afficher un code d’appairage.",
+  "webui.pairingCode": "Code d’appairage",
+  "webui.pairingExpires": "Le code expire dans {{seconds}} secondes et se renouvelle automatiquement.",
+  "webui.pairingRefresh": "Renouveler le code d’appairage",
+  "webui.pairingGenerateFailed": "Impossible de générer un code d’appairage."
 }

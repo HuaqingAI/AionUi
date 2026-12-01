@@ -37,5 +37,12 @@
     "networkError": "连接失败，请稍后重试",
     "serverError": "服务器开小差了，请稍后重试",
     "unknown": "登录失败，请稍后再试"
-  }
+  },
+  "pairingTitle": "浏览器配对",
+  "pairingDescription": "输入已登录华青智能助手中显示的配对码。",
+  "pairingConnecting": "正在配对…",
+  "pairingFailed": "配对失败。请核对配对码，或在华青智能助手中刷新后重试。",
+  "pairingCodeLabel": "配对码",
+  "pairingCodePlaceholder": "输入 6 位数字配对码",
+  "pairingSubmit": "配对浏览器"
 }

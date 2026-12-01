@@ -5,13 +5,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const nativeInvoke = vi.hoisted(() => vi.fn(async () => ['/native/path']));
+const nativeProviders = vi.hoisted(
+  () => new Map<string, { provider: ReturnType<typeof vi.fn>; invoke: typeof nativeInvoke }>()
+);
+const remoteReads = vi.hoisted(() => ({
+  baseUrl: '',
+  paths: [] as string[],
+  result: { source: 'paired-desktop' } as unknown,
+  error: null as Error | null,
+}));
 
 vi.mock('@/common/platform/bridge', () => ({
   bridge: {
-    buildProvider: vi.fn(() => ({
-      provider: vi.fn(),
-      invoke: nativeInvoke,
-    })),
+    buildProvider: vi.fn((key: string) => {
+      const provider = { provider: vi.fn(), invoke: nativeInvoke };
+      nativeProviders.set(key, provider);
+      return provider;
+    }),
     buildEmitter: vi.fn(() => ({
       on: vi.fn(() => vi.fn()),
       emit: vi.fn(),
@@ -23,19 +33,136 @@ vi.mock('@/common/adapter/httpBridge', () => {
   const provider = () => () => ({ provider: vi.fn(), invoke: vi.fn() });
   const emitter = () => ({ on: vi.fn(() => vi.fn()), emit: vi.fn() });
   return {
-    httpGet: provider(),
+    httpGet: (path: string | ((params: unknown) => string)) => ({
+      provider: vi.fn(),
+      invoke: vi.fn(async (params?: unknown) => {
+        remoteReads.paths.push(typeof path === 'function' ? path(params) : path);
+        if (remoteReads.error) throw remoteReads.error;
+        return remoteReads.result;
+      }),
+    }),
     httpPost: provider(),
     httpPut: provider(),
     httpPatch: provider(),
     httpDelete: provider(),
     httpRequest: vi.fn(),
-    getBaseUrl: vi.fn(() => ''),
+    getBaseUrl: vi.fn(() => remoteReads.baseUrl),
     stubProvider: vi.fn(() => ({ provider: vi.fn(), invoke: vi.fn() })),
     withResponseMap: vi.fn((inner: unknown) => inner),
     wsEmitter: vi.fn(emitter),
     wsMappedEmitter: vi.fn(emitter),
     stubEmitter: vi.fn(emitter),
   };
+});
+
+type AdapterModule = typeof import('@/common/adapter/ipcBridge');
+
+describe('paired-browser desktop read dispatch', () => {
+  beforeEach(() => {
+    nativeInvoke.mockClear();
+    remoteReads.paths.length = 0;
+    remoteReads.baseUrl = '';
+    remoteReads.result = { source: 'paired-desktop' };
+    remoteReads.error = null;
+    setElectron(false);
+  });
+
+  afterEach(() => {
+    const runtime = globalThis as unknown as { window?: WindowWithElectron };
+    delete runtime.window;
+  });
+
+  it.each([
+    {
+      operation: 'account',
+      path: '/api/remote/account',
+      invoke: (adapter: AdapterModule) => adapter.hth.authStatus.invoke(),
+    },
+    {
+      operation: 'model catalog',
+      path: '/api/remote/model-catalog',
+      invoke: (adapter: AdapterModule) => adapter.hth.initialModelCatalog.invoke(),
+    },
+    {
+      operation: 'runtime model choices',
+      path: '/api/remote/runtime-model-choices?assistant_id=assistant%2F%3Fx%3D1%26y%3Dtwo',
+      invoke: (adapter: AdapterModule) =>
+        adapter.hth.runtimeModelChoices.invoke({ assistant_id: 'assistant/?x=1&y=two' }),
+    },
+    {
+      operation: 'model pricing',
+      path: '/api/remote/model-pricing?model_ids=%5B%22model%2Fa%22%2C%22model%20b%22%5D',
+      invoke: (adapter: AdapterModule) =>
+        adapter.hth.modelPricingDescriptions.invoke({ modelIds: ['model/a', 'model b'] }),
+    },
+    {
+      operation: 'environment status',
+      path: '/api/remote/environment-status',
+      invoke: (adapter: AdapterModule) => adapter.systemSettings.isManagedEnvironmentReady.invoke(),
+    },
+    {
+      operation: 'quota summary',
+      path: '/api/remote/quota-summary',
+      invoke: (adapter: AdapterModule) => adapter.hth.quotaSummary.invoke(),
+    },
+    {
+      operation: 'fresh quota summary',
+      path: '/api/remote/quota-summary?refresh=true',
+      invoke: (adapter: AdapterModule) => adapter.hth.refreshQuotaSummary.invoke(),
+    },
+    {
+      operation: 'browser MCP',
+      path: '/api/remote/browser-mcp',
+      invoke: (adapter: AdapterModule) => adapter.application.getBrowserMcpServer.invoke(),
+    },
+  ])('reads $operation through the restricted HTTP gateway', async ({ path, invoke }) => {
+    const adapter = await import('@/common/adapter/ipcBridge');
+
+    await expect(invoke(adapter)).resolves.toBe(remoteReads.result);
+    expect(remoteReads.paths).toEqual([path]);
+    expect(nativeInvoke).not.toHaveBeenCalled();
+  });
+
+  it.each(['desktop', 'main'] as const)('keeps %s reads on their original native provider', async (runtime) => {
+    const adapter = await import('@/common/adapter/ipcBridge');
+    if (runtime === 'desktop') {
+      setElectron(true);
+    } else {
+      const globalRuntime = globalThis as unknown as { window?: WindowWithElectron };
+      delete globalRuntime.window;
+    }
+    remoteReads.baseUrl = 'http://127.0.0.1:64722';
+
+    await expect(adapter.hth.refreshQuotaSummary.invoke()).resolves.toEqual(['/native/path']);
+    expect(nativeInvoke).toHaveBeenCalledOnce();
+    expect(remoteReads.paths).toEqual([]);
+  });
+
+  it('retains native provider registration for desktop and main callers', async () => {
+    const { hth } = await import('@/common/adapter/ipcBridge');
+    const handler = vi.fn();
+
+    hth.refreshQuotaSummary.provider(handler);
+
+    expect(nativeProviders.get('hth.refresh-quota-summary')?.provider).toHaveBeenCalledWith(handler);
+  });
+
+  it('propagates a rejected gateway read to its browser caller', async () => {
+    const { hth } = await import('@/common/adapter/ipcBridge');
+    remoteReads.error = new Error('Remote session expired');
+
+    await expect(hth.authStatus.invoke()).rejects.toThrow('Remote session expired');
+    expect(nativeInvoke).not.toHaveBeenCalled();
+  });
+
+  it('does not expose other native desktop operations through remote HTTP', async () => {
+    const { hth } = await import('@/common/adapter/ipcBridge');
+
+    await hth.startLogin.invoke({ baseUrl: 'https://hth.example.test' });
+
+    expect(nativeInvoke).toHaveBeenCalledWith({ baseUrl: 'https://hth.example.test' });
+    expect(remoteReads.paths).toEqual([]);
+  });
 });
 
 type WindowWithElectron = { electronAPI?: unknown };

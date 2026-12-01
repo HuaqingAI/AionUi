@@ -154,6 +154,18 @@ export type HttpRequestOptions = {
   headers?: Record<string, string>;
 };
 
+/** Read the gateway's session-bound CSRF token in a remote browser. */
+export function getRemoteCsrfToken(): string | undefined {
+  if (typeof document === 'undefined' || typeof document.cookie !== 'string') return undefined;
+  for (const part of document.cookie.split(';')) {
+    const cookie = part.trim();
+    if (cookie.startsWith('hqbuddy-webui-csrf=')) {
+      return cookie.slice('hqbuddy-webui-csrf='.length);
+    }
+  }
+  return undefined;
+}
+
 const SENSITIVE_LOG_KEY_PATTERN = /api[_-]?key|authorization|auth[_-]?token|access[_-]?token|refresh[_-]?token|secret/i;
 
 function redactForLog(value: unknown, depth = 0): unknown {
@@ -187,6 +199,16 @@ export async function httpRequest<T>(
 
   if (options?.headers) {
     Object.assign(headers, options.headers);
+  }
+
+  if (
+    isWebUiBrowserMode() &&
+    typeof window.location?.origin === 'string' &&
+    new URL(url, window.location.origin).origin === window.location.origin &&
+    !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase())
+  ) {
+    const csrfToken = getRemoteCsrfToken();
+    if (csrfToken) headers['x-csrf-token'] = csrfToken;
   }
 
   console.debug(

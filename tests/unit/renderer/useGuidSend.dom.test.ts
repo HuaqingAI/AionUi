@@ -22,6 +22,11 @@ const setConfigOptionInvokeMock = vi.fn();
 const injectProjectConfigInvokeMock = vi.fn();
 const getConversationOrNullMock = vi.fn();
 const swrMutateMock = vi.fn();
+const isElectronDesktopMock = vi.fn();
+
+vi.mock('@/renderer/utils/platform', () => ({
+  isElectronDesktop: () => isElectronDesktopMock(),
+}));
 
 vi.mock('@/common', () => ({
   ipcBridge: {
@@ -121,6 +126,7 @@ const openCodeConfigOptions = (effort: string): AcpConfigOptionDto[] => [
 
 describe('useGuidSend', () => {
   beforeEach(() => {
+    isElectronDesktopMock.mockReturnValue(true);
     sessionStorage.clear();
     resetHTHProjectConfigInjectionStateForTests();
     resetEnsureConversationRuntimeStateForTests();
@@ -216,17 +222,18 @@ describe('useGuidSend', () => {
     expect(deps.navigate).toHaveBeenCalledWith('/conversation/conv-1');
   });
 
-  it('keeps an empty OpenCode start idle after its preparation finishes', async () => {
+  it.each(['codex', 'opencode'])('prepares an attachment-only first turn for %s', async (backend) => {
     const deps = createDeps();
-    deps.selectedAssistantBackend = 'opencode';
-    deps.input = '   ';
+    deps.selectedAssistantBackend = backend;
+    deps.input = '';
+    deps.files = [{ kind: 'project', pe_id: 'project-1', relative_path: '' }];
     const { result } = renderHook(() => useGuidSend(deps));
 
     await act(async () => {
       await result.current.handleSend();
     });
 
-    expect(getConversationPreparation('conv-1')?.initialMessage).toBeUndefined();
+    expect(getConversationPreparation('conv-1')?.initialMessage).toEqual({ input: '', files: deps.files });
     expect(sessionStorage.getItem('acp_initial_message_conv-1')).toBeNull();
     expect(deps.navigate).toHaveBeenCalledWith('/conversation/conv-1');
   });
@@ -242,6 +249,30 @@ describe('useGuidSend', () => {
     expect(deps.navigate).not.toHaveBeenCalled();
     expect(getConversationPreparation('conv-1')).toBeNull();
   });
+  it.each(['claude', 'aionrs'])(
+    'opens a remote %s conversation without calling desktop-only configuration IPC',
+    async (backend) => {
+      isElectronDesktopMock.mockReturnValue(false);
+      injectProjectConfigInvokeMock.mockImplementation(() => new Promise(() => {}));
+      createConversationInvokeMock.mockResolvedValue({ id: 'conv-1', extra: { workspace: 'C:/workspace' } });
+      const deps = createDeps();
+      deps.selectedAssistantBackend = backend;
+      if (backend === 'aionrs') {
+        deps.current_model = { provider_id: 'openai', model: 'gpt-6.1-sol', use_model: 'gpt-6.1-sol' } as never;
+      }
+      const { result } = renderHook(() => useGuidSend(deps));
+      await act(async () => {
+        await result.current.handleSend();
+      });
+
+      expect(deps.navigate).toHaveBeenCalledWith('/conversation/conv-1');
+      expect(injectProjectConfigInvokeMock).not.toHaveBeenCalled();
+      expect(sessionStorage.getItem(`${backend === 'aionrs' ? 'aionrs' : 'acp'}_initial_message_conv-1`)).toBe(
+        JSON.stringify({ input: 'hello' })
+      );
+    }
+  );
+
   it('passes selected mode into assistant conversation overrides when creating a preset ACP conversation', async () => {
     const deps = createDeps();
     deps.selectedThoughtLevelValue = 'high';
@@ -546,43 +577,72 @@ describe('useGuidSend', () => {
     expect(createConversationInvokeMock).not.toHaveBeenCalled();
   });
 
-  it('allows an empty-input start: creates the conversation but stashes no initial ACP message', async () => {
-    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+  it.each([
+    ['claude', ''],
+    ['aionrs', '   '],
+    ['codex', '\n\t '],
+    ['opencode', '\u3000'],
+  ])('blocks empty %s input despite selected assistant, model, workspace, skills and MCP', async (backend, input) => {
     const deps = createDeps();
-    deps.input = '   '; // whitespace only counts as empty
+    deps.input = input;
+    deps.selectedAssistantBackend = backend;
+    deps.dir = 'C:/workspace';
+    deps.guidEnabledSkills = ['selected-skill'];
+    deps.current_model = { provider_id: 'openai', model: 'gpt-6.1-sol', use_model: 'gpt-6.1-sol' } as never;
 
     const { result } = renderHook(() => useGuidSend(deps));
 
-    // Empty input is no longer gated once an assistant is selected.
-    expect(result.current.isButtonDisabled).toBe(false);
+    expect(result.current.isButtonDisabled).toBe(true);
 
     await act(async () => {
       await result.current.handleSend();
+      result.current.sendMessageHandler();
     });
 
-    expect(createConversationInvokeMock).toHaveBeenCalledTimes(1);
-    expect(deps.navigate).toHaveBeenCalledWith('/conversation/conv-1');
-    // No initial message is queued, so the window opens idle on the empty state.
-    expect(setItemSpy).not.toHaveBeenCalledWith('acp_initial_message_conv-1', expect.anything());
-    setItemSpy.mockRestore();
+    expect(createConversationInvokeMock).not.toHaveBeenCalled();
+    expect(deps.navigate).not.toHaveBeenCalled();
+    expect(deps.setLoading).not.toHaveBeenCalled();
   });
 
-  it('allows an empty-input start for aionrs without stashing an initial message', async () => {
-    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
-    const deps = createDeps();
-    deps.input = '';
-    deps.selectedAssistantBackend = 'aionrs';
-    deps.current_model = { provider_id: 'openai', model: 'gemini-2.5-pro', use_model: 'gemini-2.5-pro' } as never;
+  it.each(['claude', 'aionrs'])(
+    'blocks an empty %s input in the browser without clearing configuration',
+    async (backend) => {
+      isElectronDesktopMock.mockReturnValue(false);
+      const deps = createDeps();
+      deps.input = '\n\t ';
+      deps.selectedAssistantBackend = backend;
+      deps.dir = 'C:/workspace';
+      const { result } = renderHook(() => useGuidSend(deps));
 
-    const { result } = renderHook(() => useGuidSend(deps));
+      await act(async () => result.current.sendMessageHandler());
 
-    await act(async () => {
-      await result.current.handleSend();
-    });
+      expect(createConversationInvokeMock).not.toHaveBeenCalled();
+      expect(deps.setDir).not.toHaveBeenCalled();
+      expect(deps.setInput).not.toHaveBeenCalled();
+    }
+  );
 
-    expect(createConversationInvokeMock).toHaveBeenCalledTimes(1);
-    expect(deps.navigate).toHaveBeenCalledWith('/conversation/conv-1');
-    expect(setItemSpy).not.toHaveBeenCalledWith('aionrs_initial_message_conv-1', expect.anything());
-    setItemSpy.mockRestore();
-  });
+  it.each(['claude', 'aionrs'])(
+    'preserves an attachment-only %s message when opening a remote conversation',
+    async (backend) => {
+      isElectronDesktopMock.mockReturnValue(false);
+      const deps = createDeps();
+      deps.input = '';
+      deps.files = [{ kind: 'upload', path: '/uploads/report.pdf' }];
+      deps.selectedAssistantBackend = backend;
+      deps.current_model = { provider_id: 'openai', model: 'gpt-6.1-sol', use_model: 'gpt-6.1-sol' } as never;
+
+      const { result } = renderHook(() => useGuidSend(deps));
+      expect(result.current.isButtonDisabled).toBe(false);
+
+      await act(async () => {
+        await result.current.handleSend();
+      });
+
+      expect(createConversationInvokeMock).toHaveBeenCalledTimes(1);
+      expect(sessionStorage.getItem(`${backend === 'aionrs' ? 'aionrs' : 'acp'}_initial_message_conv-1`)).toBe(
+        JSON.stringify({ input: '', files: deps.files })
+      );
+    }
+  );
 });

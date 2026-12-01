@@ -236,4 +236,47 @@ describe('browser WebSocket realtime error handling', () => {
     expect(location.hash).toBe('');
     expect(FakeWebSocket.instances).toHaveLength(2);
   });
+
+  it.each(['subscribe-hth.start-login', 'subscribe-window-controls:minimize', 'subscribe-show-open-extra'])(
+    'rejects unsupported native request %s before sending it to Core',
+    async (name) => {
+      const { adapter, socket } = await loadBrowserAdapter();
+
+      expect(() => adapter.emit(name, { id: 'request-1', data: { privateValue: 'private-request-value' } })).toThrow(
+        'Desktop operation is not supported in the browser'
+      );
+      expect(socket.sentMessages).toEqual([]);
+    }
+  );
+
+  it('continues sending the supported show-open request and ordinary business events', async () => {
+    const { adapter, socket } = await loadBrowserAdapter();
+    const openRequest = { id: 'request-1', data: { properties: ['openDirectory'] } };
+    const filesystemRequest = { jsonrpc: '2.0', id: 'filesystem-1', method: 'workspace/list' };
+
+    adapter.emit('subscribe-show-open', openRequest);
+    adapter.emit('fs', filesystemRequest);
+
+    expect(socket.sentMessages.map((message) => JSON.parse(message))).toEqual([
+      { name: 'subscribe-show-open', data: openRequest },
+      { name: 'fs', data: filesystemRequest },
+    ]);
+  });
+
+  it('keeps native provider requests on Electron IPC', async () => {
+    vi.resetModules();
+    FakeWebSocket.instances = [];
+    platformMock.adapter.mockClear();
+    setupBrowserGlobals();
+    const nativeEmit = vi.fn();
+    Object.assign(window, { electronAPI: { emit: nativeEmit, on: vi.fn() } });
+    await import('@/common/adapter/browser');
+    const adapter = platformMock.adapter.mock.calls[0]?.[0] as BridgeAdapter;
+    const request = { id: 'request-1', data: {} };
+
+    adapter.emit('subscribe-hth.start-login', request);
+
+    expect(nativeEmit).toHaveBeenCalledWith('subscribe-hth.start-login', request);
+    expect(FakeWebSocket.instances).toEqual([]);
+  });
 });

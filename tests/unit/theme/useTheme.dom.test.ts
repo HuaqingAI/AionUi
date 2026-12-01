@@ -162,4 +162,74 @@ describe('useTheme persistence', () => {
     expect(result.current[0]?.appearance).toBe('light');
     expect(publishMock).not.toHaveBeenCalled();
   });
+
+  describe('remote browser preference writes', () => {
+    const dom = (globalThis as typeof globalThis & { jsdom: { reconfigure: (options: { url: string }) => void } })
+      .jsdom;
+    const csrfToken = 'b'.repeat(43);
+    let originalUrl: string;
+    let backendPortDescriptor: PropertyDescriptor | undefined;
+
+    beforeEach(() => {
+      originalUrl = window.location.href;
+      backendPortDescriptor = Object.getOwnPropertyDescriptor(window, '__backendPort');
+      delete window.__backendPort;
+      dom.reconfigure({ url: 'https://remote-settings.example:25809/' });
+      document.cookie = `hqbuddy-remote-csrf=${csrfToken}; Path=/; Secure; SameSite=Strict`;
+      vi.spyOn(console, 'debug').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      document.cookie = 'hqbuddy-remote-csrf=; Path=/; Secure; Max-Age=0';
+      if (backendPortDescriptor) {
+        Object.defineProperty(window, '__backendPort', backendPortDescriptor);
+      } else {
+        delete window.__backendPort;
+      }
+      dom.reconfigure({ url: originalUrl });
+    });
+
+    it('saves one preference with the remote session CSRF token', async () => {
+      await configService.set('theme.activeId', 'dark');
+
+      expect(fetchMock).toHaveBeenCalledWith('/api/settings/client', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrfToken },
+        body: JSON.stringify({ 'theme.activeId': 'dark' }),
+      });
+      expect(configService.get('theme.activeId')).toBe('dark');
+    });
+
+    it('saves a preference batch with the remote session CSRF token', async () => {
+      const entries = { 'theme.activeId': 'dark', 'ui.fontSize.app': 14 } as const;
+
+      await configService.setBatch(entries);
+
+      expect(fetchMock).toHaveBeenCalledWith('/api/settings/client', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrfToken },
+        body: JSON.stringify(entries),
+      });
+      expect(configService.get('ui.fontSize.app')).toBe(14);
+    });
+
+    it.each(['set', 'setBatch'] as const)(
+      'rejects a %s write when the gateway rejects the CSRF token',
+      async (method) => {
+        fetchMock.mockResolvedValueOnce(
+          Response.json(
+            { success: false, error: 'CSRF token validation failed', code: 'CSRF_INVALID' },
+            { status: 403 }
+          )
+        );
+
+        const write =
+          method === 'set'
+            ? configService.set('theme.activeId', 'dark')
+            : configService.setBatch({ 'theme.activeId': 'dark' });
+
+        await expect(write).rejects.toMatchObject({ status: 403, code: 'CSRF_INVALID' });
+      }
+    );
+  });
 });

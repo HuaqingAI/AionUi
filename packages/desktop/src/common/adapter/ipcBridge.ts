@@ -125,7 +125,7 @@ import type {
 import type { AgentMetadata } from '@/renderer/utils/model/agentTypes';
 import type { Theme } from '@/common/theme/types';
 import type { AttachFolderRequest, ProjectDetailDto, ProjectEntryDto } from '@/common/types/project';
-import type { ChatFileRef, ContentEncoding } from '@/common/types/chatFile';
+import { hasChatMessageContent, type ChatFileRef, type ContentEncoding } from '@/common/types/chatFile';
 import type { ProtocolDetectionRequest, ProtocolDetectionResponse } from '../utils/protocolDetector';
 import {
   buildCreateConversationBody,
@@ -134,6 +134,7 @@ import {
   toApiModelOptional,
 } from './apiModelMapper';
 import {
+  getBaseUrl,
   httpDelete,
   httpGet,
   httpPatch,
@@ -176,6 +177,19 @@ const httpGetClientSetting = <T>(key: string) => ({
     return data?.[key];
   }) as () => Promise<T | undefined>,
 });
+
+/** Keep desktop provider registration while exposing only approved reads to paired browsers. */
+function desktopReadableProvider<Data, Params = void>(key: string, path: string | ((params: Params) => string)) {
+  const native = bridge.buildProvider<Data, Params>(key);
+  const remote = httpGet<Data, Params>(path);
+  return {
+    ...native,
+    invoke: ((params?: Params) => {
+      const invoke = (getBaseUrl() === '' ? remote.invoke : native.invoke) as (params?: Params) => Promise<Data>;
+      return invoke(params);
+    }) as typeof native.invoke,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Shell — routed to POST /api/shell/*
@@ -296,10 +310,17 @@ export const auth = {
 // Conversation — REST + WS
 // ---------------------------------------------------------------------------
 
-/** Include the desktop browser as a session MCP without changing the user's MCP selection. */
+function assertChatMessageContent(input: string, files?: readonly unknown[]): void {
+  if (hasChatMessageContent(input, files)) return;
+  const error = new Error('Message content is empty');
+  error.name = 'EmptyMessageError';
+  throw error;
+}
+
+/** Include the host's browser in desktop and WebUI sessions without changing the user's MCP selection. */
 async function createConversationWithBrowser(params: ICreateConversationParams): Promise<TChatConversation> {
   let body = params;
-  if (typeof window !== 'undefined' && window.electronAPI) {
+  if (typeof window !== 'undefined') {
     let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
       const response = await Promise.race([
@@ -441,16 +462,19 @@ export const conversation = {
   activeCount: httpGet<{ count: number }>('/api/conversations/active-count'),
   sendMessage: httpPost<ISendMessageResult, ISendMessageParams>(
     (p) => `/api/conversations/${p.conversation_id}/messages`,
-    (p) => ({
-      content: p.input,
-      files: p.files,
-      // `@@` session references. Omitting this silently breaks the feature end
-      // to end: the backend's send-boundary resolver would always see an empty
-      // list and neither side would report an error.
-      sessions: p.sessions,
-      loading_id: p.loading_id,
-      inject_skills: p.inject_skills,
-    })
+    (p) => {
+      assertChatMessageContent(p.input, p.files);
+      return {
+        content: p.input,
+        files: p.files,
+        // `@@` session references. Omitting this silently breaks the feature end
+        // to end: the backend's send-boundary resolver would always see an empty
+        // list and neither side would report an error.
+        sessions: p.sessions,
+        loading_id: p.loading_id,
+        inject_skills: p.inject_skills,
+      };
+    }
   ),
   getSlashCommands: httpGet<AcpSlashCommandApiItem[], { conversation_id: string }>(
     (p) => `/api/conversations/${p.conversation_id}/slash-commands`
@@ -469,7 +493,10 @@ export const conversation = {
   >((p) => `/api/conversations/${p.conversation_id}/usage`),
   askSideQuestion: httpPost<ConversationSideQuestionResult, { conversation_id: string; question: string }>(
     (p) => `/api/conversations/${p.conversation_id}/side-question`,
-    (p) => ({ question: p.question })
+    (p) => {
+      assertChatMessageContent(p.question);
+      return { question: p.question };
+    }
   ),
   confirmMessage: httpPost<void, IConfirmMessageParams>(
     (p) => `/api/conversations/${p.conversation_id}/confirmations/${encodeURIComponent(p.call_id)}/confirm`,
@@ -819,8 +846,9 @@ export const application = {
   setZoomFactor: bridge.buildProvider<number, { factor: number }>('app.set-zoom-factor'),
   getCdpStatus: bridge.buildProvider<IBridgeResponse<ICdpStatus>, void>('app.get-cdp-status'),
   updateCdpConfig: bridge.buildProvider<IBridgeResponse<ICdpConfig>, Partial<ICdpConfig>>('app.update-cdp-config'),
-  getBrowserMcpServer: bridge.buildProvider<IBridgeResponse<ISessionMcpServer | null>, void>(
-    'app.get-browser-mcp-server'
+  getBrowserMcpServer: desktopReadableProvider<IBridgeResponse<ISessionMcpServer | null>>(
+    'app.get-browser-mcp-server',
+    '/api/remote/browser-mcp'
   ),
   browserOpenRequested: bridge.buildEmitter<BrowserOpenRequest>('app.browser-open-requested'),
   browserOpenResult: bridge.buildProvider<IBridgeResponse<void>, BrowserOpenFailure>('app.browser-open-result'),
@@ -884,26 +912,37 @@ export const hth = {
     ),
     changed: bridge.buildEmitter<HTHNotificationChanged>('hth.notifications.changed'),
   },
-  authStatus: bridge.buildProvider<HTHAuthStatus, void>('hth.auth-status'),
+  authStatus: desktopReadableProvider<HTHAuthStatus>('hth.auth-status', '/api/remote/account'),
   startLogin: bridge.buildProvider<HTHStartLoginResult, HTHStartLoginRequest>('hth.start-login'),
   openDefaultBrowserSettings: bridge.buildProvider<boolean, void>('hth.open-default-browser-settings'),
   exchangeLoginCode: bridge.buildProvider<HTHAuthStatus, HTHExchangeLoginCodeRequest>('hth.exchange-login-code'),
   logout: bridge.buildProvider<HTHAuthStatus, void>('hth.logout'),
   syncAgentConfigs: bridge.buildProvider<HTHSyncResult, HTHSyncAgentConfigsRequest>('hth.sync-agent-configs'),
   checkAgentUpdates: bridge.buildProvider<HTHAssistantUpdate[], void>('hth.check-agent-updates'),
-  initialModelCatalog: bridge.buildProvider<HTHInitialModelCatalog | null, void>('hth.initial-model-catalog'),
-  runtimeModelChoices: bridge.buildProvider<HTHRuntimeModelChoices, HTHRuntimeModelChoicesRequest>(
-    'hth.runtime-model-choices'
+  initialModelCatalog: desktopReadableProvider<HTHInitialModelCatalog | null>(
+    'hth.initial-model-catalog',
+    '/api/remote/model-catalog'
+  ),
+  runtimeModelChoices: desktopReadableProvider<HTHRuntimeModelChoices, HTHRuntimeModelChoicesRequest>(
+    'hth.runtime-model-choices',
+    (params) => `/api/remote/runtime-model-choices?assistant_id=${encodeURIComponent(params.assistant_id)}`
   ),
   syncAgentConfigsProgress: bridge.buildEmitter<HTHSyncProgressEvent>('hth.sync-agent-configs.progress'),
   injectProjectConfig: bridge.buildProvider<HTHInjectProjectConfigResult, HTHInjectProjectConfigRequest>(
     'hth.inject-project-config'
   ),
-  modelPricingDescriptions: bridge.buildProvider<HTHModelPricingDescriptionsResult, HTHModelPricingDescriptionsRequest>(
-    'hth.model-pricing-descriptions'
+  modelPricingDescriptions: desktopReadableProvider<
+    HTHModelPricingDescriptionsResult,
+    HTHModelPricingDescriptionsRequest
+  >(
+    'hth.model-pricing-descriptions',
+    (params) => `/api/remote/model-pricing?model_ids=${encodeURIComponent(JSON.stringify(params.modelIds))}`
   ),
-  quotaSummary: bridge.buildProvider<HTHQuotaSummary | null, void>('hth.quota-summary'),
-  refreshQuotaSummary: bridge.buildProvider<HTHQuotaSummary, void>('hth.refresh-quota-summary'),
+  quotaSummary: desktopReadableProvider<HTHQuotaSummary | null>('hth.quota-summary', '/api/remote/quota-summary'),
+  refreshQuotaSummary: desktopReadableProvider<HTHQuotaSummary>(
+    'hth.refresh-quota-summary',
+    '/api/remote/quota-summary?refresh=true'
+  ),
   uploadClientLogs: bridge.buildProvider<HTHUploadClientLogsResult, HTHUploadClientLogsRequest>(
     'hth.upload-client-logs'
   ),
@@ -1719,7 +1758,10 @@ export const systemSettings = {
   setPetDnd: bridge.buildProvider<void, { dnd: boolean }>('system-settings:set-pet-dnd'),
   getPetConfirmEnabled: bridge.buildProvider<boolean, void>('system-settings:get-pet-confirm-enabled'),
   setPetConfirmEnabled: bridge.buildProvider<void, { enabled: boolean }>('system-settings:set-pet-confirm-enabled'),
-  isManagedEnvironmentReady: bridge.buildProvider<boolean, void>('system-settings:is-managed-environment-ready'),
+  isManagedEnvironmentReady: desktopReadableProvider<boolean>(
+    'system-settings:is-managed-environment-ready',
+    '/api/remote/environment-status'
+  ),
   retryManagedPythonRuntime: bridge.buildProvider<IManagedPythonBootstrapResult, void>(
     'system-settings:retry-managed-python-runtime'
   ),
@@ -1774,8 +1816,8 @@ export const task = {
 
 // ---------------------------------------------------------------------------
 // WebUI — mix: start/stop/getStatus/statusChanged stay IPC (Electron-only
-// lifecycle owned by the main process, can't run in backend); credential
-// operations route to backend /api/webui/* under local-mode.
+// lifecycle owned by the main process, can't run in backend). Pairing codes
+// are created only through desktop IPC; browsers exchange them over HTTP.
 // ---------------------------------------------------------------------------
 
 export interface IWebUIStatus {
@@ -1787,6 +1829,7 @@ export interface IWebUIStatus {
   lanIP?: string;
   adminUsername: string;
   initialPassword?: string;
+  authMode?: 'pairing';
 }
 
 export interface IWebUIStartResult {
@@ -1796,6 +1839,7 @@ export interface IWebUIStartResult {
   networkUrl?: string;
   lanIP?: string;
   initialPassword?: string;
+  authMode?: 'pairing';
 }
 
 export const webui = {
@@ -1804,11 +1848,13 @@ export const webui = {
   stop: bridge.buildProvider<void, void>('webui.stop'),
   statusChanged: bridge.buildEmitter<{
     running: boolean;
+    allowRemote?: boolean;
     port?: number;
     localUrl?: string;
     networkUrl?: string;
     lanIP?: string;
     initialPassword?: string;
+    authMode?: 'pairing';
   }>('webui.status-changed'),
   changePassword: httpPost<void, { newPassword: string }>('/api/webui/change-password', (p) => ({
     new_password: p.newPassword,
@@ -1817,7 +1863,9 @@ export const webui = {
     new_username: p.newUsername,
   })),
   resetPassword: httpPost<{ new_password: string }, void>('/api/webui/reset-password'),
-  generateQRToken: httpPost<{ token: string; expires_at_ms: number }, void>('/api/webui/generate-qr-token'),
+  generatePairingCode: bridge.buildProvider<{ code: string; expires_at_ms: number }, void>(
+    'webui.generate-pairing-code'
+  ),
 };
 
 // ---------------------------------------------------------------------------
@@ -2537,17 +2585,17 @@ export const team = {
   }),
   sendMessage: httpPost<ITeamRunAck, ISendTeamMessageParams>(
     (p) => `/api/teams/${p.team_id}/messages`,
-    (p) => ({
-      content: p.input,
-      files: p.files,
-    })
+    (p) => {
+      assertChatMessageContent(p.input, p.files);
+      return { content: p.input, files: p.files };
+    }
   ),
   sendMessageToAgent: httpPost<ITeamRunAck, ISendTeamAgentMessageParams>(
     (p) => `/api/teams/${p.team_id}/agents/${p.slot_id}/messages`,
-    (p) => ({
-      content: p.input,
-      files: p.files,
-    })
+    (p) => {
+      assertChatMessageContent(p.input, p.files);
+      return { content: p.input, files: p.files };
+    }
   ),
   interruptAgent: httpPost<ITeamInterruptAgentResponse, IInterruptTeamAgentParams>(
     (p) => `/api/teams/${p.team_id}/agents/${p.slot_id}/interrupt`,

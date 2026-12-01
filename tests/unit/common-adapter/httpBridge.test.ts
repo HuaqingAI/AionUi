@@ -483,6 +483,109 @@ describe('httpBridge', () => {
       expect(fetchSpy.mock.calls[0][1]?.body).toBe('{"key":"value"}');
       expect(fetchSpy.mock.calls[0][1]?.headers).toEqual({ 'Content-Type': 'application/json' });
     });
+
+    describe('remote browser CSRF protection', () => {
+      const origin = 'https://remote.example:25809';
+      const csrfToken = 'a'.repeat(43);
+      const fetchSpy = vi.fn<typeof fetch>();
+
+      beforeEach(() => {
+        vi.stubGlobal('window', { location: new URL(origin) });
+        vi.stubGlobal('document', { cookie: `other=value; hqbuddy-webui-csrf=${csrfToken}; trailing=value` });
+        fetchSpy.mockReset().mockImplementation(async () => Response.json({ success: true, data: {} }));
+        vi.stubGlobal('fetch', fetchSpy);
+        vi.spyOn(console, 'debug').mockImplementation(() => {});
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+      });
+
+      it.each(['POST', 'PUT', 'PATCH', 'DELETE'])(
+        'attaches the session CSRF cookie to same-origin %s requests',
+        async (method) => {
+          await httpRequest(method, '/api/settings/client', { 'theme.activeId': 'dark' });
+
+          expect(fetchSpy).toHaveBeenCalledWith('/api/settings/client', {
+            method,
+            headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrfToken },
+            body: JSON.stringify({ 'theme.activeId': 'dark' }),
+          });
+        }
+      );
+
+      it.each(['GET', 'HEAD', 'OPTIONS'])('omits the CSRF token from safe %s requests', async (method) => {
+        await httpRequest(method, '/api/settings/client');
+
+        expect(fetchSpy.mock.calls[0][1]?.headers).toEqual({});
+      });
+
+      it.each(['https://external.example/api/settings', '//external.example/api/settings'])(
+        'does not disclose the CSRF token to %s',
+        async (url) => {
+          await httpRequest('POST', url, { setting: true });
+
+          expect(fetchSpy.mock.calls[0][1]?.headers).toEqual({ 'Content-Type': 'application/json' });
+        }
+      );
+
+      it('sends an absolute same-origin request with the current CSRF token', async () => {
+        await httpRequest('POST', `${origin}/api/settings/client`);
+        vi.stubGlobal('document', { cookie: 'hqbuddy-webui-csrf=rotated-session-token' });
+        await httpRequest('POST', '/api/settings/client');
+
+        expect(fetchSpy.mock.calls.map(([, init]) => init?.headers)).toEqual([
+          { 'x-csrf-token': csrfToken },
+          { 'x-csrf-token': 'rotated-session-token' },
+        ]);
+      });
+
+      it('does not treat a similarly named cookie as a session CSRF token', async () => {
+        vi.stubGlobal('document', { cookie: `other-hqbuddy-webui-csrf=${csrfToken}` });
+
+        await httpRequest('POST', '/api/settings/client');
+
+        expect(fetchSpy.mock.calls[0][1]?.headers).toEqual({});
+      });
+
+      it('omits browser CSRF headers in the main process', async () => {
+        vi.stubGlobal('window', undefined);
+        vi.stubGlobal('document', undefined);
+
+        await httpRequest('POST', '/api/settings/client');
+
+        expect(fetchSpy).toHaveBeenCalledWith('http://127.0.0.1:13400/api/settings/client', {
+          method: 'POST',
+          headers: {},
+          body: undefined,
+        });
+      });
+
+      it('omits browser CSRF headers for Electron backend requests', async () => {
+        vi.stubGlobal('window', { location: new URL(origin), __backendPort: 23456, electronAPI: {} });
+
+        await httpRequest('POST', '/api/settings/client');
+
+        expect(fetchSpy).toHaveBeenCalledWith('http://127.0.0.1:23456/api/settings/client', {
+          method: 'POST',
+          headers: {},
+          body: undefined,
+        });
+      });
+
+      it('preserves a rejected remote CSRF response for the caller', async () => {
+        fetchSpy.mockResolvedValueOnce(
+          Response.json(
+            { success: false, error: 'CSRF token validation failed', code: 'CSRF_INVALID' },
+            { status: 403 }
+          )
+        );
+
+        await expect(httpRequest('PUT', '/api/settings/client', { 'theme.activeId': 'dark' })).rejects.toMatchObject({
+          name: 'BackendHttpError',
+          status: 403,
+          code: 'CSRF_INVALID',
+          backendMessage: 'CSRF token validation failed',
+        });
+      });
+    });
   });
 
   describe('httpPut', () => {

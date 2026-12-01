@@ -9,7 +9,7 @@
  *  - Start / stop lifecycle (via the Switch toggle)
  */
 import { test, expect } from '../fixtures';
-import { goToSettings, expectBodyContainsAny, ARCO_SWITCH, takeScreenshot, waitForClassChange } from '../helpers';
+import { goToSettings, ARCO_SWITCH, takeScreenshot, waitForClassChange } from '../helpers';
 
 test.describe('WebUI Service', () => {
   /** Navigate to the WebUI settings tab. */
@@ -21,7 +21,9 @@ test.describe('WebUI Service', () => {
 
   test('webui settings page renders', async ({ page }) => {
     await goToWebui(page);
-    await expectBodyContainsAny(page, ['WebUI', 'Web UI', 'Enable', '启用', 'webui']);
+    const title = await page.locator('[data-settings-path="webui"]').innerText();
+    await expect(page.getByRole('heading', { name: title.trim(), exact: true })).toBeVisible();
+    await expect(page.getByRole('tablist')).toHaveCount(0);
   });
 
   // ── Enable toggle ──────────────────────────────────────────────────────

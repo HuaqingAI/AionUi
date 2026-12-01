@@ -1543,5 +1543,12 @@
   "crossSessionMessageDesc": "به عامل‌ها اجازه می‌دهد به گفتگوهای دیگر شما پیام بفرستند. با خاموش کردن، منشن @@ در کادر ورودی نیز غیرفعال می‌شود.",
   "crossSessionMessageDisabledBanner": "پیام‌های بین گفتگوها خاموش است، منشن @@ در دسترس نیست.",
   "crossSessionMessageResume": "روشن کردن دوباره",
-  "crossSessionMessageUpdateFailed": "به‌روزرسانی تنظیم پیام‌های بین گفتگوها ناموفق بود"
+  "crossSessionMessageUpdateFailed": "به‌روزرسانی تنظیم پیام‌های بین گفتگوها ناموفق بود",
+  "webui.pairingTitle": "جفت‌سازی مرورگر",
+  "webui.pairingDescription": "نشانی WebUI را در مرورگر باز کنید و کد جفت‌سازی را وارد کنید تا به حساب فعلی برنامه دسکتاپ دسترسی پیدا کنید. هر کد فقط یک بار قابل استفاده است و پس از ۳ دقیقه منقضی می‌شود.",
+  "webui.pairingIdle": "برای نمایش کد جفت‌سازی، WebUI را فعال کنید.",
+  "webui.pairingCode": "کد جفت‌سازی",
+  "webui.pairingExpires": "کد پس از {{seconds}} ثانیه منقضی و به‌طور خودکار تازه‌سازی می‌شود.",
+  "webui.pairingRefresh": "تازه‌سازی کد جفت‌سازی",
+  "webui.pairingGenerateFailed": "ایجاد کد جفت‌سازی ناموفق بود."
 }

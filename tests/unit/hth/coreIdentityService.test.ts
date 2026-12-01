@@ -11,9 +11,64 @@ import {
   type RegisterRequestHeadersInterceptor,
 } from '@/process/services/hth/coreIdentityService';
 
+const HTH_ACCESS = {
+  baseUrl: 'https://hth.example.test',
+  token: 'hth-access-token',
+  email: 'employee@example.test',
+  personalApiKey: 'personal-api-key',
+  personalApiKeyName: 'default',
+};
+const REMOTE_IDENTITY = { id: 'core-employee', username: 'Employee', email: 'employee@example.test' };
+
+function sessionResponse(accessToken: string, csrfToken?: string, userId = REMOTE_IDENTITY.id): Response {
+  const headers = new Headers({ 'Content-Type': 'application/json' });
+  headers.append('Set-Cookie', `aionui-session=${accessToken}; HttpOnly`);
+  if (csrfToken) headers.append('Set-Cookie', `aionui-csrf-token=${csrfToken}; SameSite=Strict`);
+  return new Response(JSON.stringify({ success: true, data: { user: { id: userId } } }), { headers });
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
+
+function identityServiceFixture(
+  options: {
+    onIdentityChanged?: () => Promise<void>;
+    getBackendPort?: () => number;
+    getBootstrapSecret?: () => string;
+  } = {}
+) {
+  let interceptor: Parameters<RegisterRequestHeadersInterceptor>[0] | undefined;
+  const fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+  const service = new HTHCoreIdentityService({
+    getBackendPort: options.getBackendPort ?? (() => 64722),
+    getBootstrapSecret: options.getBootstrapSecret ?? (() => 'bootstrap-secret'),
+    registerRequestHeadersInterceptor: (callback) => {
+      interceptor = callback;
+    },
+    onIdentityChanged: options.onIdentityChanged,
+  });
+  return { service, fetchMock, interceptor: interceptor! };
+}
+
+async function remoteIdentityFixture(onIdentityChanged?: () => Promise<void>) {
+  const fixture = identityServiceFixture({ onIdentityChanged });
+  fixture.fetchMock
+    .mockResolvedValueOnce(new Response(null, { status: 200 }))
+    .mockResolvedValueOnce(sessionResponse('desktop-core-access', 'desktop-core-csrf'));
+  await fixture.service.establish(HTH_ACCESS);
+  return fixture;
+}
+
 describe('HTHCoreIdentityService', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   it('uses the normalized HTH email to establish and inject a Core session', async () => {
@@ -143,6 +198,403 @@ describe('HTHCoreIdentityService', () => {
     const hthHeaders = new Headers((fetchMock.mock.calls[3][1] as RequestInit).headers);
     expect(hthHeaders.get('authorization')).toBe('Bearer hth-access-token');
     expect(hthHeaders.get('x-csrf-token')).toBeNull();
+  });
+
+  it('does not expose a remote identity or mint a session before desktop login', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const service = new HTHCoreIdentityService({
+      getBackendPort: () => 64722,
+      getBootstrapSecret: () => 'bootstrap-secret',
+      registerRequestHeadersInterceptor: () => undefined,
+    });
+
+    expect(await service.getRemoteIdentity()).toBeNull();
+    await expect(service.createRemoteSession(REMOTE_IDENTITY)).rejects.toThrow('desktop identity is unavailable');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('returns only the active user identity and excludes all backend credential fields', async () => {
+    const { service, fetchMock } = await remoteIdentityFixture();
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          user: { id: REMOTE_IDENTITY.id, username: REMOTE_IDENTITY.username, password_hash: 'private-password-hash' },
+          token: 'private-response-token',
+          csrf_token: 'private-response-csrf',
+        })
+      )
+    );
+
+    expect(await service.getRemoteIdentity()).toEqual(REMOTE_IDENTITY);
+    const coreHeaders = new Headers((fetchMock.mock.calls[2][1] as RequestInit).headers);
+    expect(coreHeaders.get('authorization')).toBe('Bearer desktop-core-access');
+    expect(coreHeaders.get('x-csrf-token')).toBe('desktop-core-csrf');
+  });
+
+  it('returns no remote identity when Core rejects the desktop session', async () => {
+    const { service, fetchMock } = await remoteIdentityFixture();
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 401 }));
+
+    expect(await service.getRemoteIdentity()).toBeNull();
+  });
+
+  it('mints a remote Core credential for the active external user without reusing desktop credentials', async () => {
+    const { service, fetchMock, interceptor } = await remoteIdentityFixture();
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, user: REMOTE_IDENTITY })))
+      .mockResolvedValueOnce(sessionResponse('remote-core-access', 'remote-core-csrf'));
+
+    const remote = await service.createRemoteSession(REMOTE_IDENTITY);
+
+    expect(remote).toEqual({
+      identity: REMOTE_IDENTITY,
+      headers: {
+        Authorization: 'Bearer remote-core-access',
+        'x-csrf-token': 'remote-core-csrf',
+        Cookie: 'aionui-csrf-token=remote-core-csrf',
+      },
+    });
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'http://127.0.0.1:64722/api/auth/internal/external-sessions',
+      expect.objectContaining({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-aioncore-bootstrap-secret': 'bootstrap-secret' },
+        body: JSON.stringify({ user_type: 'aionpro', external_user_id: HTH_ACCESS.email }),
+      })
+    );
+    expect(interceptor('http://127.0.0.1:64722/api/conversations', {}).Authorization).toBe(
+      'Bearer desktop-core-access'
+    );
+  });
+
+  it('rejects pairing for an expected user other than the active desktop user', async () => {
+    const { service, fetchMock } = await remoteIdentityFixture();
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ success: true, user: REMOTE_IDENTITY })));
+
+    await expect(service.createRemoteSession({ id: 'another-user', username: 'Other' })).rejects.toThrow(
+      'desktop identity is unavailable'
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    { name: 'missing CSRF credential', access: 'remote-core-access', csrf: undefined, userId: REMOTE_IDENTITY.id },
+    { name: 'missing access credential', access: '', csrf: 'remote-core-csrf', userId: REMOTE_IDENTITY.id },
+    { name: 'different Core user', access: 'remote-core-access', csrf: 'remote-core-csrf', userId: 'different-user' },
+  ])('rejects a remote session exchange with $name', async ({ access, csrf, userId }) => {
+    const { service, fetchMock, interceptor } = await remoteIdentityFixture();
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, user: REMOTE_IDENTITY })))
+      .mockResolvedValueOnce(sessionResponse(access, csrf, userId));
+
+    await expect(service.createRemoteSession(REMOTE_IDENTITY)).rejects.toThrow('desktop identity changed');
+    expect(interceptor('http://127.0.0.1:64722/api/conversations', {}).Authorization).toBe(
+      'Bearer desktop-core-access'
+    );
+  });
+
+  it('rejects an in-flight remote exchange after the desktop identity is cleared', async () => {
+    const { service, fetchMock } = await remoteIdentityFixture();
+    let finishExchange!: (response: Response) => void;
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, user: REMOTE_IDENTITY })))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishExchange = resolve;
+          })
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+    const pending = service.createRemoteSession(REMOTE_IDENTITY);
+    const rejected = expect(pending).rejects.toThrow('desktop identity changed');
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+    await service.clear();
+    finishExchange(sessionResponse('remote-core-access', 'remote-core-csrf'));
+
+    await rejected;
+    expect(await service.getRemoteIdentity()).toBeNull();
+  });
+
+  it('notifies the gateway on clear and removes the desktop credential from subsequent requests', async () => {
+    const onIdentityChanged = vi.fn(async () => undefined);
+    const { service, fetchMock, interceptor } = await remoteIdentityFixture(onIdentityChanged);
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 200 }));
+    await service.clear();
+
+    expect(onIdentityChanged).toHaveBeenCalledOnce();
+    expect(await service.getRemoteIdentity()).toBeNull();
+    expect(interceptor('http://127.0.0.1:64722/api/conversations', {})).toEqual({});
+  });
+
+  it.each(['provisioning', 'session exchange'] as const)(
+    'cannot restore an identity cleared during %s',
+    async (stage) => {
+      const { service, fetchMock, interceptor } = identityServiceFixture();
+      const started = deferred<void>();
+      const response = deferred<Response>();
+      if (stage === 'session exchange') fetchMock.mockResolvedValueOnce(new Response(null, { status: 200 }));
+      fetchMock
+        .mockImplementationOnce(() => {
+          started.resolve();
+          return response.promise;
+        })
+        .mockResolvedValue(new Response(null, { status: 200 }));
+      const establishment = service.establish(HTH_ACCESS);
+      const rejected = expect(establishment).rejects.toThrow('identity changed during establishment');
+      await started.promise;
+      await service.clear();
+      response.resolve(
+        stage === 'provisioning' ? new Response(null, { status: 200 }) : sessionResponse('stale-access', 'stale-csrf')
+      );
+
+      await rejected;
+      expect(await service.getRemoteIdentity()).toBeNull();
+      expect(interceptor('http://127.0.0.1:64722/api/conversations', {})).toEqual({});
+    }
+  );
+
+  it('deduplicates concurrent establishment for the same identity and Core', async () => {
+    const { service, fetchMock, interceptor } = identityServiceFixture();
+    const started = deferred<void>();
+    const response = deferred<Response>();
+    fetchMock
+      .mockImplementationOnce(() => {
+        started.resolve();
+        return response.promise;
+      })
+      .mockResolvedValueOnce(sessionResponse('deduplicated-access', 'deduplicated-csrf'));
+    const first = service.establish(HTH_ACCESS);
+    await started.promise;
+    const second = service.establish({ ...HTH_ACCESS, email: ' Employee@Example.Test ' });
+    response.resolve(new Response(null, { status: 200 }));
+    await Promise.all([first, second]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(interceptor('http://127.0.0.1:64722/api/conversations', {}).Authorization).toBe(
+      'Bearer deduplicated-access'
+    );
+  });
+
+  it('clears local authority before waiting for the remote gateway to close', async () => {
+    const closing = deferred<void>();
+    const { service, fetchMock, interceptor } = await remoteIdentityFixture(() => closing.promise);
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 200 }));
+    const cleared = service.clear();
+
+    expect(interceptor('http://127.0.0.1:64722/api/conversations', {})).toEqual({});
+    expect(await service.getRemoteIdentity()).toBeNull();
+    closing.resolve();
+    await cleared;
+  });
+
+  it('finishes old-user revocation before minting a same-user login session', async () => {
+    const closing = deferred<void>();
+    const { service, fetchMock, interceptor } = await remoteIdentityFixture(() => closing.promise);
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(sessionResponse('new-access', 'new-csrf'));
+    const cleared = service.clear();
+    const relogged = service.establish(HTH_ACCESS);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    closing.resolve();
+    await Promise.all([cleared, relogged]);
+
+    expect(fetchMock.mock.calls.slice(2).map(([url]) => new URL(url as string).pathname)).toEqual([
+      '/api/auth/internal/external-sessions/revoke',
+      '/api/auth/internal/external-users/employee%40example.test',
+      '/api/auth/internal/external-sessions',
+    ]);
+    expect(interceptor('http://127.0.0.1:64722/api/conversations', {}).Authorization).toBe('Bearer new-access');
+  });
+
+  it.each(['account', 'source', 'port', 'bootstrap'] as const)(
+    'closes the gateway and replaces authority when %s changes',
+    async (change) => {
+      let port = 64722;
+      let secret = 'bootstrap-secret';
+      const onIdentityChanged = vi.fn(async () => undefined);
+      const { service, fetchMock, interceptor } = identityServiceFixture({
+        onIdentityChanged,
+        getBackendPort: () => port,
+        getBootstrapSecret: () => secret,
+      });
+      fetchMock
+        .mockResolvedValueOnce(new Response(null, { status: 200 }))
+        .mockResolvedValueOnce(sessionResponse('old-access', 'old-csrf'));
+      await service.establish(HTH_ACCESS);
+      if (change === 'port') port++;
+      if (change === 'bootstrap') secret = 'replacement-bootstrap';
+      const nextAccess = {
+        ...HTH_ACCESS,
+        ...(change === 'account' ? { email: 'other@example.test' } : {}),
+        ...(change === 'source' ? { baseUrl: 'https://other.example.test' } : {}),
+      };
+      fetchMock
+        .mockResolvedValueOnce(new Response(null, { status: 200 }))
+        .mockResolvedValueOnce(sessionResponse('new-access', 'new-csrf'));
+      const establishing = service.establish(nextAccess);
+      expect(interceptor(`http://127.0.0.1:${port}/api/conversations`, {})).toEqual({});
+      await establishing;
+
+      expect(onIdentityChanged).toHaveBeenCalledOnce();
+      expect(interceptor(`http://127.0.0.1:${port}/api/conversations`, {}).Authorization).toBe('Bearer new-access');
+    }
+  );
+
+  it('does not authorize an old remote exchange after same-user relogin with identical token values', async () => {
+    const { service, fetchMock } = await remoteIdentityFixture();
+    const started = deferred<void>();
+    const response = deferred<Response>();
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, user: REMOTE_IDENTITY })))
+      .mockImplementationOnce(() => {
+        started.resolve();
+        return response.promise;
+      })
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(sessionResponse('desktop-core-access', 'desktop-core-csrf'));
+    const pending = service.createRemoteSession(REMOTE_IDENTITY);
+    const rejected = expect(pending).rejects.toThrow('desktop identity changed');
+    await started.promise;
+    await service.clear();
+    await service.establish(HTH_ACCESS);
+    response.resolve(sessionResponse('stale-remote-access', 'stale-remote-csrf'));
+
+    await rejected;
+  });
+
+  it('does not return an old identity response after same-user relogin', async () => {
+    const { service, fetchMock } = await remoteIdentityFixture();
+    const started = deferred<void>();
+    const response = deferred<Response>();
+    fetchMock
+      .mockImplementationOnce(() => {
+        started.resolve();
+        return response.promise;
+      })
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(sessionResponse('desktop-core-access', 'desktop-core-csrf'))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, user: { ...REMOTE_IDENTITY, username: 'Fresh login' } }))
+      );
+    const pending = service.getRemoteIdentity();
+    await started.promise;
+    await service.clear();
+    await service.establish(HTH_ACCESS);
+    expect((await service.getRemoteIdentity())?.username).toBe('Fresh login');
+    response.resolve(new Response(JSON.stringify({ success: true, user: REMOTE_IDENTITY })));
+
+    expect(await pending).toBeNull();
+  });
+
+  it('coalesces concurrent identity reads and reuses only public identity during its TTL', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { service, fetchMock } = await remoteIdentityFixture();
+    const started = deferred<void>();
+    const response = deferred<Response>();
+    fetchMock.mockImplementationOnce(() => {
+      started.resolve();
+      return response.promise;
+    });
+    const first = service.getRemoteIdentity();
+    await started.promise;
+    const second = service.getRemoteIdentity();
+    response.resolve(
+      new Response(JSON.stringify({ success: true, user: { ...REMOTE_IDENTITY, token: 'private-fixture' } }))
+    );
+
+    expect(await Promise.all([first, second])).toEqual([REMOTE_IDENTITY, REMOTE_IDENTITY]);
+    vi.setSystemTime(Date.now() + 9_999);
+    expect(await service.getRemoteIdentity()).toEqual(REMOTE_IDENTITY);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('revalidates public identity after the ten-second TTL expires', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { service, fetchMock } = await remoteIdentityFixture();
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, user: REMOTE_IDENTITY })))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, user: { ...REMOTE_IDENTITY, username: 'Revalidated' } }))
+      );
+    await service.getRemoteIdentity();
+    vi.setSystemTime(Date.now() + 10_000);
+
+    expect((await service.getRemoteIdentity())?.username).toBe('Revalidated');
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('bounds rejected identity checks by the same TTL and then permits revalidation', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { service, fetchMock } = await remoteIdentityFixture();
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, user: REMOTE_IDENTITY })));
+
+    expect(await service.getRemoteIdentity()).toBeNull();
+    expect(await service.getRemoteIdentity()).toBeNull();
+    vi.setSystemTime(Date.now() + 10_000);
+    expect(await service.getRemoteIdentity()).toEqual(REMOTE_IDENTITY);
+  });
+
+  it('invalidates a cached identity immediately on clear and same-user relogin', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { service, fetchMock } = await remoteIdentityFixture();
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ success: true, user: REMOTE_IDENTITY })));
+    await service.getRemoteIdentity();
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(sessionResponse('new-access', 'new-csrf'))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, user: { ...REMOTE_IDENTITY, username: 'Fresh login' } }))
+      );
+    await service.clear();
+    expect(await service.getRemoteIdentity()).toBeNull();
+    await service.establish(HTH_ACCESS);
+
+    expect((await service.getRemoteIdentity())?.username).toBe('Fresh login');
+    expect(fetchMock).toHaveBeenCalledTimes(7);
+  });
+
+  it('revokes the captured account on its original Core when a replacement login starts during cleanup', async () => {
+    let port = 64722;
+    let secret = 'original-bootstrap';
+    const closing = deferred<void>();
+    const { service, fetchMock } = identityServiceFixture({
+      onIdentityChanged: () => closing.promise,
+      getBackendPort: () => port,
+      getBootstrapSecret: () => secret,
+    });
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(sessionResponse('old-access', 'old-csrf'));
+    await service.establish(HTH_ACCESS);
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(sessionResponse('replacement-access', 'replacement-csrf'));
+    const cleared = service.clear();
+    port = 64723;
+    secret = 'replacement-bootstrap';
+    const replaced = service.establish({ ...HTH_ACCESS, email: 'replacement@example.test' });
+    closing.resolve();
+    await Promise.all([cleared, replaced]);
+
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/revoke'))).toEqual([
+      [
+        'http://127.0.0.1:64722/api/auth/internal/external-sessions/revoke',
+        expect.objectContaining({
+          headers: { 'Content-Type': 'application/json', 'x-aioncore-bootstrap-secret': 'original-bootstrap' },
+          body: JSON.stringify({ user_type: 'aionpro', external_user_id: HTH_ACCESS.email }),
+        }),
+      ],
+    ]);
   });
 });
 

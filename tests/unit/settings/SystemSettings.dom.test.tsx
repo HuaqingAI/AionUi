@@ -79,7 +79,7 @@ describe('SystemSettings', () => {
     expect([...BUILTIN_TAB_IDS]).not.toContain('model');
   });
 
-  it('omits the webui tab from builtin settings navigation', () => {
-    expect([...BUILTIN_TAB_IDS]).not.toContain('webui');
+  it('includes the webui tab in builtin settings navigation', () => {
+    expect([...BUILTIN_TAB_IDS]).toContain('webui');
   });
 });

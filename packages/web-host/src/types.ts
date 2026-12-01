@@ -1,5 +1,7 @@
 // Core types for @aionui/web-host (M3 interface contract, locked for M4-M8)
 
+import type { RemoteAuthController } from './auth/index.js';
+
 /**
  * App metadata injected by host environment (Electron or Node)
  */
@@ -35,6 +37,7 @@ export type WebHostOptions = {
   staticDir: string;
   port?: number;
   allowRemote?: boolean;
+  remoteAuth?: RemoteAuthController;
   dataDir?: string;
   logDir?: string;
   dirs?: BackendSystemDirs;

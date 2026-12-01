@@ -25,9 +25,13 @@ const setConfigOptionInvokeMock = vi.fn();
 const injectProjectConfigInvokeMock = vi.fn();
 const getConversationOrNullMock = vi.fn();
 const mountedChat = vi.fn();
+const isElectronDesktopMock = vi.fn();
 const t = ((key: string) => key) as TFunction;
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t }) }));
+vi.mock('@/renderer/utils/platform', () => ({
+  isElectronDesktop: () => isElectronDesktopMock(),
+}));
 vi.mock('@/common', () => ({
   ipcBridge: {
     conversation: {
@@ -91,6 +95,7 @@ function renderPreparation(conversationId = 'conv-1') {
 }
 
 beforeEach(() => {
+  isElectronDesktopMock.mockReturnValue(true);
   sessionStorage.clear();
   resetConversationPreparationForTests();
   resetEnsureConversationRuntimeStateForTests();
@@ -113,6 +118,42 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('conversation preparation', () => {
+  it('waits for the remote runtime before handing over the first message without native configuration IPC', async () => {
+    isElectronDesktopMock.mockReturnValue(false);
+    registerOpenCode();
+    injectProjectConfigInvokeMock.mockImplementation(() => new Promise(() => {}));
+    let finishRuntime!: (response: { config_options: AcpConfigOptionDto[] }) => void;
+    ensureRuntimeInvokeMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishRuntime = resolve;
+        })
+    );
+    const view = renderPreparation();
+    await waitFor(() => expect(ensureRuntimeInvokeMock).toHaveBeenCalledOnce());
+    expect(view.queryByTestId('chat')).not.toBeInTheDocument();
+    await act(async () => {
+      finishRuntime({ config_options: openCodeConfigOptions('max') });
+    });
+    await waitFor(() =>
+      expect(mountedChat).toHaveBeenCalledWith(
+        'conv-1',
+        JSON.stringify({ input: 'hello', files: [{ kind: 'local', path: 'C:/report.pdf' }] })
+      )
+    );
+    expect(injectProjectConfigInvokeMock).not.toHaveBeenCalled();
+  });
+
+  it('retains the first remote message when host runtime preparation fails', async () => {
+    isElectronDesktopMock.mockReturnValue(false);
+    registerOpenCode();
+    ensureRuntimeInvokeMock.mockRejectedValue(new Error('host preparation failed'));
+
+    await expect(prepareConversation('conv-1', t)).rejects.toThrow('host preparation failed');
+    expect(getConversationPreparation('conv-1')?.initialMessage?.input).toBe('hello');
+    expect(injectProjectConfigInvokeMock).not.toHaveBeenCalled();
+  });
+
   it('keeps chat, automatic CLI startup and first-message delivery behind project injection', async () => {
     registerOpenCode();
     let finishInjection!: () => void;

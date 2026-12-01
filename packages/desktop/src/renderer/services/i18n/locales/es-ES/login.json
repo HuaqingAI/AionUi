@@ -37,5 +37,12 @@
     "callbackMissing": "HTH sign-in callback is missing required data",
     "exchangeFailed": "HTH sign-in failed",
     "success": "HTH sign-in successful"
-  }
+  },
+  "pairingTitle": "Vinculación del navegador",
+  "pairingDescription": "Introduce el código de vinculación que aparece en 华青智能助手 con la sesión iniciada.",
+  "pairingConnecting": "Vinculando…",
+  "pairingFailed": "La vinculación ha fallado. Comprueba el código o renuévalo en 华青智能助手 y vuelve a intentarlo.",
+  "pairingCodeLabel": "Código de vinculación",
+  "pairingCodePlaceholder": "Introduce el código de vinculación de 6 dígitos",
+  "pairingSubmit": "Vincular navegador"
 }

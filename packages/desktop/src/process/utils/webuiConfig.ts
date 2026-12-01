@@ -9,14 +9,35 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { resolvePreferredLanIPv4 } from '@process/services/hth/client/clientEnvironment';
 import { getSystemDir } from './initStorage';
-import { httpRequest } from '@/common/adapter/httpBridge';
-import { startWebHost, type WebHostHandle } from '@aionui/web-host';
+import {
+  RemoteAuthController,
+  startWebHost,
+  type WebHostHandle,
+  type RemoteAuthControllerOptions,
+} from '@aionui/web-host';
+import type { HTHCoreIdentityService } from '@process/services/hth/coreIdentityService';
+import { webui } from '@/common/adapter/ipcBridge';
 import { getDataPath } from './utils';
 
 const WEBUI_CONFIG_FILE = 'webui.config.json';
 const DESKTOP_WEBUI_ENABLED_KEY = 'webui.desktop.enabled';
 const DESKTOP_WEBUI_ALLOW_REMOTE_KEY = 'webui.desktop.allowRemote';
 const DESKTOP_WEBUI_PORT_KEY = 'webui.desktop.port';
+
+let identityService: Pick<HTHCoreIdentityService, 'fetch' | 'getRemoteIdentity' | 'createRemoteSession'> | undefined;
+let readDesktopInfo: RemoteAuthControllerOptions['getDesktopInfo'];
+
+/** Attach the authenticated desktop identity before WebUI can be enabled. */
+export function configureDesktopWebUIIdentity(
+  service: NonNullable<typeof identityService>,
+  getDesktopInfo: NonNullable<RemoteAuthControllerOptions['getDesktopInfo']>
+): void {
+  identityService = service;
+  readDesktopInfo = getDesktopInfo;
+}
+
+/** Return only the public identity associated with the desktop account. */
+export const getDesktopWebUIIdentity = () => identityService?.getRemoteIdentity() ?? Promise.resolve(null);
 
 /**
  * Read WebUI preferences from the backend's /api/settings/client store.
@@ -33,9 +54,15 @@ async function readWebUIDesktopPreferences(): Promise<{
   enabled: boolean;
   allowRemote: boolean;
   port: number | undefined;
-}> {
+} | null> {
   try {
-    const settings = await httpRequest<Record<string, unknown>>('GET', '/api/settings/client');
+    const backendPort = (globalThis as typeof globalThis & { __backendPort?: number }).__backendPort;
+    if (!identityService || !backendPort) return null;
+    const response = await identityService.fetch(`http://127.0.0.1:${backendPort}/api/settings/client`, {
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) throw new Error(`WebUI preferences request failed (${response.status})`);
+    const { data: settings = {} } = (await response.json()) as { data?: Record<string, unknown> };
     const enabled = settings?.[DESKTOP_WEBUI_ENABLED_KEY] === true;
     const allowRemote = settings?.[DESKTOP_WEBUI_ALLOW_REMOTE_KEY] === true;
     const rawPort = settings?.[DESKTOP_WEBUI_PORT_KEY];
@@ -43,16 +70,20 @@ async function readWebUIDesktopPreferences(): Promise<{
     return { enabled, allowRemote, port };
   } catch (error) {
     console.error('[WebUI] Failed to read preferences from backend:', error);
-    return { enabled: false, allowRemote: false, port: undefined };
+    return null;
   }
 }
 
-async function writeWebUIDesktopEnabled(enabled: boolean): Promise<void> {
-  try {
-    await httpRequest<void>('PUT', '/api/settings/client', { [DESKTOP_WEBUI_ENABLED_KEY]: enabled });
-  } catch (error) {
-    console.error('[WebUI] Failed to reconcile webui.desktop.enabled on backend:', error);
-  }
+export async function persistDesktopWebUIEnabled(enabled: boolean): Promise<void> {
+  const backendPort = (globalThis as typeof globalThis & { __backendPort?: number }).__backendPort;
+  if (!identityService || !backendPort) throw new Error('The desktop identity is unavailable');
+  const response = await identityService.fetch(`http://127.0.0.1:${backendPort}/api/settings/client`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ [DESKTOP_WEBUI_ENABLED_KEY]: enabled }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error(`WebUI preference update failed (${response.status})`);
 }
 
 export type WebUIUserConfig = {
@@ -169,155 +200,143 @@ export type DesktopWebUIHandle = {
   localUrl: string;
   networkUrl?: string;
   lanIP?: string;
-  initialPassword?: string;
+  authMode: 'pairing';
 };
 
-let currentHandle: (WebHostHandle & { allowRemote: boolean }) | null = null;
-// First-use plaintext password for the active handle. Set by webui.start IPC
-// handler before startDesktopWebUI() when the backend reports needs_setup=true,
-// so Settings can display the generated password exactly once. Cleared on stop.
-let currentInitialPassword: string | undefined;
+type ActiveWebUI = WebHostHandle & DesktopWebUIHandle & { remoteAuth: RemoteAuthController };
+let currentHandle: ActiveWebUI | null = null;
+let lifecycleOperation: Promise<unknown> = Promise.resolve();
+let autoRestoredIdentity: string | undefined;
+let restoringPreferences = false;
 
-/**
- * Stash the plaintext password to surface on the next `getDesktopWebUIStatus()`
- * or IPC start response. Call with `undefined` to clear.
- */
-export function setDesktopWebUIInitialPassword(password: string | undefined): void {
-  currentInitialPassword = password;
-}
-
-const toDesktopHandle = (handle: WebHostHandle, allowRemote: boolean): DesktopWebUIHandle => ({
-  port: handle.port,
-  allowRemote,
-  localUrl: handle.localUrl,
-  networkUrl: handle.networkUrl,
-  lanIP: handle.lanIP,
-  initialPassword: currentInitialPassword,
-});
-
-/**
- * Spawn a WebUI instance (static server + backend) and remember the handle so
- * callers can later stop it or query its status.
- *
- * Shared by the boot-time auto-restore path and the interactive
- * Settings → "Enable WebUI" IPC handler.
- */
-export async function startDesktopWebUI(opts: { port?: number; allowRemote?: boolean }): Promise<DesktopWebUIHandle> {
-  // If already running, tear down first so we honour the new port / allowRemote.
-  if (currentHandle) {
-    await stopDesktopWebUI();
-  }
-
-  const allowRemote = opts.allowRemote === true;
-  const preferredPort = parsePortValue(opts.port) ?? DEFAULT_WEBUI_PORT;
-  const sysDir = getSystemDir();
-
-  // Reuse the backend already spawned by backendManager.start() in src/index.ts.
-  // Spawning a second backend here would race the first on the same SQLite file.
-  const backendPort = (globalThis as typeof globalThis & { __backendPort?: number }).__backendPort;
-  if (!backendPort) {
-    throw new Error('[WebUI] Cannot start: aioncore is not running (globalThis.__backendPort unset)');
-  }
-
-  const handle = await startWebHost({
-    app: {
-      version: app.getVersion(),
-      isPackaged: app.isPackaged,
-      resourcesPath: app.getAppPath(),
-      // webui.config.json must live next to the backend SQLite DB so --resetpass
-      // CLI and the runtime settings path read/write the same user record.
-      // getDataPath() returns ~/.aionui[-dev] symlink on macOS to sidestep
-      // path-with-spaces issues under Application Support.
-      userDataPath: getDataPath(),
-    },
-    // After bundling, this file is out/main/index.js — renderer assets live at ../renderer.
-    staticDir: path.join(__dirname, '../renderer'),
-    port: preferredPort,
-    allowRemote,
-    // Must align with the desktop IPC path's backend dataDir (src/index.ts), otherwise
-    // users see divergent SQLite state between desktop app and bundled WebUI.
-    dataDir: getDataPath(),
-    logDir: sysDir.logDir,
-    dirs: {
-      cacheDir: sysDir.cacheDir,
-      workDir: sysDir.workDir,
-      logDir: sysDir.logDir,
-    },
-    backend: {
-      kind: 'useExistingBackend',
-      port: backendPort,
-    },
+/** Start or restart the HTTP gateway using the active desktop identity. */
+export function startDesktopWebUI(opts: { port?: number; allowRemote?: boolean }): Promise<DesktopWebUIHandle> {
+  const operation = lifecycleOperation.then(async () => {
+    const service = identityService;
+    const identity = await service?.getRemoteIdentity();
+    if (!service || !identity) throw new Error('Sign in on the desktop before enabling WebUI');
+    const backendPort = (globalThis as typeof globalThis & { __backendPort?: number }).__backendPort;
+    if (!backendPort) throw new Error('The desktop backend is not running');
+    if (currentHandle) {
+      const previous = currentHandle;
+      currentHandle = null;
+      previous.remoteAuth.stop();
+      await previous.stop();
+      webui.statusChanged.emit({ running: false });
+    }
+    const allowRemote = opts.allowRemote === true;
+    const preferredPort = parsePortValue(opts.port) ?? DEFAULT_WEBUI_PORT;
+    const sysDir = getSystemDir();
+    const remoteAuth = new RemoteAuthController({
+      getIdentity: async () => {
+        const active = await service.getRemoteIdentity();
+        return active?.id === identity.id ? active : null;
+      },
+      createBackendSession: (expected) => service.createRemoteSession(expected),
+      getDesktopInfo: (operation, query) => {
+        if (!readDesktopInfo) throw new Error('Remote desktop information is unavailable');
+        return readDesktopInfo(operation, query);
+      },
+    });
+    try {
+      const handle = await startWebHost({
+        app: {
+          version: app.getVersion(),
+          isPackaged: app.isPackaged,
+          resourcesPath: app.getAppPath(),
+          userDataPath: getDataPath(),
+        },
+        staticDir: path.join(__dirname, '../renderer'),
+        port: preferredPort,
+        allowRemote,
+        remoteAuth,
+        dataDir: getDataPath(),
+        logDir: sysDir.logDir,
+        dirs: { cacheDir: sysDir.cacheDir, workDir: sysDir.workDir, logDir: sysDir.logDir },
+        backend: { kind: 'useExistingBackend', port: backendPort },
+      });
+      currentHandle = Object.assign(handle, {
+        allowRemote,
+        authMode: 'pairing' as const,
+        remoteAuth,
+      });
+      console.info('[WebUI] HTTP gateway started', { port: handle.port, allowRemote });
+      webui.statusChanged.emit({ ...getDesktopWebUIStatus(), running: true });
+      return getDesktopWebUIStatus();
+    } catch (error) {
+      remoteAuth.stop();
+      console.error('[WebUI] HTTP gateway startup failed', error instanceof Error ? error.name : 'UnknownError');
+      throw error;
+    }
   });
-
-  currentHandle = Object.assign(handle, { allowRemote });
-  return toDesktopHandle(handle, allowRemote);
+  lifecycleOperation = operation.catch((): void => {});
+  return operation;
 }
 
-/**
- * Stop the currently running WebUI instance, if any. No-op when nothing is running.
- */
-export async function stopDesktopWebUI(): Promise<void> {
-  const handle = currentHandle;
-  if (!handle) return;
-  currentHandle = null;
-  currentInitialPassword = undefined;
-  try {
+/** Stop the gateway and revoke every remote session and pending pairing code. */
+export function stopDesktopWebUI(): Promise<void> {
+  const operation = lifecycleOperation.then(async () => {
+    const handle = currentHandle;
+    currentHandle = null;
+    autoRestoredIdentity = undefined;
+    if (!handle) return;
+    handle.remoteAuth.stop();
     await handle.stop();
-  } catch (err) {
-    console.error('[WebUI] stop error:', err);
-  }
+    webui.statusChanged.emit({ running: false });
+    console.info('[WebUI] HTTP gateway stopped');
+  });
+  lifecycleOperation = operation.catch((): void => {});
+  return operation;
 }
 
-/**
- * Snapshot of the currently running WebUI. Returns a stopped-state descriptor
- * when nothing is running, so callers don't need to branch on null.
- */
-export function getDesktopWebUIStatus(): {
-  running: boolean;
-  port: number;
-  allowRemote: boolean;
-  localUrl: string;
-  networkUrl?: string;
-  lanIP?: string;
-  initialPassword?: string;
-} {
+/** Create a short-lived pairing code only through the trusted desktop IPC. */
+export async function createDesktopWebUIPairingCode(): Promise<{ code: string; expires_at_ms: number }> {
+  if (!currentHandle) throw new Error('Enable WebUI before generating a pairing code');
+  return currentHandle.remoteAuth.createPairingCode();
+}
+
+/** Read public gateway status without returning backend or browser credentials. */
+export function getDesktopWebUIStatus(): DesktopWebUIHandle & { running: boolean } {
   if (!currentHandle) {
-    const lanIP = resolvePreferredLanIPv4();
     return {
       running: false,
       port: DEFAULT_WEBUI_PORT,
       allowRemote: false,
       localUrl: `http://localhost:${DEFAULT_WEBUI_PORT}`,
-      lanIP: lanIP || undefined,
+      lanIP: resolvePreferredLanIPv4() || undefined,
+      authMode: 'pairing',
     };
   }
+  const { port, allowRemote, localUrl, networkUrl, lanIP } = currentHandle;
   return {
     running: true,
-    port: currentHandle.port,
-    allowRemote: currentHandle.allowRemote,
-    localUrl: currentHandle.localUrl,
-    networkUrl: currentHandle.networkUrl,
-    lanIP: currentHandle.lanIP,
-    initialPassword: currentInitialPassword,
+    port,
+    allowRemote,
+    localUrl,
+    networkUrl,
+    lanIP,
+    authMode: 'pairing',
   };
 }
 
+/** Restore once the desktop account is authenticated, never before identity setup. */
 export const restoreDesktopWebUIFromPreferences = async (): Promise<void> => {
-  const { enabled, allowRemote, port } = await readWebUIDesktopPreferences();
-  if (!enabled) return;
-
-  const preferredPort = port ?? DEFAULT_WEBUI_PORT;
-
+  if (restoringPreferences) return;
+  restoringPreferences = true;
   try {
-    const handle = await startDesktopWebUI({ port: preferredPort, allowRemote });
-    console.log(
-      `[WebUI] Auto-restored from desktop preferences (port=${handle.port}, allowRemote=${handle.allowRemote})`
-    );
-  } catch (error) {
-    // Reconcile the persisted preference with reality. Leaving enabled=true
-    // means every subsequent launch will silently re-fail the same way, and
-    // the Settings page's Switch would render "on" against an empty 25808.
-    console.error('[WebUI] Failed to auto-restore from desktop preferences:', error);
-    await writeWebUIDesktopEnabled(false);
+    const identity = await identityService?.getRemoteIdentity();
+    if (!identity || autoRestoredIdentity === identity.id) return;
+    const preferences = await readWebUIDesktopPreferences();
+    if (!preferences) return;
+    autoRestoredIdentity = identity.id;
+    if (!preferences.enabled || currentHandle) return;
+    try {
+      await startDesktopWebUI({ port: preferences.port ?? DEFAULT_WEBUI_PORT, allowRemote: preferences.allowRemote });
+    } catch (error) {
+      console.error('[WebUI] Failed to restore HTTP gateway', error instanceof Error ? error.name : 'UnknownError');
+      await persistDesktopWebUIEnabled(false);
+    }
+  } finally {
+    restoringPreferences = false;
   }
 };

@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ICreateConversationParams } from '@/common/adapter/ipcBridge';
 import type { ISessionMcpServer } from '@/common/config/storage';
+import type { ChatFileRef } from '@/common/types/chatFile';
 
 type HttpCall = {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -38,6 +39,7 @@ const httpBridgeMocks = vi.hoisted(() => {
     httpPatch: provider('PATCH'),
     httpDelete: provider('DELETE'),
     httpRequest: vi.fn(),
+    getBaseUrl: vi.fn(() => 'http://127.0.0.1:13400'),
     stubProvider: vi.fn((name: string, defaultValue: unknown) => ({
       provider: vi.fn(),
       invoke: vi.fn(async () => defaultValue),
@@ -143,11 +145,127 @@ describe('ipcBridge conversation adapter', () => {
   });
 });
 
-describe('desktop browser tools in new conversations', () => {
+describe.each(['desktop', 'web'] as const)('empty message protection in %s', (runtime) => {
+  beforeEach(() => {
+    httpBridgeMocks.calls.length = 0;
+    vi.stubGlobal('window', runtime === 'desktop' ? { electronAPI: {} } : {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  describe.each([
+    { channel: 'conversation', path: '/api/conversations/conv-1/messages' },
+    { channel: 'team', path: '/api/teams/team-1/messages' },
+    { channel: 'member', path: '/api/teams/team-1/agents/member-1/messages' },
+  ] as const)('$channel messages', ({ channel, path }) => {
+    let send: (input: string, files?: ChatFileRef[]) => Promise<unknown>;
+
+    beforeEach(async () => {
+      const { conversation, team } = await import('@/common/adapter/ipcBridge');
+      const adapters = {
+        conversation: (input: string, files?: ChatFileRef[]) =>
+          conversation.sendMessage.invoke({
+            conversation_id: 'conv-1',
+            input,
+            files,
+            loading_id: 'loading-1',
+            inject_skills: ['skill-1'],
+            sessions: [{ id: 'referenced-conversation' }],
+          }),
+        team: (input: string, files?: ChatFileRef[]) => team.sendMessage.invoke({ team_id: 'team-1', input, files }),
+        member: (input: string, files?: ChatFileRef[]) =>
+          team.sendMessageToAgent.invoke({ team_id: 'team-1', slot_id: 'member-1', input, files }),
+      };
+      send = adapters[channel];
+    });
+
+    it.each(['', ' \t\r\n', '\u00a0\u3000'])(
+      'rejects blank text %j before sending, even with message metadata',
+      async (input) => {
+        await expect(send(input)).rejects.toMatchObject({
+          name: 'EmptyMessageError',
+          message: 'Message content is empty',
+        });
+
+        expect(httpBridgeMocks.calls).toEqual([]);
+      }
+    );
+
+    it('does not treat invalid attachment references as message content', async () => {
+      const files = [null, {}, { kind: 'upload' }] as unknown as ChatFileRef[];
+
+      await expect(send(' \n', files)).rejects.toMatchObject({ name: 'EmptyMessageError' });
+
+      expect(httpBridgeMocks.calls).toEqual([]);
+    });
+
+    it.each([
+      { kind: 'upload', path: 'managed/image.png' },
+      { kind: 'local', path: 'E:/work/file.txt' },
+      { kind: 'project', pe_id: 'project-entry', relative_path: '' },
+    ] satisfies ChatFileRef[])('allows a $kind attachment without text', async (file) => {
+      await send('', [file]);
+
+      expect(httpBridgeMocks.calls).toContainEqual({
+        method: 'POST',
+        path,
+        body: expect.objectContaining({ content: '', files: [file] }),
+      });
+    });
+
+    it('preserves meaningful text and its formatting', async () => {
+      await send('  explain this\n');
+
+      expect(httpBridgeMocks.calls).toContainEqual({
+        method: 'POST',
+        path,
+        body: expect.objectContaining({ content: '  explain this\n' }),
+      });
+    });
+  });
+
+  it.each(['', ' \t\n', '\u00a0\u3000'])('rejects a blank side question %j before sending', async (question) => {
+    const { conversation } = await import('@/common/adapter/ipcBridge');
+
+    await expect(conversation.askSideQuestion.invoke({ conversation_id: 'conv-1', question })).rejects.toMatchObject({
+      name: 'EmptyMessageError',
+    });
+
+    expect(httpBridgeMocks.calls).toEqual([]);
+  });
+
+  it('preserves a meaningful side question', async () => {
+    const { conversation } = await import('@/common/adapter/ipcBridge');
+
+    await conversation.askSideQuestion.invoke({ conversation_id: 'conv-1', question: '  what changed?\n' });
+
+    expect(httpBridgeMocks.calls).toContainEqual({
+      method: 'POST',
+      path: '/api/conversations/conv-1/side-question',
+      body: { question: '  what changed?\n' },
+    });
+  });
+
+  it('allows control operations without a chat message', async () => {
+    const { team } = await import('@/common/adapter/ipcBridge');
+
+    await team.interruptAgent.invoke({ team_id: 'team-1', slot_id: 'member-1', input: '' });
+
+    expect(httpBridgeMocks.calls).toContainEqual({
+      method: 'POST',
+      path: '/api/teams/team-1/agents/member-1/interrupt',
+      body: expect.objectContaining({ message: '' }),
+    });
+  });
+});
+
+describe.each(['desktop', 'web'] as const)('host browser tools in new %s conversations', (runtime) => {
   const browser: ISessionMcpServer = {
     id: 'hq-browser',
     name: 'hq-browser',
-    transport: { type: 'stdio', command: 'desktop-browser', args: ['--token', 'ephemeral'] },
+    transport: { type: 'stdio', command: 'node', args: ['/bundle/builtin-mcp-browser.js'] },
   };
   const params: ICreateConversationParams = {
     type: 'acp',
@@ -157,7 +275,8 @@ describe('desktop browser tools in new conversations', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubGlobal('window', { electronAPI: {} });
+    vi.stubGlobal('window', runtime === 'desktop' ? { electronAPI: {} } : {});
+    httpBridgeMocks.getBaseUrl.mockReturnValue(runtime === 'desktop' ? 'http://127.0.0.1:13400' : '');
     httpBridgeMocks.httpRequest.mockResolvedValue({ id: 'new-conversation', type: 'acp', extra: {} });
   });
 
@@ -191,7 +310,7 @@ describe('desktop browser tools in new conversations', () => {
     expect(params.extra).not.toHaveProperty('selected_session_mcp_servers');
   });
 
-  it('replaces an outdated browser descriptor instead of duplicating its credentials', async () => {
+  it('replaces an outdated browser descriptor without duplicating the tool', async () => {
     const { application, conversation } = await import('@/common/adapter/ipcBridge');
     vi.spyOn(application.getBrowserMcpServer, 'invoke').mockResolvedValue({ success: true, data: browser });
     await conversation.create.invoke({
@@ -225,16 +344,6 @@ describe('desktop browser tools in new conversations', () => {
     );
   });
 
-  it('creates WebUI conversations without waiting for desktop IPC', async () => {
-    const { application, conversation } = await import('@/common/adapter/ipcBridge');
-    vi.stubGlobal('window', {});
-    const getBrowser = vi.spyOn(application.getBrowserMcpServer, 'invoke');
-    await conversation.create.invoke(params);
-
-    expect(getBrowser).not.toHaveBeenCalled();
-    expect(httpBridgeMocks.httpRequest).toHaveBeenCalledOnce();
-  });
-
   it('fails visibly when enabled browser tools cannot be prepared', async () => {
     const { application, conversation } = await import('@/common/adapter/ipcBridge');
     vi.spyOn(application.getBrowserMcpServer, 'invoke').mockResolvedValue({
@@ -250,7 +359,7 @@ describe('desktop browser tools in new conversations', () => {
     expect(httpBridgeMocks.httpRequest).not.toHaveBeenCalled();
   });
 
-  it('rejects unresponsive desktop IPC instead of hanging conversation creation', async () => {
+  it('rejects an unresponsive host instead of hanging conversation creation', async () => {
     const { application, conversation } = await import('@/common/adapter/ipcBridge');
     vi.useFakeTimers();
     vi.spyOn(application.getBrowserMcpServer, 'invoke').mockReturnValue(new Promise(() => {}));

@@ -37,5 +37,12 @@
     "callbackMissing": "HTH sign-in callback is missing required data",
     "exchangeFailed": "HTH sign-in failed",
     "success": "HTH sign-in successful"
-  }
+  },
+  "pairingTitle": "ブラウザのペアリング",
+  "pairingDescription": "ログイン済みの华青智能助手に表示されたペアリングコードを入力してください。",
+  "pairingConnecting": "ペアリング中…",
+  "pairingFailed": "ペアリングに失敗しました。コードを確認するか、华青智能助手で更新してからもう一度お試しください。",
+  "pairingCodeLabel": "ペアリングコード",
+  "pairingCodePlaceholder": "6桁の数字のペアリングコードを入力",
+  "pairingSubmit": "ブラウザをペアリング"
 }

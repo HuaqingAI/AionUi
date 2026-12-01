@@ -5,11 +5,12 @@
  */
 
 import { ipcBridge } from '@/common';
-import { type ChatFileRef, chatFileRefPath } from '@/common/types/chatFile';
+import { type ChatFileRef, chatFileRefPath, hasChatMessageContent } from '@/common/types/chatFile';
 import type { IMcpServer, TProviderWithModel } from '@/common/config/storage';
 import { toSessionMcpServer } from '@/renderer/hooks/mcp/catalog';
 import { emitter } from '@/renderer/utils/emitter';
 import { updateWorkspaceTime } from '@/renderer/utils/workspace/workspaceHistory';
+import { isElectronDesktop } from '@/renderer/utils/platform';
 import { Message } from '@arco-design/web-react';
 import { useCallback, useRef } from 'react';
 import { type TFunction } from 'i18next';
@@ -121,9 +122,10 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
     localeKey,
   } = deps;
   const sendingRef = useRef(false);
+  const canSend = !loading && Boolean(selectedAssistantId) && hasChatMessageContent(input, files);
 
   const handleSend = useCallback(async () => {
-    if (!selectedAssistantId) {
+    if (!canSend || !selectedAssistantId) {
       return;
     }
 
@@ -133,6 +135,8 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
     const assistantConversationId = selectedAssistantId;
     const assistantBackend = selectedAssistantBackend;
     const injectHTHProjectConfig = async (conversationId: string, workspace?: string) => {
+      // Managed launchers prepare the persisted workspace on the desktop host.
+      if (!isElectronDesktop()) return;
       const result = await ipcBridge.hth.injectProjectConfig.invoke({
         conversationId,
         workspace,
@@ -249,16 +253,11 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
 
         emitter.emit('chat.history.refresh');
 
-        // Empty input = "start chat": create the conversation but do not stash an
-        // initial message, so the window opens idle on the empty state instead of
-        // auto-sending a blank first turn.
-        if (input.trim()) {
-          const initialMessage = {
-            input,
-            files: files.length > 0 ? files : undefined,
-          };
-          sessionStorage.setItem(`aionrs_initial_message_${conversation.id}`, JSON.stringify(initialMessage));
-        }
+        const initialMessage = {
+          input,
+          files: files.length > 0 ? files : undefined,
+        };
+        sessionStorage.setItem(`aionrs_initial_message_${conversation.id}`, JSON.stringify(initialMessage));
 
         await navigate(`/conversation/${conversation.id}`);
       } catch (error: unknown) {
@@ -304,7 +303,7 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
           workspace: conversation.extra?.workspace,
           model: selectedAcpModel,
           thoughtLevel: selectedThoughtLevelValue,
-          initialMessage: input.trim() ? { input, files: files.length > 0 ? files : undefined } : undefined,
+          initialMessage: { input, files: files.length > 0 ? files : undefined },
         });
         void swrMutate(`conversation/${conversation.id}`, conversation, false).catch(() =>
           console.warn('[Guid] Failed to seed the new conversation cache')
@@ -330,16 +329,11 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
 
       emitter.emit('chat.history.refresh');
 
-      // Empty input = "start chat": create the conversation but do not stash an
-      // initial message, so the window opens idle on the empty state instead of
-      // auto-sending a blank first turn.
-      if (input.trim()) {
-        const initialMessage = {
-          input,
-          files: files.length > 0 ? files : undefined,
-        };
-        sessionStorage.setItem(`acp_initial_message_${conversation.id}`, JSON.stringify(initialMessage));
-      }
+      const initialMessage = {
+        input,
+        files: files.length > 0 ? files : undefined,
+      };
+      sessionStorage.setItem(`acp_initial_message_${conversation.id}`, JSON.stringify(initialMessage));
 
       await navigate(`/conversation/${conversation.id}`);
     } catch (error: unknown) {
@@ -347,6 +341,7 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
       throw error;
     }
   }, [
+    canSend,
     input,
     files,
     dir,
@@ -369,7 +364,7 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
   ]);
 
   const sendMessageHandler = useCallback(() => {
-    if (loading || sendingRef.current) return;
+    if (!canSend || sendingRef.current) return;
     sendingRef.current = true;
     setLoading(true);
     handleSend()
@@ -391,7 +386,7 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
         setLoading(false);
       });
   }, [
-    loading,
+    canSend,
     handleSend,
     setLoading,
     setInput,
@@ -404,15 +399,9 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
     t,
   ]);
 
-  // Calculate button disabled state
-  // Calculate button disabled state. Empty input is allowed once an assistant is
-  // picked — that path creates an empty conversation ("start chat") rather than
-  // sending a message, so the gate only blocks while loading or with no assistant.
-  const isButtonDisabled = loading || !selectedAssistantId;
-
   return {
     handleSend,
     sendMessageHandler,
-    isButtonDisabled,
+    isButtonDisabled: !canSend,
   };
 };

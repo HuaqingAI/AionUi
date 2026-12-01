@@ -11,6 +11,7 @@ import { markHTHProjectConfigInjected } from '../hooks/useHTHProjectConfigInject
 import { getConversationOrNull } from '../utils/conversationCache';
 import { ensureConversationRuntime } from '../utils/ensureConversationRuntime';
 import { getAgentModelCatalogSnapshot } from '@/renderer/services/runtime/agentModelCatalog';
+import { isElectronDesktop } from '@/renderer/utils/platform';
 import type { TFunction } from 'i18next';
 
 type ConversationPreparationRequest = {
@@ -102,17 +103,20 @@ export function prepareConversation(conversationId: string, t: TFunction, worksp
       throw new Error('Codex workspace is unavailable after conversation creation');
     }
 
-    const result = await ipcBridge.hth.injectProjectConfig.invoke({
-      conversationId,
-      workspace: projectWorkspace,
-      assistantId: pending.assistantId,
-    });
-    assertPreparationScope(pending, t);
-    if (result.reason && blockingInjectionReasons.has(result.reason)) {
-      throw new Error(`HTH project config injection failed: ${result.reason}`);
-    }
-    if (pending.backend === 'codex' && projectWorkspace) {
-      markHTHProjectConfigInjected(conversationId, projectWorkspace, pending.assistantId);
+    // Browser clients let the managed launcher prepare the same persisted workspace.
+    if (isElectronDesktop()) {
+      const result = await ipcBridge.hth.injectProjectConfig.invoke({
+        conversationId,
+        workspace: projectWorkspace,
+        assistantId: pending.assistantId,
+      });
+      assertPreparationScope(pending, t);
+      if (result.reason && blockingInjectionReasons.has(result.reason)) {
+        throw new Error(`HTH project config injection failed: ${result.reason}`);
+      }
+      if (pending.backend === 'codex' && projectWorkspace) {
+        markHTHProjectConfigInjected(conversationId, projectWorkspace, pending.assistantId);
+      }
     }
 
     if (pending.backend === 'opencode' && pending.thoughtLevel) {

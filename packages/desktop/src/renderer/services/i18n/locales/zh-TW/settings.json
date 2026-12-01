@@ -1545,5 +1545,12 @@
   "crossSessionMessageDesc": "允許 Agent 向你的其他對話傳送訊息。關閉後，輸入框的 @@ 對話提及與投遞功能會同時停用。",
   "crossSessionMessageDisabledBanner": "跨對話訊息已關閉，輸入框的 @@ 對話提及不可用。",
   "crossSessionMessageResume": "重新開啟",
-  "crossSessionMessageUpdateFailed": "跨對話訊息設定更新失敗"
+  "crossSessionMessageUpdateFailed": "跨對話訊息設定更新失敗",
+  "webui.pairingTitle": "瀏覽器配對",
+  "webui.pairingDescription": "在瀏覽器中開啟 WebUI 網址，輸入配對碼即可存取目前的桌面帳號。每個配對碼僅可使用一次，3 分鐘後失效。",
+  "webui.pairingIdle": "啟用 WebUI 後顯示配對碼。",
+  "webui.pairingCode": "配對碼",
+  "webui.pairingExpires": "配對碼將於 {{seconds}} 秒後到期，並自動更新。",
+  "webui.pairingRefresh": "更新配對碼",
+  "webui.pairingGenerateFailed": "產生配對碼失敗。"
 }

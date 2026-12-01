@@ -1,0 +1,237 @@
+/**
+ * @license
+ * Copyright 2026 AionUi (aionui.com)
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { WebHostHandle, WebHostOptions } from '@aionui/web-host';
+
+const { startWebHostMock, statusChangedMock } = vi.hoisted(() => ({
+  startWebHostMock: vi.fn<(options: WebHostOptions) => Promise<WebHostHandle>>(),
+  statusChangedMock: vi.fn(),
+}));
+
+vi.mock('electron', () => ({
+  app: {
+    getPath: () => 'C:/desktop-profile',
+    getVersion: () => '1.1.6',
+    getAppPath: () => 'C:/desktop-app',
+    isPackaged: false,
+  },
+}));
+
+vi.mock('@/process/utils/initStorage', () => ({
+  getSystemDir: () => ({ cacheDir: 'C:/cache', workDir: 'C:/work', logDir: 'C:/logs' }),
+}));
+
+vi.mock('@/process/utils/utils', () => ({ getDataPath: () => 'C:/desktop-data' }));
+vi.mock('@/common/adapter/ipcBridge', () => ({ webui: { statusChanged: { emit: statusChangedMock } } }));
+
+vi.mock('@aionui/web-host', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aionui/web-host')>()),
+  startWebHost: startWebHostMock,
+}));
+
+const backendPort = 38427;
+const desktopIdentity = { id: 'core-employee', username: 'Employee', email: 'employee@example.test' };
+
+function serverHandle(port: number) {
+  return {
+    port,
+    backendPort,
+    url: `http://localhost:${port}`,
+    localUrl: `http://localhost:${port}`,
+    networkUrl: `http://192.168.1.10:${port}`,
+    lanIP: '192.168.1.10',
+    stop: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
+
+describe('desktop WebUI lifecycle', () => {
+  let webui: typeof import('@/process/utils/webuiConfig');
+  let host: ReturnType<typeof serverHandle>;
+  let service: Parameters<typeof webui.configureDesktopWebUIIdentity>[0];
+  const releasePendingOperations: Array<() => void> = [];
+
+  beforeEach(async () => {
+    vi.resetModules();
+    vi.clearAllMocks();
+    vi.stubGlobal('__backendPort', backendPort);
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    host = serverHandle(25911);
+    startWebHostMock.mockReset().mockResolvedValue(host);
+    service = {
+      getRemoteIdentity: vi.fn().mockResolvedValue(desktopIdentity),
+      createRemoteSession: vi.fn().mockResolvedValue({ identity: desktopIdentity, headers: {} }),
+      fetch: vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ success: true, data: {} })),
+    };
+    webui = await import('@/process/utils/webuiConfig');
+    webui.configureDesktopWebUIIdentity(service, async () => ({}));
+  });
+
+  afterEach(async () => {
+    for (const release of releasePendingOperations.splice(0)) release();
+    try {
+      await webui.stopDesktopWebUI();
+    } finally {
+      for (const [options] of startWebHostMock.mock.calls) options.remoteAuth?.stop();
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('requires desktop sign-in before opening a listener', async () => {
+    vi.mocked(service.getRemoteIdentity).mockResolvedValue(null);
+
+    await expect(webui.startDesktopWebUI({ allowRemote: true })).rejects.toThrow('Sign in on the desktop');
+
+    expect(startWebHostMock).not.toHaveBeenCalled();
+    expect(webui.getDesktopWebUIStatus().running).toBe(false);
+  });
+
+  it('uses the existing desktop backend with HTTP and reports the actual listening port', async () => {
+    const status = await webui.startDesktopWebUI({ port: 25809, allowRemote: true });
+
+    expect(startWebHostMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        backend: { kind: 'useExistingBackend', port: backendPort },
+        port: 25809,
+        allowRemote: true,
+      })
+    );
+    expect(status).toEqual({
+      running: true,
+      port: host.port,
+      allowRemote: true,
+      localUrl: host.localUrl,
+      networkUrl: host.networkUrl,
+      lanIP: host.lanIP,
+      authMode: 'pairing',
+    });
+    expect(statusChangedMock).toHaveBeenCalledWith(status);
+  });
+
+  it('rejects a listener failure, cleans up and permits a later start', async () => {
+    const failure = new Error('Listener unavailable');
+    startWebHostMock.mockRejectedValueOnce(failure);
+
+    await expect(webui.startDesktopWebUI({ allowRemote: true })).rejects.toBe(failure);
+
+    expect(webui.getDesktopWebUIStatus().running).toBe(false);
+    await expect(startWebHostMock.mock.calls[0][0].remoteAuth!.createPairingCode()).rejects.toThrow(
+      'signed-in desktop identity'
+    );
+    await expect(webui.startDesktopWebUI({ allowRemote: true })).resolves.toMatchObject({
+      running: true,
+      port: host.port,
+    });
+  });
+
+  it('revokes remote pairing and closes the server when stopped', async () => {
+    await webui.startDesktopWebUI({ allowRemote: true });
+    const remoteAuth = startWebHostMock.mock.calls[0][0].remoteAuth!;
+    await webui.createDesktopWebUIPairingCode();
+
+    await webui.stopDesktopWebUI();
+
+    await expect(remoteAuth.createPairingCode()).rejects.toThrow('signed-in desktop identity');
+    expect({ closed: host.stop.mock.calls.length, running: webui.getDesktopWebUIStatus().running }).toEqual({
+      closed: 1,
+      running: false,
+    });
+    expect(statusChangedMock).toHaveBeenLastCalledWith({ running: false });
+  });
+
+  it('retries a temporary preference read failure and restores only once after success', async () => {
+    vi.mocked(service.fetch)
+      .mockResolvedValueOnce(Response.json({ error: 'temporarily unavailable' }, { status: 503 }))
+      .mockResolvedValueOnce(
+        Response.json({
+          success: true,
+          data: { 'webui.desktop.enabled': true, 'webui.desktop.allowRemote': true, 'webui.desktop.port': 25818 },
+        })
+      );
+
+    await webui.restoreDesktopWebUIFromPreferences();
+    expect(startWebHostMock).not.toHaveBeenCalled();
+
+    await webui.restoreDesktopWebUIFromPreferences();
+    await webui.restoreDesktopWebUIFromPreferences();
+
+    expect(startWebHostMock).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ port: 25818, allowRemote: true })
+    );
+    expect(service.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('revokes the previous gateway before replacing it during restart', async () => {
+    const replacement = serverHandle(25912);
+    startWebHostMock.mockResolvedValueOnce(host).mockResolvedValueOnce(replacement);
+    await webui.startDesktopWebUI({ port: host.port, allowRemote: true });
+    const previousAuth = startWebHostMock.mock.calls[0][0].remoteAuth!;
+    await previousAuth.createPairingCode();
+
+    await webui.startDesktopWebUI({ port: replacement.port, allowRemote: true });
+
+    await expect(previousAuth.createPairingCode()).rejects.toThrow('signed-in desktop identity');
+    expect(host.stop).toHaveBeenCalledOnce();
+    expect(webui.getDesktopWebUIStatus()).toMatchObject({ running: true, port: replacement.port });
+  });
+
+  it('serializes overlapping start, stop and start requests through listener shutdown', async () => {
+    const listening = deferred<WebHostHandle>();
+    const listenEntered = deferred<void>();
+    const closing = deferred<void>();
+    const closeEntered = deferred<void>();
+    const replacement = serverHandle(25912);
+    const events: string[] = [];
+    releasePendingOperations.push(
+      () => listening.resolve(host),
+      () => closing.resolve()
+    );
+    host.stop.mockImplementation(async () => {
+      events.push('closing first');
+      closeEntered.resolve();
+      await closing.promise;
+      events.push('closed first');
+    });
+    startWebHostMock
+      .mockImplementationOnce(async () => {
+        events.push('starting first');
+        listenEntered.resolve();
+        return listening.promise;
+      })
+      .mockImplementationOnce(async () => {
+        events.push('starting replacement');
+        return replacement;
+      });
+
+    const firstStart = webui.startDesktopWebUI({ port: host.port });
+    const stop = webui.stopDesktopWebUI();
+    const secondStart = webui.startDesktopWebUI({ port: replacement.port });
+    await listenEntered.promise;
+    expect(events).toEqual(['starting first']);
+
+    listening.resolve(host);
+    await firstStart;
+    await closeEntered.promise;
+    expect(events).toEqual(['starting first', 'closing first']);
+
+    closing.resolve();
+    await Promise.all([stop, secondStart]);
+    expect({ events, status: webui.getDesktopWebUIStatus() }).toMatchObject({
+      events: ['starting first', 'closing first', 'closed first', 'starting replacement'],
+      status: { running: true, port: replacement.port },
+    });
+  });
+});

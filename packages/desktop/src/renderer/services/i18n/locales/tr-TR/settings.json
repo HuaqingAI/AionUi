@@ -1543,5 +1543,12 @@
   "crossSessionMessageDesc": "Aracıların diğer sohbetlerinize mesaj göndermesine izin verir. Kapatmak giriş alanındaki @@ sohbet etiketini de devre dışı bırakır.",
   "crossSessionMessageDisabledBanner": "Sohbetler arası mesajlar kapalı, @@ sohbet etiketi kullanılamıyor.",
   "crossSessionMessageResume": "Yeniden aç",
-  "crossSessionMessageUpdateFailed": "Sohbetler arası mesaj ayarı güncellenemedi"
+  "crossSessionMessageUpdateFailed": "Sohbetler arası mesaj ayarı güncellenemedi",
+  "webui.pairingTitle": "Tarayıcı eşleştirme",
+  "webui.pairingDescription": "Geçerli masaüstü hesabına erişmek için WebUI adresini tarayıcıda açıp eşleştirme kodunu girin. Her kod yalnızca bir kez kullanılabilir ve 3 dakika sonra geçerliliğini yitirir.",
+  "webui.pairingIdle": "Eşleştirme kodunu görüntülemek için WebUI özelliğini etkinleştirin.",
+  "webui.pairingCode": "Eşleştirme kodu",
+  "webui.pairingExpires": "Kod {{seconds}} saniye sonra geçerliliğini yitirecek ve otomatik olarak yenilenecek.",
+  "webui.pairingRefresh": "Eşleştirme kodunu yenile",
+  "webui.pairingGenerateFailed": "Eşleştirme kodu oluşturulamadı."
 }

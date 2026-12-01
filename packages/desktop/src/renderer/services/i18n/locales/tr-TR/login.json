@@ -37,5 +37,12 @@
     "callbackMissing": "HTH sign-in callback is missing required data",
     "exchangeFailed": "HTH sign-in failed",
     "success": "HTH sign-in successful"
-  }
+  },
+  "pairingTitle": "Tarayıcı eşleştirme",
+  "pairingDescription": "Oturum açılmış 华青智能助手 uygulamasında gösterilen eşleştirme kodunu girin.",
+  "pairingConnecting": "Eşleştiriliyor…",
+  "pairingFailed": "Eşleştirme başarısız. Kodu kontrol edin veya 华青智能助手 uygulamasında yenileyip tekrar deneyin.",
+  "pairingCodeLabel": "Eşleştirme kodu",
+  "pairingCodePlaceholder": "6 haneli eşleştirme kodunu girin",
+  "pairingSubmit": "Tarayıcıyı eşleştir"
 }

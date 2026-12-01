@@ -1,19 +1,42 @@
 import FlexFullContainer from '@/renderer/components/layout/FlexFullContainer';
 import { ipcBridge } from '@/common';
-import { resolveExtensionAssetUrl } from '@/renderer/utils/platform';
+import { isElectronDesktop, resolveExtensionAssetUrl } from '@/renderer/utils/platform';
 import { type IExtensionSettingsTab } from '@/common/adapter/ipcBridge';
 import { useExtI18n } from '@/renderer/hooks/system/useExtI18n';
 import { useExtensionSettingsTabs } from '@/renderer/hooks/system/useExtensionSettingsTabs';
-import { Computer, Info, Inbox, Lightning, LinkCloud, Puzzle, Speed, System, Toolkit, Logout } from '@icon-park/react';
+import {
+  Communication,
+  Computer,
+  Earth,
+  Info,
+  Inbox,
+  Lightning,
+  LinkCloud,
+  Puzzle,
+  Speed,
+  System,
+  Toolkit,
+  Logout,
+} from '@icon-park/react';
 import classNames from 'classnames';
 import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Message, Tooltip } from '@arco-design/web-react';
 import { getSiderTooltipProps } from '@/renderer/utils/ui/siderTooltip';
+import { useAuth } from '@/renderer/hooks/context/AuthContext';
 
 /** Builtin settings tab IDs in display order (must match router paths). */
-export const BUILTIN_TAB_IDS = ['agent', 'skills', 'tools', 'appearance', 'system', 'archived', 'about'] as const;
+export const BUILTIN_TAB_IDS = [
+  'agent',
+  'skills',
+  'tools',
+  'appearance',
+  'webui',
+  'system',
+  'archived',
+  'about',
+] as const;
 
 /**
  * Legacy anchor IDs that have been merged into other tabs.
@@ -56,6 +79,8 @@ const SettingsSider: React.FC<{ collapsed?: boolean; tooltipEnabled?: boolean }>
   const navigate = useNavigate();
   const { t } = useTranslation();
   const { pathname } = useLocation();
+  const isDesktop = isElectronDesktop();
+  const { logout } = useAuth();
   const [message, messageContext] = Message.useMessage({ maxCount: 3 });
   const [loggingOutFromHTH, setLoggingOutFromHTH] = useState(false);
 
@@ -85,6 +110,12 @@ const SettingsSider: React.FC<{ collapsed?: boolean; tooltipEnabled?: boolean }>
         path: 'tools',
       },
       appearance: { id: 'appearance', label: t('settings.appearancePanel'), icon: <Computer />, path: 'appearance' },
+      webui: {
+        id: 'webui',
+        label: t('settings.webui'),
+        icon: isDesktop ? <Earth /> : <Communication />,
+        path: 'webui',
+      },
       system: { id: 'system', label: t('settings.system'), icon: <System />, path: 'system' },
       archived: {
         id: 'archived',
@@ -169,7 +200,7 @@ const SettingsSider: React.FC<{ collapsed?: boolean; tooltipEnabled?: boolean }>
     }
 
     return { menus: result, groupHeaderAt: headerAt };
-  }, [t, extensionTabs, resolveExtTabName]);
+  }, [t, isDesktop, extensionTabs, resolveExtTabName]);
 
   const siderTooltipProps = getSiderTooltipProps(tooltipEnabled);
 
@@ -179,6 +210,11 @@ const SettingsSider: React.FC<{ collapsed?: boolean; tooltipEnabled?: boolean }>
     }
     setLoggingOutFromHTH(true);
     try {
+      if (!isDesktop) {
+        await logout();
+        await navigate('/login', { replace: true });
+        return;
+      }
       await ipcBridge.hth.logout.invoke();
       message.success(formatHTHText(t('settings.hth.logoutSuccess')));
       await navigate('/hth-login', { replace: true });

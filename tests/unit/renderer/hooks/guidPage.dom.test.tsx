@@ -993,8 +993,8 @@ describe('GuidPage', () => {
     });
   });
 
-  it('sends on Enter with empty input (empty-input start), matching the button', () => {
-    guidInputMock.input = '';
+  it('sends on Enter when the send button content and readiness gate allows it', () => {
+    guidInputMock.input = 'hello';
     sendMock.isButtonDisabled = false;
     sendMock.sendMessageHandler.mockClear();
 

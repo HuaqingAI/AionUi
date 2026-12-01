@@ -5,10 +5,22 @@ import {
   SettingsTabNavigateProvider,
   SettingsViewModeProvider,
 } from '@/renderer/components/settings/SettingsModal/settingsViewContext';
-import { resolveExtensionAssetUrl } from '@/renderer/utils/platform';
+import { isElectronDesktop, resolveExtensionAssetUrl } from '@/renderer/utils/platform';
 import { type IExtensionSettingsTab } from '@/common/adapter/ipcBridge';
 import { useExtensionSettingsTabs } from '@/renderer/hooks/system/useExtensionSettingsTabs';
-import { Computer, Info, Inbox, Lightning, LinkCloud, Puzzle, Robot, System, Toolkit } from '@icon-park/react';
+import {
+  Communication,
+  Computer,
+  Earth,
+  Info,
+  Inbox,
+  Lightning,
+  LinkCloud,
+  Puzzle,
+  Robot,
+  System,
+  Toolkit,
+} from '@icon-park/react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useExtI18n } from '@/renderer/hooks/system/useExtI18n';
@@ -26,6 +38,7 @@ type NavItem = { label: string; icon: React.ReactElement; path: string; id: stri
 type TranslateFn = (key: string, options?: { defaultValue?: string }) => string;
 
 export function getBuiltinSettingsNavItems(t: TranslateFn): NavItem[] {
+  const isDesktop = isElectronDesktop();
   const builtinMap: Record<string, NavItem> = {
     model: { id: 'model', label: t('settings.model'), icon: <LinkCloud theme='outline' size='16' />, path: 'model' },
     assistants: {
@@ -57,6 +70,12 @@ export function getBuiltinSettingsNavItems(t: TranslateFn): NavItem[] {
       label: t('settings.appearancePanel'),
       icon: <Computer theme='outline' size='16' />,
       path: 'appearance',
+    },
+    webui: {
+      id: 'webui',
+      label: t('settings.webui'),
+      icon: isDesktop ? <Earth theme='outline' size='16' /> : <Communication theme='outline' size='16' />,
+      path: 'webui',
     },
     system: { id: 'system', label: t('settings.system'), icon: <System theme='outline' size='16' />, path: 'system' },
     archived: {

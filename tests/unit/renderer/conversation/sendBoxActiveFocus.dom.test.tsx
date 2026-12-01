@@ -132,6 +132,7 @@ const SendBoxHarness = ({
   initialValue = '',
   onSend = vi.fn().mockResolvedValue(undefined),
   onAddToDraft,
+  hasPendingAttachments = false,
 }: {
   active?: boolean;
   onFocused?: () => void;
@@ -139,6 +140,7 @@ const SendBoxHarness = ({
   initialValue?: string;
   onSend?: (message: string) => Promise<void | false>;
   onAddToDraft?: () => void;
+  hasPendingAttachments?: boolean;
 }) => {
   const [value, setValue] = useState(initialValue);
   return (
@@ -150,11 +152,43 @@ const SendBoxHarness = ({
       onFocused={onFocused}
       disabled={disabled}
       onAddToDraft={onAddToDraft}
+      hasPendingAttachments={hasPendingAttachments}
     />
   );
 };
 
 describe('SendBox active-controlled focus', () => {
+  it.each(['', ' \n\t\u3000'])(
+    'disables empty input %j and ignores both click and Enter without clearing the draft',
+    async (initialValue) => {
+      const onSend = vi.fn().mockResolvedValue(undefined);
+      render(<SendBoxHarness initialValue={initialValue} onSend={onSend} />);
+      const button = screen.getByTestId('sendbox-send-btn');
+      const textarea = screen.getByTestId('sendbox-input');
+
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+      fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' });
+
+      expect(onSend).not.toHaveBeenCalled();
+      expect(textarea).toHaveValue(initialValue);
+    }
+  );
+
+  it.each(['click', 'Enter'] as const)('allows attachment-only messages via %s', async (action) => {
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    render(<SendBoxHarness initialValue='' onSend={onSend} hasPendingAttachments />);
+    const button = screen.getByTestId('sendbox-send-btn');
+    expect(button).toBeEnabled();
+
+    await act(async () => {
+      if (action === 'click') fireEvent.click(button);
+      else fireEvent.keyDown(screen.getByTestId('sendbox-input'), { key: 'Enter', code: 'Enter' });
+    });
+
+    expect(onSend).toHaveBeenCalledExactlyOnceWith('');
+  });
+
   it('keeps Enter mapped to Send while Draft box has its own icon action', async () => {
     const onSend = vi.fn().mockResolvedValue(undefined);
     const onAddToDraft = vi.fn();

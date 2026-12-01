@@ -1546,5 +1546,12 @@
   "crossSessionMessageDesc": "Permite que agentes enviem mensagens para suas outras conversas. Desativar também desliga a menção @@ na caixa de entrada.",
   "crossSessionMessageDisabledBanner": "As mensagens entre conversas estão desativadas, a menção @@ não está disponível.",
   "crossSessionMessageResume": "Ativar novamente",
-  "crossSessionMessageUpdateFailed": "Falha ao atualizar a configuração de mensagens entre conversas"
+  "crossSessionMessageUpdateFailed": "Falha ao atualizar a configuração de mensagens entre conversas",
+  "webui.pairingTitle": "Pareamento do navegador",
+  "webui.pairingDescription": "Abra o endereço do WebUI em um navegador e insira o código de pareamento para acessar a conta atual do aplicativo para desktop. Cada código pode ser usado uma única vez e expira após 3 minutos.",
+  "webui.pairingIdle": "Ative o WebUI para exibir um código de pareamento.",
+  "webui.pairingCode": "Código de pareamento",
+  "webui.pairingExpires": "O código expira em {{seconds}} segundos e é atualizado automaticamente.",
+  "webui.pairingRefresh": "Atualizar código de pareamento",
+  "webui.pairingGenerateFailed": "Não foi possível gerar um código de pareamento."
 }

@@ -1544,5 +1544,12 @@
   "crossSessionMessageDesc": "允许 Agent 向你的其他会话发送消息。关闭后，输入框的 @@ 会话提及与投递能力同时停用。",
   "crossSessionMessageDisabledBanner": "跨会话消息已关闭，输入框的 @@ 会话提及不可用。",
   "crossSessionMessageResume": "重新开启",
-  "crossSessionMessageUpdateFailed": "跨会话消息设置更新失败"
+  "crossSessionMessageUpdateFailed": "跨会话消息设置更新失败",
+  "webui.pairingTitle": "浏览器配对",
+  "webui.pairingDescription": "在浏览器中打开 WebUI 地址，输入配对码即可访问当前桌面账号。每个配对码仅可使用一次，3 分钟后失效。",
+  "webui.pairingIdle": "启用 WebUI 后显示配对码。",
+  "webui.pairingCode": "配对码",
+  "webui.pairingExpires": "配对码 {{seconds}} 秒后过期，将自动刷新。",
+  "webui.pairingRefresh": "刷新配对码",
+  "webui.pairingGenerateFailed": "生成配对码失败。"
 }

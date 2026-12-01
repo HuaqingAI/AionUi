@@ -244,4 +244,16 @@ describe('WebUI browser bridge socket', () => {
     await vi.advanceTimersByTimeAsync(8000);
     expect(FakeWebSocket.instances).toHaveLength(beforeLogin + 1);
   });
+
+  it('rejects desktop-only provider calls immediately without queueing them for a later socket', async () => {
+    const { bridge } = await loadBrowserAdapter();
+    const provider = bridge.buildProvider<void, { privateValue: string }>('hth.start-login');
+
+    await expect(provider.invoke({ privateValue: 'private-request-value' })).rejects.toThrow(
+      'Desktop operation is not supported in the browser'
+    );
+    latestSocket().acceptUpgrade();
+
+    expect(latestSocket().sent).toEqual([]);
+  });
 });

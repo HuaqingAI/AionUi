@@ -7,7 +7,7 @@
 import type { BrowserWindow } from 'electron';
 import { app, powerMonitor, session, shell } from 'electron';
 import { ipcBridge } from '@/common';
-import { ProcessConfig } from '@process/utils/initStorage';
+import { getSystemDir, ProcessConfig } from '@process/utils/initStorage';
 import { getZoomFactor, setZoomFactor } from '@process/utils/zoom';
 import { getCdpStatus, updateCdpConfig } from '@process/utils/configureChromium';
 import { getGpuStatus, setGpuUserOverride } from '@process/utils/gpuRecovery';
@@ -27,6 +27,11 @@ import { HTHWorkspacePreparationServer } from '@process/services/hth/runtime/wor
 import { HTHQuotaService } from '@process/services/hth/quotaService';
 import { BROWSER_SESSION_PARTITION } from '@/common/config/constants';
 import { browserControlService } from '@process/resources/builtinMcp/browser/BrowserControlService';
+import {
+  configureDesktopWebUIIdentity,
+  restoreDesktopWebUIFromPreferences,
+  stopDesktopWebUI,
+} from '@process/utils/webuiConfig';
 
 let mainWindowRef: BrowserWindow | null = null;
 let clientNotificationService: HTHClientNotificationService | undefined;
@@ -313,6 +318,7 @@ export function initApplicationBridge(): void {
     getBackendPort: () => (globalThis as typeof globalThis & { __backendPort?: number }).__backendPort,
     getBootstrapSecret: () =>
       (globalThis as typeof globalThis & { __aioncoreBootstrapSecret?: string }).__aioncoreBootstrapSecret,
+    onIdentityChanged: stopDesktopWebUI,
     registerRequestHeadersInterceptor: (interceptor) => {
       const register = () => {
         session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
@@ -326,6 +332,40 @@ export function initApplicationBridge(): void {
       }
     },
   });
+  configureDesktopWebUIIdentity(coreIdentityService, async (operation, query) => {
+    switch (operation) {
+      case 'account': {
+        const status = await hthAuthService.getStatus();
+        return { loggedIn: status.loggedIn, baseUrl: status.baseUrl, email: status.email };
+      }
+      case 'browser-mcp':
+        return { success: true, data: browserControlService.getSessionMcpServer() };
+      case 'model-catalog':
+        return hthConfigSyncService.getInitialModelCatalog();
+      case 'runtime-model-choices': {
+        const assistantId = query.get('assistant_id');
+        if (!assistantId || assistantId.length > 256) throw new Error('An assistant is required');
+        return hthConfigSyncService.getRuntimeModelChoices({ assistant_id: assistantId });
+      }
+      case 'model-pricing': {
+        const models: unknown = JSON.parse(query.get('model_ids') ?? '[]');
+        if (
+          !Array.isArray(models) ||
+          models.length > 100 ||
+          models.some((model) => typeof model !== 'string' || model.length > 256)
+        ) {
+          throw new Error('Invalid model list');
+        }
+        return hthConfigSyncService.getModelPricingDescriptions(models as string[]);
+      }
+      case 'environment-status': {
+        const { ensureManagedNodeEnvironmentMarker } = await import('@process/startup/opencodeStartup');
+        return ensureManagedNodeEnvironmentMarker({ dataPath: getSystemDir().workDir });
+      }
+      case 'quota-summary':
+        return query.get('refresh') === 'true' ? hthQuotaService.refreshSummary() : hthQuotaService.getSummary();
+    }
+  });
   let repairLegacyAssistantAvatars = (): void => undefined;
   let hthAuthService: HTHAuthService;
   let clientHeartbeatService: HTHClientHeartbeatService;
@@ -333,6 +373,9 @@ export function initApplicationBridge(): void {
     onLoginComplete: async () => {
       clientNotificationService?.restart();
       await coreIdentityService.establish(await hthAuthService.getAccess());
+      void restoreDesktopWebUIFromPreferences().catch(() => {
+        console.error('[WebUI] Failed to restore remote access after login');
+      });
       repairLegacyAssistantAvatars();
       if (shouldRunClientHeartbeat()) {
         clientHeartbeatService.start();
@@ -433,6 +476,9 @@ export function initApplicationBridge(): void {
     const status = await hthAuthService.getStatus();
     if (status.loggedIn) {
       await coreIdentityService.establish(await hthAuthService.getAccess());
+      void restoreDesktopWebUIFromPreferences().catch(() => {
+        console.error('[WebUI] Failed to restore remote access after identity setup');
+      });
       repairLegacyAssistantAvatars();
     }
     return status;

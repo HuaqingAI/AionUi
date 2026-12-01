@@ -1543,5 +1543,12 @@
   "crossSessionMessageDesc": "Let agents send messages to your other conversations. Turning this off also disables the @@ conversation mention in the input box.",
   "crossSessionMessageDisabledBanner": "Cross-conversation messages are off, so the @@ conversation mention is unavailable.",
   "crossSessionMessageResume": "Turn back on",
-  "crossSessionMessageUpdateFailed": "Failed to update the cross-conversation message setting"
+  "crossSessionMessageUpdateFailed": "Failed to update the cross-conversation message setting",
+  "webui.pairingTitle": "Browser pairing",
+  "webui.pairingDescription": "Open the WebUI address in a browser and enter the pairing code to access the current desktop account. Each code can be used once and expires after 3 minutes.",
+  "webui.pairingIdle": "Enable WebUI to display a pairing code.",
+  "webui.pairingCode": "Pairing code",
+  "webui.pairingExpires": "Code expires in {{seconds}} seconds and refreshes automatically.",
+  "webui.pairingRefresh": "Refresh pairing code",
+  "webui.pairingGenerateFailed": "Failed to generate a pairing code."
 }

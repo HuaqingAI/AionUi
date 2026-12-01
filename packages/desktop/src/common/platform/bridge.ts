@@ -71,7 +71,7 @@ export const off = (name: string, callback: EventHandler): void => {
 
 export const on = (name: string, callback: EventHandler): (() => void) => {
   const wrapped: EventHandler = (...args) => {
-    if (/^subscribe(\.callback)?-/.test(name) || interceptors.length === 0) {
+    if (/^subscribe(?:\.(?:callback|error))?-/.test(name) || interceptors.length === 0) {
       return callback(...args);
     }
 
@@ -128,23 +128,42 @@ export const subscribe = <Params = unknown, Data = unknown>(
       return;
     }
 
-    Promise.resolve(handler((request as { data?: Params }).data as Params))
+    void Promise.resolve()
+      .then(() => handler((request as { data?: Params }).data as Params))
       .then((result) => emit(`subscribe.callback-${name}${request.id}`, result))
       .catch((error: unknown) => {
-        console.error(`[bridge] Provider "${name}" failed:`, error);
+        console.error(`[bridge] Provider "${name}" failed:`, {
+          errorType: error instanceof Error ? error.name : typeof error,
+        });
+        // Provider errors may contain credentials or private payloads. Keep
+        // diagnostics local and send only a failure notification to the caller.
+        emit(`subscribe.error-${name}${request.id}`);
       });
   });
 
 export const invoke = <Data = unknown>(name: string, data?: unknown): Promise<Data> => {
   const id = createRequestId(name);
   const callbackName = `subscribe.callback-${name}${id}`;
+  const errorName = `subscribe.error-${name}${id}`;
 
-  return new Promise<Data>((resolve) => {
-    const dispose = on(callbackName, (result) => {
-      dispose();
+  return new Promise<Data>((resolve, reject) => {
+    const disposeSuccess = on(callbackName, (result) => {
+      disposeSuccess();
+      disposeError();
       resolve(result as Data);
     });
-    emit(`subscribe-${name}`, { id, data });
+    const disposeError = on(errorName, () => {
+      disposeSuccess();
+      disposeError();
+      reject(new Error(`Bridge provider "${name}" failed`));
+    });
+    try {
+      emit(`subscribe-${name}`, { id, data });
+    } catch (error) {
+      disposeSuccess();
+      disposeError();
+      reject(error);
+    }
   });
 };
 

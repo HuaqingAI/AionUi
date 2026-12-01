@@ -17,6 +17,10 @@ vi.mock('@/common', () => ({
   ipcBridge: { hth: { logout: { invoke: vi.fn() } } },
 }));
 
+vi.mock('@/renderer/hooks/context/AuthContext', () => ({
+  useAuth: () => ({ logout: vi.fn() }),
+}));
+
 vi.mock('@/renderer/components/layout/FlexFullContainer', () => ({
   default: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));
@@ -30,6 +34,7 @@ vi.mock('@/renderer/hooks/system/useExtensionSettingsTabs', () => ({
 }));
 
 vi.mock('@/renderer/utils/platform', () => ({
+  isElectronDesktop: () => true,
   resolveExtensionAssetUrl: vi.fn(),
 }));
 
@@ -74,7 +79,9 @@ vi.mock('@arco-design/web-react', () => ({
 vi.mock('@icon-park/react', () => {
   const Icon = () => <span aria-hidden='true' />;
   return {
+    Communication: Icon,
     Computer: Icon,
+    Earth: Icon,
     Inbox: Icon,
     Info: Icon,
     Lightning: Icon,

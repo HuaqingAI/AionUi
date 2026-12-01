@@ -65,3 +65,7 @@ export const isChatFileRef = (value: unknown): value is ChatFileRef => {
   if (ref.kind === 'upload' || ref.kind === 'local') return typeof ref.path === 'string';
   return false;
 };
+
+/** A chat message needs visible text or a source-tagged attachment. */
+export const hasChatMessageContent = (input: string, files?: readonly unknown[]): boolean =>
+  input.trim().length > 0 || files?.some(isChatFileRef) === true;

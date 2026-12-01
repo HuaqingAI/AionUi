@@ -37,5 +37,12 @@
     "callbackMissing": "HTH sign-in callback is missing required data",
     "exchangeFailed": "HTH sign-in failed",
     "success": "HTH sign-in successful"
-  }
+  },
+  "pairingTitle": "Pareamento do navegador",
+  "pairingDescription": "Insira o código de pareamento exibido no 华青智能助手 com a sessão iniciada.",
+  "pairingConnecting": "Pareando…",
+  "pairingFailed": "Falha no pareamento. Confira o código ou atualize-o no 华青智能助手 e tente novamente.",
+  "pairingCodeLabel": "Código de pareamento",
+  "pairingCodePlaceholder": "Insira o código de pareamento de 6 dígitos",
+  "pairingSubmit": "Parear navegador"
 }

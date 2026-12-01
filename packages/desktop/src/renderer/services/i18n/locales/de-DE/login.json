@@ -37,5 +37,12 @@
     "callbackMissing": "HTH sign-in callback is missing required data",
     "exchangeFailed": "HTH sign-in failed",
     "success": "HTH sign-in successful"
-  }
+  },
+  "pairingTitle": "Browser koppeln",
+  "pairingDescription": "Geben Sie den Kopplungscode ein, der im angemeldeten 华青智能助手 angezeigt wird.",
+  "pairingConnecting": "Kopplung läuft…",
+  "pairingFailed": "Die Kopplung ist fehlgeschlagen. Prüfen Sie den Code oder erneuern Sie ihn in 华青智能助手 und versuchen Sie es erneut.",
+  "pairingCodeLabel": "Kopplungscode",
+  "pairingCodePlaceholder": "6-stelligen numerischen Kopplungscode eingeben",
+  "pairingSubmit": "Browser koppeln"
 }

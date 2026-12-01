@@ -37,5 +37,12 @@
     "networkError": "Connection failed, please try again",
     "serverError": "Server error, please try again later",
     "unknown": "Sign-in failed, please try again"
-  }
+  },
+  "pairingTitle": "Browser pairing",
+  "pairingDescription": "Enter the pairing code shown in 华青智能助手 while signed in.",
+  "pairingConnecting": "Pairing…",
+  "pairingFailed": "Pairing failed. Check the code or refresh it in 华青智能助手 and try again.",
+  "pairingCodeLabel": "Pairing code",
+  "pairingCodePlaceholder": "Enter the 6-digit pairing code",
+  "pairingSubmit": "Pair browser"
 }

@@ -9,6 +9,7 @@ import type { HTHAuthAccess } from './authService';
 const BOOTSTRAP_SECRET_HEADER = 'x-aioncore-bootstrap-secret';
 const CORE_SESSION_COOKIE = 'aionui-session';
 const CORE_CSRF_COOKIE = 'aionui-csrf-token';
+const REMOTE_IDENTITY_CACHE_MS = 10_000;
 
 type RequestHeaders = Record<string, string | string[]>;
 
@@ -20,6 +21,19 @@ type CoreIdentityServiceOptions = {
   getBackendPort: () => number | undefined;
   getBootstrapSecret: () => string | undefined;
   registerRequestHeadersInterceptor: RegisterRequestHeadersInterceptor;
+  onIdentityChanged?: () => Promise<void>;
+};
+
+export type CoreRemoteIdentity = { id: string; username: string; email?: string };
+
+export type CoreRemoteSession = { identity: CoreRemoteIdentity; headers: Record<string, string> };
+
+type CoreIdentityContext = { email: string; source: string; port: number; bootstrapSecret: string };
+
+type RemoteIdentityRead = {
+  context: CoreIdentityContext;
+  generation: number;
+  promise: Promise<CoreRemoteIdentity | null>;
 };
 
 function normalizeEmail(email: string): string {
@@ -104,13 +118,18 @@ export function addCoreAuthorization(
 export class HTHCoreIdentityService {
   private coreAccessToken: string | undefined;
   private coreCsrfToken: string | undefined;
-  private externalUserId: string | undefined;
-  private establishedPort: number | undefined;
-  private establishedBootstrapSecret: string | undefined;
+  private identityContext: CoreIdentityContext | undefined;
+  private identityGeneration = 0;
+  private pendingEstablishment: { generation: number; promise: Promise<void> } | undefined;
+  private cleanupOperation: Promise<void> = Promise.resolve();
+  private remoteIdentityCache:
+    | { context: CoreIdentityContext; generation: number; identity: CoreRemoteIdentity | null; expiresAt: number }
+    | undefined;
+  private pendingRemoteIdentity: RemoteIdentityRead | undefined;
 
   constructor(private readonly options: CoreIdentityServiceOptions) {
     options.registerRequestHeadersInterceptor((url, headers) =>
-      addCoreAuthorization(url, headers, options.getBackendPort(), this.coreAccessToken, this.coreCsrfToken)
+      addCoreAuthorization(url, headers, this.getAuthenticatedBackendPort(), this.coreAccessToken, this.coreCsrfToken)
     );
   }
 
@@ -118,24 +137,79 @@ export class HTHCoreIdentityService {
     const email = normalizeEmail(access.email);
     const port = this.options.getBackendPort();
     const bootstrapSecret = this.options.getBootstrapSecret();
+    const source = access.baseUrl.trim().replace(/\/+$/, '');
     if (!port || !bootstrapSecret) {
       throw new Error('AionCore identity bridge is unavailable');
     }
+    const previous = this.identityContext;
     if (
-      this.externalUserId === email &&
-      this.coreAccessToken &&
-      this.coreCsrfToken &&
-      this.establishedPort === port &&
-      this.establishedBootstrapSecret === bootstrapSecret
+      previous?.email === email &&
+      previous.source === source &&
+      previous.port === port &&
+      previous.bootstrapSecret === bootstrapSecret
     ) {
-      return;
+      if (this.coreAccessToken && this.coreCsrfToken) return;
+      if (this.pendingEstablishment?.generation === this.identityGeneration) return this.pendingEstablishment.promise;
     }
 
-    if (this.externalUserId && this.externalUserId !== email) {
-      this.coreAccessToken = undefined;
-      this.coreCsrfToken = undefined;
+    this.invalidateIdentity();
+    const context = { email, source, port, bootstrapSecret };
+    const generation = this.identityGeneration;
+    this.identityContext = context;
+    const operation = this.establishIdentity(
+      context,
+      generation,
+      access.displayName || access.username || email,
+      Boolean(previous)
+    );
+    this.pendingEstablishment = { generation, promise: operation };
+    try {
+      await operation;
+    } finally {
+      if (this.pendingEstablishment?.generation === generation) this.pendingEstablishment = undefined;
     }
+  }
 
+  private invalidateIdentity(): void {
+    this.identityGeneration++;
+    this.identityContext = undefined;
+    this.pendingEstablishment = undefined;
+    this.coreAccessToken = undefined;
+    this.coreCsrfToken = undefined;
+    this.remoteIdentityCache = undefined;
+    this.pendingRemoteIdentity = undefined;
+  }
+
+  private isCurrentContext(context: CoreIdentityContext, generation: number): boolean {
+    return (
+      this.identityContext === context &&
+      this.identityGeneration === generation &&
+      this.options.getBackendPort() === context.port &&
+      this.options.getBootstrapSecret() === context.bootstrapSecret
+    );
+  }
+
+  private getAuthenticatedBackendPort(): number | undefined {
+    const context = this.identityContext;
+    return context && this.isCurrentContext(context, this.identityGeneration) ? context.port : undefined;
+  }
+
+  private async establishIdentity(
+    context: CoreIdentityContext,
+    generation: number,
+    username: string,
+    closeGateway: boolean
+  ): Promise<void> {
+    // A prior logout must finish revoking its old Core sessions before a new
+    // login can mint a session for the same user. Identity reads remain unlocked.
+    await this.cleanupOperation;
+    if (!this.isCurrentContext(context, generation)) throw new Error('AionCore identity changed during establishment');
+    if (closeGateway) {
+      await this.options.onIdentityChanged?.();
+      if (!this.isCurrentContext(context, generation))
+        throw new Error('AionCore identity changed during establishment');
+    }
+    const { email, port, bootstrapSecret } = context;
     const headers = {
       'Content-Type': 'application/json',
       [BOOTSTRAP_SECRET_HEADER]: bootstrapSecret,
@@ -146,10 +220,12 @@ export class HTHCoreIdentityService {
       headers,
       body: JSON.stringify({
         user_type: 'aionpro',
-        username: access.displayName || access.username || email,
+        username,
         email,
       }),
+      signal: AbortSignal.timeout(10_000),
     });
+    if (!this.isCurrentContext(context, generation)) throw new Error('AionCore identity changed during establishment');
     if (!userResponse.ok) {
       throw new Error(`AionCore user provisioning failed (${userResponse.status})`);
     }
@@ -158,7 +234,9 @@ export class HTHCoreIdentityService {
       method: 'POST',
       headers,
       body: JSON.stringify({ user_type: 'aionpro', external_user_id: email }),
+      signal: AbortSignal.timeout(10_000),
     });
+    if (!this.isCurrentContext(context, generation)) throw new Error('AionCore identity changed during establishment');
     if (!sessionResponse.ok) {
       throw new Error(`AionCore session exchange failed (${sessionResponse.status})`);
     }
@@ -170,9 +248,6 @@ export class HTHCoreIdentityService {
 
     this.coreAccessToken = accessToken;
     this.coreCsrfToken = csrfToken;
-    this.externalUserId = email;
-    this.establishedPort = port;
-    this.establishedBootstrapSecret = bootstrapSecret;
   }
 
   async fetch(url: string, init?: RequestInit): Promise<Response> {
@@ -180,7 +255,7 @@ export class HTHCoreIdentityService {
     const authorizedHeaders = addCoreAuthorization(
       url,
       headers,
-      this.options.getBackendPort(),
+      this.getAuthenticatedBackendPort(),
       this.coreAccessToken,
       this.coreCsrfToken
     );
@@ -194,30 +269,124 @@ export class HTHCoreIdentityService {
     });
   }
 
-  async clear(): Promise<void> {
-    const externalUserId = this.externalUserId;
-    this.coreAccessToken = undefined;
-    this.coreCsrfToken = undefined;
-    this.externalUserId = undefined;
-    this.establishedPort = undefined;
-    this.establishedBootstrapSecret = undefined;
-    if (!externalUserId) return;
-
-    const port = this.options.getBackendPort();
-    const bootstrapSecret = this.options.getBootstrapSecret();
-    if (!port || !bootstrapSecret) return;
-
+  /** Read the active desktop identity without exposing its credentials. */
+  async getRemoteIdentity(): Promise<CoreRemoteIdentity | null> {
+    const context = this.identityContext;
+    const generation = this.identityGeneration;
+    if (!context || !this.coreAccessToken || !this.isCurrentContext(context, generation)) return null;
+    const cached = this.remoteIdentityCache;
+    if (cached?.context === context && cached.generation === generation && cached.expiresAt > Date.now()) {
+      return cached.identity ? { ...cached.identity } : null;
+    }
+    let pending = this.pendingRemoteIdentity;
+    if (pending?.context !== context || pending.generation !== generation) {
+      pending = { context, generation, promise: this.readRemoteIdentity(context, generation) };
+      this.pendingRemoteIdentity = pending;
+    }
     try {
-      await fetch(`http://127.0.0.1:${port}/api/auth/internal/external-sessions/revoke`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          [BOOTSTRAP_SECRET_HEADER]: bootstrapSecret,
-        },
-        body: JSON.stringify({ user_type: 'aionpro', external_user_id: externalUserId }),
-      });
-    } catch {
-      // The renderer token was already cleared. A later Core restart cannot use it.
+      const identity = await pending.promise;
+      if (!this.isCurrentContext(context, generation)) return null;
+      return identity ? { ...identity } : null;
+    } finally {
+      if (this.pendingRemoteIdentity === pending) this.pendingRemoteIdentity = undefined;
+    }
+  }
+
+  private async readRemoteIdentity(
+    context: CoreIdentityContext,
+    generation: number
+  ): Promise<CoreRemoteIdentity | null> {
+    const response = await this.fetch(`http://127.0.0.1:${context.port}/api/auth/user`, {
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!this.isCurrentContext(context, generation)) return null;
+    let identity: CoreRemoteIdentity | null = null;
+    if (response.ok) {
+      const body = (await response.json()) as { user?: { id?: string; username?: string } };
+      if (!this.isCurrentContext(context, generation)) return null;
+      if (body.user?.id)
+        identity = { id: body.user.id, username: body.user.username || context.email, email: context.email };
+    }
+    // This caches only public identity, never a browser/Core credential. Core
+    // still validates its JWT on every proxied request. Bound both positive and
+    // negative lookups to avoid exhausting the auth endpoint's shared limiter.
+    this.remoteIdentityCache = { context, generation, identity, expiresAt: Date.now() + REMOTE_IDENTITY_CACHE_MS };
+    return identity;
+  }
+
+  /** Mint a backend credential kept exclusively inside the remote gateway. */
+  async createRemoteSession(expectedIdentity: CoreRemoteIdentity): Promise<CoreRemoteSession> {
+    const context = this.identityContext;
+    const generation = this.identityGeneration;
+    if (!context || !this.coreAccessToken) throw new Error('The desktop identity is unavailable for remote pairing');
+    const identity = await this.getRemoteIdentity();
+    if (!this.isCurrentContext(context, generation))
+      throw new Error('The desktop identity changed during remote pairing');
+    if (!identity || identity.id !== expectedIdentity.id) {
+      throw new Error('The desktop identity is unavailable for remote pairing');
+    }
+    const url = `http://127.0.0.1:${context.port}/api/auth/internal/external-sessions`;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', [BOOTSTRAP_SECRET_HEADER]: context.bootstrapSecret },
+      body: JSON.stringify({ user_type: 'aionpro', external_user_id: context.email }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!this.isCurrentContext(context, generation))
+      throw new Error('The desktop identity changed during remote pairing');
+    if (!response.ok) throw new Error(`Remote Core session exchange failed (${response.status})`);
+    const body = (await response.json()) as { data?: { user?: { id?: string } } };
+    const { accessToken, csrfToken } = coreSessionTokens(response.headers);
+    if (
+      !accessToken ||
+      !csrfToken ||
+      body.data?.user?.id !== identity.id ||
+      !this.isCurrentContext(context, generation)
+    ) {
+      throw new Error('The desktop identity changed during remote pairing');
+    }
+    return {
+      identity,
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'x-csrf-token': csrfToken,
+        Cookie: `${CORE_CSRF_COOKIE}=${csrfToken}`,
+      },
+    };
+  }
+
+  async clear(): Promise<void> {
+    const context = this.identityContext;
+    const previousCleanup = this.cleanupOperation;
+    // Revoke local authority synchronously, before waiting for gateway teardown
+    // or Core. In-flight establishment and pairing results now belong to an old epoch.
+    this.invalidateIdentity();
+    const operation = this.clearIdentitySessions(context, previousCleanup);
+    this.cleanupOperation = operation.catch((): void => {});
+    await operation;
+  }
+
+  private async clearIdentitySessions(
+    context: CoreIdentityContext | undefined,
+    previousCleanup: Promise<void>
+  ): Promise<void> {
+    try {
+      await previousCleanup;
+      await this.options.onIdentityChanged?.();
+    } finally {
+      if (context) {
+        try {
+          await fetch(`http://127.0.0.1:${context.port}/api/auth/internal/external-sessions/revoke`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', [BOOTSTRAP_SECRET_HEADER]: context.bootstrapSecret },
+            body: JSON.stringify({ user_type: 'aionpro', external_user_id: context.email }),
+            signal: AbortSignal.timeout(10_000),
+          });
+        } catch {
+          // Local credentials and gateway sessions are already revoked. The
+          // old Core may have stopped; never revoke against a replacement Core.
+        }
+      }
     }
   }
 }

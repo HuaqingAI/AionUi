@@ -1543,5 +1543,12 @@
   "crossSessionMessageDesc": "Erlaubt Agenten, Nachrichten an Ihre anderen Unterhaltungen zu senden. Beim Ausschalten wird auch die @@-Erwähnung im Eingabefeld deaktiviert.",
   "crossSessionMessageDisabledBanner": "Nachrichten zwischen Unterhaltungen sind aus, die @@-Erwähnung ist nicht verfügbar.",
   "crossSessionMessageResume": "Wieder einschalten",
-  "crossSessionMessageUpdateFailed": "Einstellung konnte nicht aktualisiert werden"
+  "crossSessionMessageUpdateFailed": "Einstellung konnte nicht aktualisiert werden",
+  "webui.pairingTitle": "Browser koppeln",
+  "webui.pairingDescription": "Öffnen Sie die WebUI-Adresse im Browser und geben Sie den Kopplungscode ein, um auf das aktuelle Desktop-Konto zuzugreifen. Jeder Code kann einmal verwendet werden und läuft nach 3 Minuten ab.",
+  "webui.pairingIdle": "Aktivieren Sie WebUI, um einen Kopplungscode anzuzeigen.",
+  "webui.pairingCode": "Kopplungscode",
+  "webui.pairingExpires": "Der Code läuft in {{seconds}} Sekunden ab und wird automatisch erneuert.",
+  "webui.pairingRefresh": "Kopplungscode erneuern",
+  "webui.pairingGenerateFailed": "Der Kopplungscode konnte nicht erstellt werden."
 }

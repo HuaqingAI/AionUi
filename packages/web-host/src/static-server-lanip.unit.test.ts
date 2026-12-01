@@ -20,6 +20,17 @@ const iface = (address: string, internal = false) =>
   ({ family: 'IPv4' as const, internal, address }) as unknown as NonNullable<Nets[string]>[number];
 
 describe('pickLanIP', () => {
+  it('advertises physical Wi-Fi instead of VMware and Hyper-V host-only addresses', () => {
+    expect(
+      pickLanIP({
+        'VMware Network Adapter VMnet1': [iface('192.168.239.1')],
+        'VMware Network Adapter VMnet8': [iface('192.168.196.1')],
+        WLAN: [iface('192.168.217.233')],
+        'vEthernet (WSL)': [iface('172.22.32.1')],
+      })
+    ).toBe('192.168.217.233');
+  });
+
   it('skips the RFC 2544 (198.18/15) tunnel adapter and returns the real LAN', () => {
     // The reported bug: a utility tunnel (Cloudflare WARP) was listed first.
     const nets: Nets = {

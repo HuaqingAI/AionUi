@@ -1545,5 +1545,12 @@
   "crossSessionMessageDesc": "에이전트가 다른 대화로 메시지를 보낼 수 있게 합니다. 끄면 입력창의 @@ 대화 멘션도 비활성화됩니다.",
   "crossSessionMessageDisabledBanner": "대화 간 메시지가 꺼져 있어 입력창의 @@ 대화 멘션을 사용할 수 없습니다.",
   "crossSessionMessageResume": "다시 켜기",
-  "crossSessionMessageUpdateFailed": "대화 간 메시지 설정 업데이트에 실패했습니다"
+  "crossSessionMessageUpdateFailed": "대화 간 메시지 설정 업데이트에 실패했습니다",
+  "webui.pairingTitle": "브라우저 페어링",
+  "webui.pairingDescription": "브라우저에서 WebUI 주소를 열고 페어링 코드를 입력하면 현재 데스크톱 계정에 접속할 수 있습니다. 각 코드는 한 번만 사용할 수 있으며 3분 후 만료됩니다.",
+  "webui.pairingIdle": "WebUI를 활성화하면 페어링 코드가 표시됩니다.",
+  "webui.pairingCode": "페어링 코드",
+  "webui.pairingExpires": "코드는 {{seconds}}초 후 만료되며 자동으로 갱신됩니다.",
+  "webui.pairingRefresh": "페어링 코드 갱신",
+  "webui.pairingGenerateFailed": "페어링 코드를 생성하지 못했습니다."
 }

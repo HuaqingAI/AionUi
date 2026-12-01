@@ -21,6 +21,7 @@ import { useAuth } from '@renderer/hooks/context/AuthContext';
 import { checkOpenCodeAndCodexManagedAgentHealthAfterAuth } from '@renderer/hooks/agent/useManagedAgents';
 import { useDeepLink } from '@renderer/hooks/system/useDeepLink';
 import { TEAM_MODE_ENABLED } from '@/common/config/constants';
+import { isElectronDesktop } from '@/renderer/utils/platform';
 const Conversation = React.lazy(() => import('@renderer/pages/conversation'));
 const Guid = React.lazy(() => import('@renderer/pages/guid'));
 const AgentSettings = React.lazy(() => import('@renderer/pages/settings/AgentSettings'));
@@ -30,11 +31,13 @@ const SkillsSettings = React.lazy(() => import('@renderer/pages/settings/SkillsS
 const SkillDetailPage = React.lazy(() => import('@renderer/pages/settings/SkillsSettings/SkillDetailPage'));
 const ToolsSettings = React.lazy(() => import('@renderer/pages/settings/ToolsSettings'));
 const AppearanceSettings = React.lazy(() => import('@renderer/pages/settings/AppearanceSettings'));
+const WebuiSettings = React.lazy(() => import('@renderer/pages/settings/WebuiSettings'));
 const ArchivedSettings = React.lazy(() => import('@renderer/pages/settings/ArchivedSettings'));
 const ModeSettings = React.lazy(() => import('@renderer/pages/settings/ModeSettings'));
 const SystemSettings = React.lazy(() => import('@renderer/pages/settings/SystemSettings'));
 const ExtensionSettingsPage = React.lazy(() => import('@renderer/pages/settings/ExtensionSettingsPage'));
 const LoginPage = React.lazy(() => import('@renderer/pages/login'));
+const RemotePairingPage = React.lazy(() => import('@renderer/pages/login/RemotePairingPage'));
 const HTHLoginPage = React.lazy(() => import('@renderer/pages/HTHLogin'));
 const ComponentsShowcase = React.lazy(() => import('@renderer/pages/TestShowcase'));
 const ScheduledTasksPage = React.lazy(() => import('@renderer/pages/cron/ScheduledTasksPage'));
@@ -62,18 +65,38 @@ const DeepLinkListener: React.FC = () => {
   return null;
 };
 
+const LoginEntry: React.FC = () => {
+  const [mode, setMode] = React.useState<'checking' | 'pairing' | 'password'>(
+    isElectronDesktop() ? 'password' : 'checking'
+  );
+  React.useEffect(() => {
+    if (isElectronDesktop()) return;
+    const controller = new AbortController();
+    void fetch('/api/auth/status', { signal: controller.signal })
+      .then((response) => response.json())
+      .then((body: { remote_pairing?: boolean }) => setMode(body.remote_pairing ? 'pairing' : 'password'))
+      .catch(() => {
+        if (!controller.signal.aborted) setMode('pairing');
+      });
+    return () => controller.abort();
+  }, []);
+  if (mode === 'checking') return <AppLoader />;
+  return withRouteFallback(mode === 'pairing' ? RemotePairingPage : LoginPage);
+};
+
 const ProtectedLayout: React.FC<{ layout: React.ReactElement }> = ({ layout }) => {
   const { status, user } = useAuth();
   const location = useLocation();
   const [hthAuthStatus, setHTHAuthStatus] = React.useState<HTHAuthStatus | null>(null);
   const hthLoggedIn = hthAuthStatus?.loggedIn ?? null;
   const managedAgentHealthStartedRef = React.useRef(false);
+  const isDesktop = isElectronDesktop();
 
   React.useEffect(() => {
-    if (status === 'authenticated' && hthAuthStatus?.loggedIn) {
+    if (isDesktop && status === 'authenticated' && hthAuthStatus?.loggedIn) {
       startHTHAssistantBackgroundSync(hthAuthStatus);
     }
-  }, [status, hthAuthStatus]);
+  }, [isDesktop, status, hthAuthStatus]);
 
   React.useEffect(() => {
     if (status !== 'authenticated') return;
@@ -115,7 +138,7 @@ const ProtectedLayout: React.FC<{ layout: React.ReactElement }> = ({ layout }) =
     return () => {
       disposed = true;
     };
-  }, [location.pathname, status]);
+  }, [isDesktop, location.pathname, status]);
 
   React.useEffect(() => {
     if (status !== 'authenticated' || !hthLoggedIn || !hthAuthStatus?.baseUrl || !hthAuthStatus.email) {
@@ -150,6 +173,7 @@ const ProtectedLayout: React.FC<{ layout: React.ReactElement }> = ({ layout }) =
   }, [status, hthLoggedIn, hthAuthStatus?.baseUrl, hthAuthStatus?.email, location.pathname]);
 
   React.useEffect(() => {
+    if (!isDesktop) return;
     if (status !== 'authenticated') {
       managedAgentHealthStartedRef.current = false;
       return;
@@ -167,7 +191,7 @@ const ProtectedLayout: React.FC<{ layout: React.ReactElement }> = ({ layout }) =
       // unavailable; keep this background check non-blocking for navigation.
       console.warn('[Router] Automatic managed-agent health check failed:', error);
     });
-  }, [hthLoggedIn, status]);
+  }, [isDesktop, hthLoggedIn, status]);
 
   if (status === 'checking') {
     return <AppLoader />;
@@ -177,11 +201,11 @@ const ProtectedLayout: React.FC<{ layout: React.ReactElement }> = ({ layout }) =
     return <Navigate to='/login' replace />;
   }
 
-  if (hthLoggedIn === null) {
+  if (isDesktop && hthLoggedIn === null) {
     return <AppLoader />;
   }
 
-  if (!hthLoggedIn) {
+  if (isDesktop && !hthLoggedIn) {
     return <Navigate to='/hth-login' replace />;
   }
 
@@ -193,13 +217,11 @@ const PanelRoute: React.FC<{ layout: React.ReactElement }> = ({ layout }) => {
 
   return (
     <HashRouter>
-      <DeepLinkListener />
-      <HTHLoginSyncProgress />
+      {isElectronDesktop() && <DeepLinkListener />}
+      {isElectronDesktop() && <HTHLoginSyncProgress />}
       <Routes>
-        <Route
-          path='/login'
-          element={status === 'authenticated' ? <Navigate to='/guid' replace /> : withRouteFallback(LoginPage)}
-        />
+        <Route path='/login' element={status === 'authenticated' ? <Navigate to='/guid' replace /> : <LoginEntry />} />
+        <Route path='/pair' element={withRouteFallback(RemotePairingPage)} />
         <Route
           path='/hth-login'
           element={status === 'authenticated' ? withRouteFallback(HTHLoginPage) : <Navigate to='/login' replace />}
@@ -234,7 +256,7 @@ const PanelRoute: React.FC<{ layout: React.ReactElement }> = ({ layout }) => {
           <Route path='/settings/appearance' element={withRouteFallback(AppearanceSettings)} />
           <Route path='/settings/archived' element={withRouteFallback(ArchivedSettings)} />
           <Route path='/settings/display' element={<Navigate to='/settings/appearance' replace />} />
-          <Route path='/settings/webui' element={<Navigate to='/settings/system' replace />} />
+          <Route path='/settings/webui' element={withRouteFallback(WebuiSettings)} />
           <Route path='/settings/pet' element={<Navigate to='/settings/system' replace />} />
           <Route path='/settings/system' element={withRouteFallback(SystemSettings)} />
           <Route path='/settings/about' element={withRouteFallback(SystemSettings)} />

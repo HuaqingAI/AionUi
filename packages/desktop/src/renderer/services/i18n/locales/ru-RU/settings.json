@@ -1557,5 +1557,12 @@
   "crossSessionMessageDesc": "Разрешить агентам отправлять сообщения в ваши другие беседы. При отключении также отключается упоминание @@ в поле ввода.",
   "crossSessionMessageDisabledBanner": "Сообщения между беседами отключены, упоминание @@ недоступно.",
   "crossSessionMessageResume": "Включить снова",
-  "crossSessionMessageUpdateFailed": "Не удалось обновить настройку сообщений между беседами"
+  "crossSessionMessageUpdateFailed": "Не удалось обновить настройку сообщений между беседами",
+  "webui.pairingTitle": "Сопряжение браузера",
+  "webui.pairingDescription": "Откройте адрес WebUI в браузере и введите код сопряжения для доступа к текущему аккаунту настольного приложения. Каждый код можно использовать один раз; он действителен 3 минуты.",
+  "webui.pairingIdle": "Включите WebUI, чтобы увидеть код сопряжения.",
+  "webui.pairingCode": "Код сопряжения",
+  "webui.pairingExpires": "Код истечёт через {{seconds}} сек. и обновится автоматически.",
+  "webui.pairingRefresh": "Обновить код сопряжения",
+  "webui.pairingGenerateFailed": "Не удалось создать код сопряжения."
 }

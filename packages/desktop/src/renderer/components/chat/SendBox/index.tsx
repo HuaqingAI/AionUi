@@ -1579,7 +1579,7 @@ const SendBox: React.FC<{
       message.warning(t('messages.conversationInProgress'));
       return;
     }
-    if (!input.trim() && domSnippets.length === 0) {
+    if (!input.trim() && domSnippets.length === 0 && !hasPendingAttachments) {
       return;
     }
     console.info('[sendbox]', {
@@ -1666,6 +1666,7 @@ const SendBox: React.FC<{
   const { handleLiveTranscript } = useLiveTranscriptInsertion(speechDispatch.dispatch);
 
   const hasDraftToSend = input.trim().length > 0 || domSnippets.length > 0;
+  const hasMessageToSend = hasDraftToSend || hasPendingAttachments;
 
   const addToDraftLabel = t('conversation.commandQueue.addToQueue', { defaultValue: 'Save to Draft box' });
   const sendNowLabel = t('conversation.commandQueue.sendNow', { defaultValue: 'Send now' });
@@ -1702,7 +1703,7 @@ const SendBox: React.FC<{
     return true;
   };
 
-  const isSendActionDisabled = disabled || sendDisabled || isUploading || !hasDraftToSend;
+  const isSendActionDisabled = disabled || sendDisabled || isUploading || !hasMessageToSend;
   const isDraftActionDisabled = disabled || addToDraftDisabled || isUploading || !hasDraftToSend || !onAddToDraft;
   const hasDraftAction = Boolean(onAddToDraft);
   const sendButtonShapeStyle: React.CSSProperties = {

@@ -37,5 +37,12 @@
     "callbackMissing": "HTH sign-in callback is missing required data",
     "exchangeFailed": "HTH sign-in failed",
     "success": "HTH sign-in successful"
-  }
+  },
+  "pairingTitle": "جفت‌سازی مرورگر",
+  "pairingDescription": "کد جفت‌سازی نمایش‌داده‌شده در 华青智能助手 واردشده به حساب را وارد کنید.",
+  "pairingConnecting": "در حال جفت‌سازی…",
+  "pairingFailed": "جفت‌سازی ناموفق بود. کد را بررسی کنید یا آن را در 华青智能助手 تازه‌سازی کرده و دوباره تلاش کنید.",
+  "pairingCodeLabel": "کد جفت‌سازی",
+  "pairingCodePlaceholder": "کد جفت‌سازی ۶ رقمی را وارد کنید",
+  "pairingSubmit": "جفت‌سازی مرورگر"
 }
