@@ -22,11 +22,13 @@ import {
   useMessageList,
   useReplaceWithAnchorWindow,
   useMessagePaginationState,
+  useLoadPreviousMessagePage,
 } from '@/renderer/pages/conversation/Messages/hooks';
 
 vi.mock('@/common', () => ({
   ipcBridge: {
     conversation: {
+      sendMessage: { invoke: vi.fn() },
       userCreated: {
         on: vi.fn().mockReturnValue(() => {}),
       },
@@ -42,6 +44,7 @@ vi.mock('@/common', () => ({
         invoke: vi.fn(),
       },
     },
+    realtime: { recovery: { on: vi.fn().mockReturnValue(() => {}) } },
   },
 }));
 
@@ -328,6 +331,402 @@ async function flushMessageQueue(): Promise<void> {
     vi.runAllTimers();
   });
 }
+
+function recoveryPage(items: TMessage[], cursor = 'latest'): MessageCursorPage<TMessage> {
+  return {
+    items,
+    oldest_cursor: cursor,
+    newest_cursor: cursor,
+    has_more_before: false,
+    has_more_after: false,
+  };
+}
+
+function pendingMessagePage() {
+  let resolve!: (page: MessageCursorPage<TMessage>) => void;
+  const promise = new Promise<MessageCursorPage<TMessage>>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
+
+function useRecoveryMessageHarness(conversationId: string) {
+  useMessageLstCache(conversationId);
+  return {
+    messages: useMessageList(),
+    addOrUpdateMessage: useAddOrUpdateMessage(),
+    loadPrevious: useLoadPreviousMessagePage(conversationId),
+    pagination: useMessagePaginationState(),
+  };
+}
+
+describe('message recovery after returning to a conversation', () => {
+  const invoke = vi.mocked(ipcBridge.database.getConversationMessages.invoke);
+  let recover: ((event: { timestamp: number }) => void) | undefined;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    invoke.mockReset().mockResolvedValue(recoveryPage([]));
+    vi.mocked(ipcBridge.conversation.sendMessage.invoke).mockClear();
+    vi.mocked(ipcBridge.realtime.recovery.on).mockImplementation((listener) => {
+      recover = listener;
+      return () => {
+        recover = undefined;
+      };
+    });
+  });
+
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('recovers missed tool completion and final content without a pending user message or a finish event', async () => {
+    const tool = createToolCallMessage('call-1');
+    const running = {
+      ...tool,
+      id: 'live-call',
+      content: { ...tool.content, update: { ...tool.content.update, status: 'in_progress' as const } },
+    };
+    invoke.mockResolvedValueOnce(recoveryPage([running]));
+    const { result } = renderHook(() => useRecoveryMessageHarness(CONVERSATION_ID), { wrapper: CacheWrapper });
+    await flushMessageQueue();
+    invoke.mockResolvedValueOnce(
+      recoveryPage([
+        { ...tool, id: 'persisted-call', msg_id: 'persisted-turn' },
+        createTextMessage('answer', 'Finished answer'),
+      ])
+    );
+
+    act(() => recover?.({ timestamp: 1 }));
+    await flushMessageQueue();
+
+    expect(result.current.messages).toHaveLength(2);
+    expect(result.current.messages[0]).toMatchObject({
+      id: 'persisted-call',
+      content: { update: { status: 'completed' } },
+    });
+    expect(result.current.messages[1]).toMatchObject({ content: { content: 'Finished answer' } });
+    expect(ipcBridge.conversation.sendMessage.invoke).not.toHaveBeenCalled();
+  });
+
+  it('refreshes a still-running turn without inventing a completion', async () => {
+    const tool = createToolCallMessage('call-running');
+    const running = {
+      ...tool,
+      content: { ...tool.content, update: { ...tool.content.update, status: 'in_progress' as const } },
+    };
+    invoke.mockResolvedValueOnce(recoveryPage([createTextMessage('answer', 'Working'), running]));
+    const { result } = renderHook(() => useRecoveryMessageHarness(CONVERSATION_ID), { wrapper: CacheWrapper });
+    await flushMessageQueue();
+    invoke.mockResolvedValueOnce(recoveryPage([createTextMessage('answer', 'Working on more files'), running]));
+
+    act(() => recover?.({ timestamp: 2 }));
+    await flushMessageQueue();
+
+    expect(result.current.messages).toHaveLength(2);
+    expect(result.current.messages[0]).toMatchObject({ content: { content: 'Working on more files' } });
+    expect(result.current.messages[1]).toMatchObject({ content: { update: { status: 'in_progress' } } });
+  });
+
+  it('recovers separate tools sharing one turn message without duplicating their live cards', async () => {
+    const tools = [createToolCallMessage('call-one'), createToolCallMessage('call-two')];
+    const liveTools: IMessageAcpToolCall[] = [];
+    for (const tool of tools) {
+      tool.id = `persisted-${tool.id}`;
+      tool.msg_id = 'shared-turn';
+      liveTools.push({
+        ...tool,
+        id: `live-${tool.id}`,
+        content: { ...tool.content, update: { ...tool.content.update, status: 'in_progress' } },
+      });
+    }
+    invoke.mockResolvedValueOnce(recoveryPage(liveTools));
+    const { result } = renderHook(() => useRecoveryMessageHarness(CONVERSATION_ID), { wrapper: CacheWrapper });
+    await flushMessageQueue();
+    invoke.mockResolvedValueOnce(recoveryPage(tools));
+
+    act(() => recover?.({ timestamp: 12 }));
+    await flushMessageQueue();
+
+    expect(result.current.messages).toEqual(tools);
+  });
+
+  it('retains the current messages after an offline refresh and retries on the next recovery', async () => {
+    const original = createTextMessage('answer', 'Already visible');
+    invoke.mockResolvedValueOnce(recoveryPage([original]));
+    const warning = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { result } = renderHook(() => useRecoveryMessageHarness(CONVERSATION_ID), { wrapper: CacheWrapper });
+    await flushMessageQueue();
+    invoke.mockRejectedValueOnce(new Error('Offline'));
+    act(() => recover?.({ timestamp: 3 }));
+    await flushMessageQueue();
+
+    expect(result.current.messages).toEqual([original]);
+    invoke.mockResolvedValueOnce(recoveryPage([createTextMessage('answer', 'Already visible and recovered')]));
+    act(() => recover?.({ timestamp: 4 }));
+    await flushMessageQueue();
+
+    expect(result.current.messages[0]).toMatchObject({ content: { content: 'Already visible and recovered' } });
+    expect(warning).toHaveBeenCalledOnce();
+  });
+
+  it('keeps newer live text, tools and new messages when an older recovery response arrives', async () => {
+    const text = { ...createTextMessage('answer', 'First'), id: 'answer-row' };
+    const tool = createToolCallMessage('live-tool');
+    const running = {
+      ...tool,
+      content: { ...tool.content, update: { ...tool.content.update, status: 'in_progress' as const } },
+    };
+    invoke.mockResolvedValueOnce(recoveryPage([text, running]));
+    const { result } = renderHook(() => useRecoveryMessageHarness(CONVERSATION_ID), { wrapper: CacheWrapper });
+    await flushMessageQueue();
+    const request = pendingMessagePage();
+    invoke.mockReturnValueOnce(request.promise);
+    act(() => recover?.({ timestamp: 5 }));
+    act(() => {
+      result.current.addOrUpdateMessage({ ...text, content: { content: 'First plus a live update', replace: true } });
+      result.current.addOrUpdateMessage(tool);
+      result.current.addOrUpdateMessage(createTextMessage('new-turn', 'New live message'));
+    });
+    await flushMessageQueue();
+
+    await act(async () =>
+      request.resolve(recoveryPage([{ ...text, content: { content: 'First', replace: true } }, running]))
+    );
+
+    expect(result.current.messages.find((message) => message.id === 'answer-row')).toMatchObject({
+      content: { content: 'First plus a live update' },
+    });
+    expect(result.current.messages.find((message) => message.type === 'acp_tool_call')).toMatchObject({
+      content: { update: { status: 'completed' } },
+    });
+    expect(result.current.messages.at(-1)).toMatchObject({ content: { content: 'New live message' } });
+  });
+
+  it('does not truncate richer existing text with a shorter persisted replacement', async () => {
+    const text = { ...createTextMessage('answer', 'Complete streaming answer'), id: 'answer-row' };
+    invoke.mockResolvedValueOnce(recoveryPage([text]));
+    const { result } = renderHook(() => useRecoveryMessageHarness(CONVERSATION_ID), { wrapper: CacheWrapper });
+    await flushMessageQueue();
+    invoke.mockResolvedValueOnce(
+      recoveryPage([{ ...text, status: 'finish', content: { content: 'Complete', replace: true } }])
+    );
+
+    act(() => recover?.({ timestamp: 6 }));
+    await flushMessageQueue();
+
+    expect(result.current.messages[0]).toMatchObject({
+      status: 'finish',
+      content: { content: 'Complete streaming answer' },
+    });
+  });
+
+  it('preserves loaded older history and its pagination cursor when recovering the latest page', async () => {
+    const latest = historyMessage('latest-50', 50);
+    invoke.mockResolvedValueOnce({ ...recoveryPage([latest], 'cursor-50'), has_more_before: true });
+    const { result } = renderHook(() => useRecoveryMessageHarness(CONVERSATION_ID), { wrapper: CacheWrapper });
+    await flushMessageQueue();
+    invoke.mockResolvedValueOnce(recoveryPage([historyMessage('older-10', 10)], 'cursor-10'));
+    await act(async () => {
+      await result.current.loadPrevious();
+    });
+    invoke.mockResolvedValueOnce({
+      ...recoveryPage([latest, historyMessage('newest-60', 60)], 'cursor-60'),
+      has_more_before: true,
+    });
+
+    act(() => recover?.({ timestamp: 7 }));
+    await flushMessageQueue();
+
+    expect(result.current.messages.map((message) => message.id)).toEqual(['older-10', 'latest-50', 'newest-60']);
+    expect(result.current.pagination).toMatchObject({
+      oldestCursor: 'cursor-10',
+      newestCursor: 'cursor-60',
+      hasMoreBefore: false,
+    });
+  });
+
+  it('fills more than two pages of missed messages before merging them with newer live updates', async () => {
+    const original = { ...createTextMessage('old-answer', 'Visible prefix'), id: 'old-row' };
+    const tool = createToolCallMessage('old-tool');
+    const pendingTool = {
+      ...tool,
+      id: 'live-old-tool',
+      content: { ...tool.content, update: { ...tool.content.update, status: 'in_progress' as const } },
+    };
+    invoke.mockResolvedValueOnce({ ...recoveryPage([original, pendingTool], 'old-oldest'), has_more_before: true });
+    const { result } = renderHook(() => useRecoveryMessageHarness(CONVERSATION_ID), { wrapper: CacheWrapper });
+    await flushMessageQueue();
+    const missed = Array.from({ length: 110 }, (_, index) => historyMessage(`missed-${index}`, index + 2));
+    const earliest = pendingMessagePage();
+    invoke
+      .mockResolvedValueOnce({
+        ...recoveryPage(missed.slice(60), 'cursor-60'),
+        newest_cursor: 'cursor-109',
+        has_more_before: true,
+      })
+      .mockResolvedValueOnce({ ...recoveryPage(missed.slice(10, 60), 'cursor-10'), has_more_before: true })
+      .mockReturnValueOnce(earliest.promise);
+    act(() => recover?.({ timestamp: 13 }));
+    await flushMessageQueue();
+    act(() =>
+      result.current.addOrUpdateMessage({
+        ...original,
+        content: { content: 'Visible prefix with a live update', replace: true },
+      })
+    );
+    await flushMessageQueue();
+    await act(async () =>
+      earliest.resolve({
+        ...recoveryPage([original, { ...tool, id: 'persisted-tool' }, ...missed.slice(0, 10)], 'old-oldest'),
+        has_more_before: true,
+      })
+    );
+
+    expect(result.current.messages).toHaveLength(112);
+    expect(result.current.messages[0]).toMatchObject({ content: { content: 'Visible prefix with a live update' } });
+    expect(result.current.messages[1]).toMatchObject({
+      id: 'persisted-tool',
+      content: { update: { status: 'completed' } },
+    });
+    expect(result.current.messages.slice(2).map((message) => message.id)).toEqual(missed.map((message) => message.id));
+    expect(invoke).toHaveBeenCalledTimes(4);
+    expect(result.current.pagination).toMatchObject({
+      oldestCursor: 'old-oldest',
+      newestCursor: 'cursor-109',
+      hasMoreBefore: true,
+    });
+  });
+
+  it('keeps the existing window and cursors intact if an intermediate recovery page fails', async () => {
+    const original = historyMessage('known-row', 1);
+    invoke.mockResolvedValueOnce(recoveryPage([original], 'known-cursor'));
+    const warning = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { result } = renderHook(() => useRecoveryMessageHarness(CONVERSATION_ID), { wrapper: CacheWrapper });
+    await flushMessageQueue();
+    const beforePagination = result.current.pagination;
+    invoke
+      .mockResolvedValueOnce({ ...recoveryPage([historyMessage('latest', 60)], 'cursor-60'), has_more_before: true })
+      .mockRejectedValueOnce(new Error('Connection lost while recovering history'));
+
+    act(() => recover?.({ timestamp: 14 }));
+    await flushMessageQueue();
+
+    expect(result.current.messages).toEqual([original]);
+    expect(result.current.pagination).toBe(beforePagination);
+    expect(warning).toHaveBeenCalledOnce();
+  });
+
+  it('stops recovery pagination when the conversation changes while an older page is pending', async () => {
+    invoke.mockResolvedValueOnce(recoveryPage([historyMessage('known-row', 1)]));
+    const { result, rerender } = renderHook(({ id }) => useRecoveryMessageHarness(id), {
+      initialProps: { id: CONVERSATION_ID },
+      wrapper: CacheWrapper,
+    });
+    await flushMessageQueue();
+    const pending = pendingMessagePage();
+    invoke
+      .mockResolvedValueOnce({ ...recoveryPage([historyMessage('latest', 60)], 'cursor-60'), has_more_before: true })
+      .mockReturnValueOnce(pending.promise);
+    act(() => recover?.({ timestamp: 15 }));
+    await flushMessageQueue();
+    const next = { ...historyMessage('next-conversation', 1), conversation_id: 'conversation-2' };
+    invoke.mockResolvedValueOnce(recoveryPage([next]));
+    rerender({ id: 'conversation-2' });
+    await flushMessageQueue();
+    await act(async () =>
+      pending.resolve({ ...recoveryPage([historyMessage('intermediate', 30)], 'cursor-30'), has_more_before: true })
+    );
+
+    expect(invoke).toHaveBeenCalledTimes(4);
+    expect(result.current.messages).toEqual([next]);
+  });
+
+  it('rejects a repeating recovery cursor without committing an incomplete window', async () => {
+    const original = historyMessage('known-row', 1);
+    invoke.mockResolvedValueOnce(recoveryPage([original]));
+    const warning = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { result } = renderHook(() => useRecoveryMessageHarness(CONVERSATION_ID), { wrapper: CacheWrapper });
+    await flushMessageQueue();
+    invoke
+      .mockResolvedValueOnce({ ...recoveryPage([historyMessage('latest', 60)], 'repeated'), has_more_before: true })
+      .mockResolvedValueOnce({ ...recoveryPage([historyMessage('middle', 30)], 'repeated'), has_more_before: true });
+
+    act(() => recover?.({ timestamp: 16 }));
+    await flushMessageQueue();
+
+    expect(invoke).toHaveBeenCalledTimes(3);
+    expect(result.current.messages).toEqual([original]);
+    expect(warning).toHaveBeenCalledOnce();
+  });
+
+  it('ignores an older recovery response after a newer recovery has completed', async () => {
+    const original = { ...createTextMessage('answer', 'Initial'), id: 'answer-row' };
+    invoke.mockResolvedValueOnce(recoveryPage([original]));
+    const { result } = renderHook(() => useRecoveryMessageHarness(CONVERSATION_ID), { wrapper: CacheWrapper });
+    await flushMessageQueue();
+    const older = pendingMessagePage();
+    const newer = pendingMessagePage();
+    invoke.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    act(() => recover?.({ timestamp: 8 }));
+    act(() => recover?.({ timestamp: 9 }));
+    await act(async () => newer.resolve(recoveryPage([{ ...original, content: { content: 'Newest answer' } }])));
+    await act(async () => older.resolve(recoveryPage([{ ...original, content: { content: 'Outdated answer' } }])));
+
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0]).toMatchObject({ content: { content: 'Newest answer' } });
+  });
+
+  it('ignores a recovery result from the previous conversation after switching', async () => {
+    invoke.mockResolvedValueOnce(recoveryPage([createTextMessage('old', 'Old conversation')]));
+    const { result, rerender } = renderHook(({ id }) => useRecoveryMessageHarness(id), {
+      initialProps: { id: CONVERSATION_ID },
+      wrapper: CacheWrapper,
+    });
+    await flushMessageQueue();
+    const pending = pendingMessagePage();
+    invoke.mockReturnValueOnce(pending.promise);
+    act(() => recover?.({ timestamp: 10 }));
+    const nextMessage = { ...createTextMessage('next', 'Next conversation'), conversation_id: 'conversation-2' };
+    invoke.mockResolvedValueOnce(recoveryPage([nextMessage]));
+    rerender({ id: 'conversation-2' });
+    await flushMessageQueue();
+    await act(async () => pending.resolve(recoveryPage([createTextMessage('late', 'Late old response')])));
+
+    expect(result.current.messages).toEqual([nextMessage]);
+  });
+
+  it('does not write a recovery result after its cache consumer unmounts', async () => {
+    const original = createTextMessage('answer', 'Visible before unmount');
+    invoke.mockResolvedValueOnce(recoveryPage([original]));
+    let mounted = true;
+    function CacheConsumer() {
+      useMessageLstCache(CONVERSATION_ID);
+      return null;
+    }
+    function Wrapper({ children }: PropsWithChildren) {
+      return (
+        <CacheWrapper>
+          {mounted ? <CacheConsumer /> : null}
+          {children}
+        </CacheWrapper>
+      );
+    }
+    const { result, rerender } = renderHook(() => useMessageList(), { wrapper: Wrapper });
+    await flushMessageQueue();
+    const pending = pendingMessagePage();
+    invoke.mockReturnValueOnce(pending.promise);
+    act(() => recover?.({ timestamp: 11 }));
+    mounted = false;
+    rerender();
+    await act(async () => pending.resolve(recoveryPage([createTextMessage('late', 'Should stay invisible')])));
+
+    expect(result.current).toEqual([original]);
+    expect(recover).toBeUndefined();
+  });
+});
 
 describe('message merging', () => {
   beforeEach(() => {

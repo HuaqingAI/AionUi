@@ -42,6 +42,8 @@ class FakeWebSocket {
   static instances: FakeWebSocket[] = [];
 
   readyState = FakeWebSocket.CONNECTING;
+  closeCalls = 0;
+  readonly sent: string[] = [];
   private readonly listeners: { [K in keyof FakeSocketEventMap]: FakeSocketEventMap[K][] } = {
     open: [],
     message: [],
@@ -58,7 +60,12 @@ class FakeWebSocket {
   }
 
   close() {
-    this.readyState = FakeWebSocket.CLOSED;
+    this.closeCalls++;
+    this.readyState = FakeWebSocket.CLOSING;
+  }
+
+  send(data: string) {
+    this.sent.push(data);
   }
 
   dispatchOpen() {
@@ -69,6 +76,16 @@ class FakeWebSocket {
   dispatchClose() {
     this.readyState = FakeWebSocket.CLOSED;
     for (const listener of this.listeners.close) listener({ code: 1006, reason: '' } as CloseEvent);
+  }
+
+  dispatchMessage(payload: unknown) {
+    for (const listener of this.listeners.message) {
+      listener({ data: JSON.stringify(payload) } as MessageEvent<string>);
+    }
+  }
+
+  dispatchError() {
+    for (const listener of this.listeners.error) listener();
   }
 }
 
@@ -363,51 +380,287 @@ describe('httpBridge', () => {
   });
 
   describe('wsEmitter', () => {
-    it('emits realtime.reconnected only after a prior websocket open', () => {
+    const subscriptions: Array<() => void> = [];
+    const subscribe = (name: string, callback: (payload: unknown) => void) => {
+      const unsubscribe = wsEmitter(name).on(callback);
+      subscriptions.push(unsubscribe);
+      return unsubscribe;
+    };
+    const browserWindow = Object.assign(new EventTarget(), { location: new URL('http://remote.example:25809') });
+    const browserDocument = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+
+    beforeEach(() => {
       vi.useFakeTimers();
       vi.stubGlobal('window', { __backendPort: 13400 });
       vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
       vi.spyOn(console, 'debug').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       FakeWebSocket.instances = [];
+      browserDocument.visibilityState = 'visible';
+    });
 
-      const events: unknown[] = [];
-      const unsubscribe = wsEmitter('realtime.reconnected').on((payload: unknown) => events.push(payload));
+    afterEach(() => {
+      for (const unsubscribe of subscriptions.splice(0)) unsubscribe();
+      vi.useRealTimers();
+    });
+
+    it('emits reconnect and recovery signals only after a prior websocket open', () => {
+      const reconnected = vi.fn();
+      const recovery = vi.fn();
+      subscribe('realtime.reconnected', reconnected);
+      subscribe('realtime.recovery', recovery);
 
       FakeWebSocket.instances[0].dispatchOpen();
-      expect(events).toEqual([]);
+      expect([reconnected.mock.calls, recovery.mock.calls]).toEqual([[], []]);
 
       FakeWebSocket.instances[0].dispatchClose();
       vi.advanceTimersByTime(1000);
       FakeWebSocket.instances[1].dispatchOpen();
 
-      expect(events).toHaveLength(1);
-      expect(events[0]).toEqual({ timestamp: expect.any(Number) });
-
-      FakeWebSocket.instances[1].dispatchClose();
-      vi.clearAllTimers();
-      unsubscribe();
-      vi.useRealTimers();
+      expect([reconnected.mock.calls, recovery.mock.calls]).toEqual([
+        [[{ timestamp: expect.any(Number) }]],
+        [[{ timestamp: expect.any(Number) }]],
+      ]);
+      expect(reconnected.mock.calls[0][0]).toBe(recovery.mock.calls[0][0]);
     });
 
-    it('on returns unsubscribe function that removes listener', () => {
-      const events: unknown[] = [];
+    it.each([
+      { state: 'OPEN', event: 'visibilitychange' },
+      { state: 'CONNECTING', event: 'visibilitychange' },
+      { state: 'OPEN', event: 'pageshow' },
+      { state: 'CONNECTING', event: 'pageshow' },
+      { state: 'OPEN', event: 'online' },
+      { state: 'CONNECTING', event: 'online' },
+    ])('recovers a suspended $state WebUI socket on $event before the new connection opens', ({ state, event }) => {
+      vi.stubGlobal('window', browserWindow);
+      vi.stubGlobal('document', browserDocument);
+      const recovery = vi.fn();
+      const secondConsumer = vi.fn();
+      const reconnected = vi.fn();
+      subscribe('realtime.recovery', recovery);
+      subscribe('realtime.recovery', secondConsumer);
+      subscribe('realtime.reconnected', reconnected);
+      const previous = FakeWebSocket.instances[0];
+      if (state === 'OPEN') previous.dispatchOpen();
+      browserDocument.visibilityState = 'hidden';
+      browserDocument.dispatchEvent(new Event('visibilitychange'));
+      expect(recovery).not.toHaveBeenCalled();
+      browserDocument.visibilityState = 'visible';
 
-      const emitter = wsEmitter('test-event');
-      const unsub = emitter.on((payload: unknown) => {
-        events.push(payload);
-      });
+      if (event === 'visibilitychange') browserDocument.dispatchEvent(new Event(event));
+      else browserWindow.dispatchEvent(Object.assign(new Event(event), { persisted: event === 'pageshow' }));
 
-      // Trigger event manually via mock (since emit is no-op in source)
-      // In real usage, WS message handler dispatches to listeners
-      // For testing, we verify the subscription registry behavior
+      expect([previous.closeCalls, FakeWebSocket.instances.length, FakeWebSocket.instances[1].readyState]).toEqual([
+        1,
+        2,
+        FakeWebSocket.CONNECTING,
+      ]);
+      expect(recovery).toHaveBeenCalledExactlyOnceWith({ timestamp: expect.any(Number) });
+      expect(recovery.mock.calls[0][0]).toBe(secondConsumer.mock.calls[0][0]);
+      FakeWebSocket.instances[1].dispatchOpen();
+      expect(recovery).toHaveBeenCalledTimes(2);
+      expect(reconnected).toHaveBeenCalledTimes(state === 'OPEN' ? 1 : 0);
+    });
 
-      // Verify unsub removes the listener
-      expect(typeof unsub).toBe('function');
-      unsub();
+    it('coalesces foreground events but takes a fresh snapshot again when the replacement opens', () => {
+      vi.stubGlobal('window', browserWindow);
+      vi.stubGlobal('document', browserDocument);
+      const recovery = vi.fn();
+      const reconnected = vi.fn();
+      subscribe('realtime.recovery', recovery);
+      subscribe('realtime.reconnected', reconnected);
+      FakeWebSocket.instances[0].dispatchOpen();
 
-      // After unsub, listener should not be called
-      // (We can't directly test emit behavior without mocking WebSocket,
-      // but we verify the on/off mechanics work)
+      browserDocument.dispatchEvent(new Event('visibilitychange'));
+      browserWindow.dispatchEvent(new Event('pageshow'));
+      browserWindow.dispatchEvent(new Event('online'));
+      expect([FakeWebSocket.instances.length, recovery.mock.calls.length]).toEqual([2, 1]);
+      FakeWebSocket.instances[1].dispatchOpen();
+
+      expect([recovery.mock.calls.length, reconnected.mock.calls.length]).toEqual([2, 1]);
+      expect(recovery.mock.calls[1][0]).not.toBe(recovery.mock.calls[0][0]);
+      vi.advanceTimersByTime(1000);
+      browserDocument.dispatchEvent(new Event('visibilitychange'));
+      expect([FakeWebSocket.instances.length, recovery.mock.calls.length]).toEqual([3, 3]);
+    });
+
+    it('ignores all late events from a replaced socket without duplicating incoming messages', () => {
+      vi.stubGlobal('window', browserWindow);
+      vi.stubGlobal('document', browserDocument);
+      const message = vi.fn();
+      const recovery = vi.fn();
+      subscribe('message.stream', message);
+      subscribe('realtime.recovery', recovery);
+      const previous = FakeWebSocket.instances[0];
+      previous.dispatchOpen();
+      browserWindow.dispatchEvent(new Event('online'));
+      const current = FakeWebSocket.instances[1];
+      current.dispatchOpen();
+
+      previous.dispatchOpen();
+      previous.dispatchMessage({ name: 'message.stream', data: { text: 'missed old frame' } });
+      previous.dispatchError();
+      previous.dispatchClose();
+      current.dispatchMessage({ name: 'message.stream', data: { text: 'current frame' } });
+      vi.advanceTimersByTime(30_000);
+
+      expect(message).toHaveBeenCalledExactlyOnceWith({ text: 'current frame' });
+      expect([FakeWebSocket.instances.length, current.closeCalls, previous.closeCalls]).toEqual([2, 0, 1]);
+      expect(recovery).toHaveBeenCalledTimes(2);
+    });
+
+    it('cancels reconnect backoff and reconnects immediately when the browser comes online', () => {
+      vi.stubGlobal('window', browserWindow);
+      vi.stubGlobal('document', browserDocument);
+      const recovery = vi.fn();
+      subscribe('realtime.recovery', recovery);
+      FakeWebSocket.instances[0].dispatchOpen();
+      FakeWebSocket.instances[0].dispatchClose();
+      expect(FakeWebSocket.instances).toHaveLength(1);
+
+      browserWindow.dispatchEvent(new Event('online'));
+      expect(FakeWebSocket.instances).toHaveLength(2);
+      vi.advanceTimersByTime(30_000);
+
+      expect(FakeWebSocket.instances).toHaveLength(2);
+      expect(recovery).toHaveBeenCalledOnce();
+    });
+
+    it('retries an online connection immediately even inside the foreground coalescing window', () => {
+      vi.stubGlobal('window', browserWindow);
+      vi.stubGlobal('document', browserDocument);
+      const recovery = vi.fn();
+      subscribe('realtime.recovery', recovery);
+      FakeWebSocket.instances[0].dispatchOpen();
+      browserDocument.dispatchEvent(new Event('visibilitychange'));
+      FakeWebSocket.instances[1].dispatchClose();
+
+      browserWindow.dispatchEvent(new Event('online'));
+      vi.advanceTimersByTime(1000);
+
+      expect(FakeWebSocket.instances).toHaveLength(3);
+      expect(recovery).toHaveBeenCalledOnce();
+      FakeWebSocket.instances[2].dispatchOpen();
+      expect(recovery).toHaveBeenCalledTimes(2);
+    });
+
+    it('removes foreground listeners and pending reconnects when the last subscriber leaves', () => {
+      vi.stubGlobal('window', browserWindow);
+      vi.stubGlobal('document', browserDocument);
+      const recovery = vi.fn();
+      const unsubscribe = subscribe('realtime.recovery', recovery);
+      FakeWebSocket.instances[0].dispatchOpen();
+      FakeWebSocket.instances[0].dispatchClose();
+      unsubscribe();
+
+      browserDocument.dispatchEvent(new Event('visibilitychange'));
+      browserWindow.dispatchEvent(new Event('pageshow'));
+      browserWindow.dispatchEvent(new Event('online'));
+      vi.advanceTimersByTime(30_000);
+
+      expect([FakeWebSocket.instances.length, recovery.mock.calls.length]).toEqual([1, 0]);
+      const nextRecovery = vi.fn();
+      subscribe('realtime.recovery', nextRecovery);
+      FakeWebSocket.instances[1].dispatchOpen();
+      expect(nextRecovery).not.toHaveBeenCalled();
+      browserWindow.dispatchEvent(new Event('pageshow'));
+      expect(nextRecovery).toHaveBeenCalledOnce();
+    });
+
+    it('leaves desktop sockets alone on browser lifecycle events', () => {
+      vi.stubGlobal('window', Object.assign(new EventTarget(), { __backendPort: 13400 }));
+      vi.stubGlobal('document', browserDocument);
+      const recovery = vi.fn();
+      subscribe('realtime.recovery', recovery);
+      FakeWebSocket.instances[0].dispatchOpen();
+
+      browserDocument.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('pageshow'));
+      window.dispatchEvent(new Event('online'));
+
+      expect([FakeWebSocket.instances.length, FakeWebSocket.instances[0].closeCalls]).toEqual([1, 0]);
+      expect(recovery).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { name: 'ping', data: { timestamp: 10 } },
+      { event: 'ping', payload: { timestamp: 10 } },
+    ])('answers a JSON heartbeat %j with pong', (ping) => {
+      const heartbeat = vi.fn();
+      subscribe('ping', heartbeat);
+      const current = FakeWebSocket.instances[0];
+      current.dispatchOpen();
+
+      current.dispatchMessage(ping);
+
+      expect(current.sent.map((frame) => JSON.parse(frame))).toEqual([
+        { name: 'pong', data: { timestamp: expect.any(Number) } },
+      ]);
+      expect(heartbeat).not.toHaveBeenCalled();
+    });
+
+    it.each(['REALTIME_HEARTBEAT_TIMEOUT', 'REALTIME_INTERNAL_ERROR', 'REALTIME_SEND_FAILED'])(
+      'reconnects after the non-auth terminal error %s',
+      (code) => {
+        const failure = vi.fn();
+        const recovery = vi.fn();
+        subscribe('realtime.error', failure);
+        subscribe('realtime.recovery', recovery);
+        const current = FakeWebSocket.instances[0];
+        current.dispatchOpen();
+
+        current.dispatchMessage({ name: 'realtime.error', data: { code, recoverable: false } });
+        expect([current.closeCalls, failure.mock.calls]).toEqual([1, [[{ code, recoverable: false }]]]);
+        current.dispatchClose();
+        vi.advanceTimersByTime(1000);
+        FakeWebSocket.instances[1].dispatchOpen();
+
+        expect(recovery).toHaveBeenCalledOnce();
+      }
+    );
+
+    it.each(['REALTIME_INVALID_MESSAGE', 'REALTIME_UNSUPPORTED_MESSAGE'])(
+      'keeps the connection for recoverable protocol error %s',
+      (code) => {
+        subscribe('realtime.error', vi.fn());
+        const current = FakeWebSocket.instances[0];
+        current.dispatchOpen();
+
+        current.dispatchMessage({ name: 'realtime.error', data: { code, recoverable: true } });
+        vi.advanceTimersByTime(30_000);
+
+        expect([current.closeCalls, FakeWebSocket.instances.length]).toEqual([0, 1]);
+      }
+    );
+
+    it.each(['REALTIME_AUTH_MISSING', 'REALTIME_AUTH_EXPIRED'])(
+      'preserves the existing authentication handling for %s',
+      (code) => {
+        const failure = vi.fn();
+        subscribe('realtime.error', failure);
+        const current = FakeWebSocket.instances[0];
+        current.dispatchOpen();
+
+        current.dispatchMessage({ name: 'realtime.error', data: { code, recoverable: false } });
+
+        expect(failure).toHaveBeenCalledExactlyOnceWith({ code, recoverable: false });
+        expect(current.closeCalls).toBe(0);
+      }
+    );
+
+    it('stops delivering messages to an unsubscribed listener while other listeners stay active', () => {
+      const first = vi.fn();
+      const second = vi.fn();
+      const unsubscribe = subscribe('test-event', first);
+      subscribe('test-event', second);
+      const current = FakeWebSocket.instances[0];
+      current.dispatchOpen();
+      unsubscribe();
+
+      current.dispatchMessage({ name: 'test-event', data: { value: 7 } });
+
+      expect(first).not.toHaveBeenCalled();
+      expect(second).toHaveBeenCalledExactlyOnceWith({ value: 7 });
     });
 
     it('emit is a no-op function', () => {
@@ -419,16 +672,21 @@ describe('httpBridge', () => {
 
   describe('wsMappedEmitter', () => {
     it('applies transform function to subscribed callback', () => {
+      vi.stubGlobal('window', { __backendPort: 13400 });
+      vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+      FakeWebSocket.instances = [];
       const events: number[] = [];
 
       const emitter = wsMappedEmitter<number>('raw-event', (raw: unknown) => (raw as { v: number }).v * 2);
 
-      emitter.on((value: number) => {
+      const unsubscribe = emitter.on((value: number) => {
         events.push(value);
       });
+      FakeWebSocket.instances[0].dispatchOpen();
+      FakeWebSocket.instances[0].dispatchMessage({ name: 'raw-event', data: { v: 3 } });
+      unsubscribe();
 
-      // In real usage, WS message with { v: 3 } would trigger the transform
-      // Here we verify the subscription and transform logic is wired
+      expect(events).toEqual([6]);
     });
   });
 

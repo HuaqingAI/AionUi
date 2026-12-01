@@ -31,8 +31,7 @@ import {
   getAssistantsUsingSkill,
   SKILL_VISIBLE_ASSISTANTS_SWR_KEY,
 } from './SkillUsedByStack';
-import { filterVisibleSkills } from '@/renderer/utils/internalResources';
-import { getSkillDisplayDescription } from './skillDescriptions';
+import { filterVisibleSkills, getSkillDisplayDescription } from '@/renderer/utils/internalResources';
 
 interface SkillInfo {
   name: string;

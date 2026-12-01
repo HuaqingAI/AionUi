@@ -4,14 +4,20 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createInstance, type i18n } from 'i18next';
+import { I18nextProvider } from 'react-i18next';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import GuidActionRow from '@/renderer/pages/guid/components/GuidActionRow';
+import type { MobileActionSheetEntry } from '@/renderer/components/chat/MobileActionSheet/types';
 import type { IMcpServer } from '@/common/config/storage';
 import { ipcBridge } from '@/common';
+import enSettings from '@/renderer/services/i18n/locales/en-US/settings.json';
+import zhSettings from '@/renderer/services/i18n/locales/zh-CN/settings.json';
 
 const environment = vi.hoisted(() => ({ isMobile: false, isDesktop: true }));
+let testI18n: i18n;
 
 vi.mock('@/common', () => ({
   ipcBridge: {
@@ -19,12 +25,6 @@ vi.mock('@/common', () => ({
       showOpen: { invoke: vi.fn().mockResolvedValue([]) },
     },
   },
-}));
-
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string, options?: { defaultValue?: string }) => options?.defaultValue ?? key,
-  }),
 }));
 
 vi.mock('@/renderer/hooks/context/LayoutContext', () => ({
@@ -36,15 +36,30 @@ vi.mock('@/renderer/components/agent/AgentModeSelector', () => ({
 }));
 
 vi.mock('@/renderer/components/chat/MobileActionSheet', () => ({
-  default: ({ entries }: { entries: Array<{ key: string; label: string; onClick?: () => void }> }) => (
-    <div data-testid='mobile-action-sheet'>
-      {entries.map((entry) => (
-        <button key={entry.key} type='button' data-testid={entry.key} onClick={entry.onClick}>
-          {entry.label}
-        </button>
-      ))}
-    </div>
-  ),
+  default: ({ entries }: { entries: MobileActionSheetEntry[] }) => {
+    const [submenuKey, setSubmenuKey] = React.useState<string | null>(null);
+    const submenu = entries.find((entry) => entry.key === submenuKey)?.submenu;
+    return (
+      <div data-testid='mobile-action-sheet'>
+        {entries.map((entry) => (
+          <button
+            key={entry.key}
+            type='button'
+            data-testid={entry.key}
+            onClick={() => (entry.submenu ? setSubmenuKey(entry.key) : entry.onClick?.())}
+          >
+            {entry.label}
+          </button>
+        ))}
+        {submenu?.options.map((option) => (
+          <button key={option.key} type='button' onClick={() => submenu.onSelect(option.key)}>
+            <span>{option.label}</span>
+            <span>{option.description}</span>
+          </button>
+        ))}
+      </div>
+    );
+  },
 }));
 
 vi.mock('@/renderer/services/FileService', () => ({
@@ -152,38 +167,49 @@ const makeMcpServers = (count: number): IMcpServer[] =>
 
 const renderActionRow = (overrides: Partial<React.ComponentProps<typeof GuidActionRow>> = {}) =>
   render(
-    <GuidActionRow
-      files={[]}
-      onFilesUploaded={vi.fn()}
-      modelSelectorNode={null}
-      isGeminiMode={false}
-      modelList={[]}
-      current_model={undefined}
-      setCurrentModel={vi.fn()}
-      currentAcpCachedModelInfo={null}
-      selectedAcpModel={null}
-      setSelectedAcpModel={vi.fn()}
-      selectedMode=''
-      onModeSelect={vi.fn()}
-      allSkills={makeSkills(8)}
-      disabledBuiltinSkills={[]}
-      enabledSkills={[]}
-      onToggleSkill={vi.fn()}
-      mcpServers={makeMcpServers(8)}
-      selectedMcpServerIds={[]}
-      onToggleMcpServer={vi.fn()}
-      loading={false}
-      isButtonDisabled={false}
-      onSend={vi.fn()}
-      {...overrides}
-    />
+    <I18nextProvider i18n={testI18n}>
+      <GuidActionRow
+        files={[]}
+        onFilesUploaded={vi.fn()}
+        modelSelectorNode={null}
+        isGeminiMode={false}
+        modelList={[]}
+        current_model={undefined}
+        setCurrentModel={vi.fn()}
+        currentAcpCachedModelInfo={null}
+        selectedAcpModel={null}
+        setSelectedAcpModel={vi.fn()}
+        selectedMode=''
+        onModeSelect={vi.fn()}
+        allSkills={makeSkills(8)}
+        disabledBuiltinSkills={[]}
+        enabledSkills={[]}
+        onToggleSkill={vi.fn()}
+        mcpServers={makeMcpServers(8)}
+        selectedMcpServerIds={[]}
+        onToggleMcpServer={vi.fn()}
+        loading={false}
+        isButtonDisabled={false}
+        onSend={vi.fn()}
+        {...overrides}
+      />
+    </I18nextProvider>
   );
 
 describe('GuidActionRow skill/MCP submenu search', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
     environment.isMobile = false;
     environment.isDesktop = true;
+    testI18n = createInstance();
+    await testI18n.init({
+      lng: 'en-US',
+      fallbackLng: 'en-US',
+      resources: {
+        'en-US': { translation: { settings: enSettings } },
+        'zh-CN': { translation: { settings: zhSettings } },
+      },
+    });
   });
 
   it('offers both host files and device upload in the mobile WebUI action sheet', () => {
@@ -205,6 +231,64 @@ describe('GuidActionRow skill/MCP submenu search', () => {
     fireEvent.click(screen.getByTestId('attach-host-files'));
 
     await waitFor(() => expect(onFilesPicked).toHaveBeenCalledWith(['/host/project/a.txt']));
+  });
+
+  it.each([
+    { name: 'officecli', isAuto: true },
+    { name: 'session-message', isAuto: true },
+    { name: 'skill-creator', isAuto: true },
+    { name: 'cron', isAuto: true },
+    { name: 'officecli-xlsx', isAuto: false },
+    { name: 'pdf', isAuto: false },
+  ] as const)('shows the Chinese description for the mobile builtin skill $name', async ({ name, isAuto }) => {
+    environment.isMobile = true;
+    environment.isDesktop = false;
+    await testI18n.changeLanguage('zh-CN');
+    const skill = Object.freeze({ name, isAuto, source: 'builtin', description: 'Original English skill metadata.' });
+    renderActionRow({ allSkills: [skill], mcpServers: [] });
+
+    fireEvent.click(screen.getByTestId('skills'));
+
+    expect(screen.getByText(zhSettings.skillsHub.builtinDescriptions[name])).toBeInTheDocument();
+    expect(screen.queryByText(skill.description)).not.toBeInTheDocument();
+    expect(skill.description).toBe('Original English skill metadata.');
+  });
+
+  it('updates an open mobile skill description when the interface language changes', async () => {
+    environment.isMobile = true;
+    environment.isDesktop = false;
+    renderActionRow({
+      allSkills: [{ name: 'pdf', isAuto: false, source: 'builtin', description: 'Original skill metadata.' }],
+      mcpServers: [],
+    });
+    fireEvent.click(screen.getByTestId('skills'));
+    expect(screen.getByText(enSettings.skillsHub.builtinDescriptions.pdf)).toBeInTheDocument();
+
+    await act(async () => {
+      await testI18n.changeLanguage('zh-CN');
+    });
+
+    expect(screen.getByText(zhSettings.skillsHub.builtinDescriptions.pdf)).toBeInTheDocument();
+    expect(screen.queryByText(enSettings.skillsHub.builtinDescriptions.pdf)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { name: 'pdf', source: 'custom' },
+    { name: 'pdf', source: 'extension' },
+    { name: 'pdf', source: undefined },
+    { name: 'new-builtin-skill', source: 'builtin' },
+  ])('preserves the mobile description for $name from source $source', async ({ name, source }) => {
+    environment.isMobile = true;
+    environment.isDesktop = false;
+    await testI18n.changeLanguage('zh-CN');
+    renderActionRow({
+      allSkills: [{ name, source, isAuto: false, description: 'Original custom or unknown skill description.' }],
+      mcpServers: [],
+    });
+
+    fireEvent.click(screen.getByTestId('skills'));
+
+    expect(screen.getByText('Original custom or unknown skill description.')).toBeInTheDocument();
   });
 
   it('shows both search boxes when skills and MCP servers exceed the threshold', () => {

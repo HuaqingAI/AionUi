@@ -33,7 +33,7 @@ import { chatFileRefPath, uploadFileRef } from '@/common/types/chatFile';
 import { useOpenFileSelector } from '@/renderer/hooks/file/useOpenFileSelector';
 import { appendSpeechTranscript } from '@/renderer/hooks/system/useSpeechInput';
 import { useLiveTranscriptInsertion } from '@/renderer/hooks/system/useLiveTranscriptInsertion';
-import { filterVisibleSkills } from '@/renderer/utils/internalResources';
+import { filterVisibleSkills, getSkillDisplayDescription } from '@/renderer/utils/internalResources';
 import { ArrowRightUp } from '@icon-park/react';
 import { Button, ConfigProvider } from '@arco-design/web-react';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -41,7 +41,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
 import styles from './index.module.css';
-import { filterGuidSessionSkills } from './utils/sessionSkills';
+import { filterGuidSessionSkills, type GuidSessionSkill } from './utils/sessionSkills';
 
 type GuidNavigationState = {
   resetAssistant?: boolean;
@@ -67,7 +67,7 @@ const GuidPage: React.FC = () => {
   // Skill metadata comes from the database-backed catalog. Built-in auto-inject
   // skills default checked; the rest are opt-in per conversation or pre-checked
   // by assistant defaults.
-  const [allSkills, setAllSkills] = useState<Array<{ name: string; description: string; isAuto: boolean }>>([]);
+  const [allSkills, setAllSkills] = useState<GuidSessionSkill[]>([]);
   const [guidDisabledBuiltinSkills, setGuidDisabledBuiltinSkills] = useState<string[] | undefined>(undefined);
   const [guidEnabledSkills, setGuidEnabledSkills] = useState<string[] | undefined>(undefined);
   const [availableMcpServers, setAvailableMcpServers] = useState<IMcpServer[]>([]);
@@ -83,6 +83,7 @@ const GuidPage: React.FC = () => {
           visibleAvailableSkills.map((s) => ({
             name: s.name,
             description: s.description,
+            source: s.source,
             isAuto: s.source === 'builtin' && s.is_auto_inject,
           }))
         );
@@ -182,8 +183,8 @@ const GuidPage: React.FC = () => {
     visibleSkills,
   ]);
   const skillDescriptionByName = useMemo(
-    () => new Map(allSkills.map((skill) => [skill.name, skill.description])),
-    [allSkills]
+    () => new Map(allSkills.map((skill) => [skill.name, getSkillDisplayDescription(skill, t)])),
+    [allSkills, t]
   );
   const guidBuiltinSlashCommands = useMemo<SlashCommandItem[]>(
     () => [

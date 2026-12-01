@@ -8,9 +8,13 @@ import { ipcBridge } from '@/common';
 import type { TConversationRuntimeSummary } from '@/common/config/storage';
 import {
   reconcileGeneratingFromRuntime,
+  reconcileRecoveredConversationRuntime,
   reconcileWaitingConfirmationFromRuntime,
 } from '@/renderer/pages/conversation/GroupedHistory/hooks/useConversationListSync';
-import { getConversationOrNull } from '@/renderer/pages/conversation/utils/conversationCache';
+import {
+  getConversationOrNull,
+  getConversationRecoverySnapshot,
+} from '@/renderer/pages/conversation/utils/conversationCache';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import {
   conversationDeleted,
@@ -76,7 +80,7 @@ const flushRuntimeViewLogs = (logs: ConversationRuntimeViewLogEntry[]): void => 
 };
 
 const getRuntimeOrNull = (runtime: TConversationRuntimeSummary | undefined): TConversationRuntimeSummary | null =>
-  runtime ?? null;
+  runtime && typeof runtime.is_processing === 'boolean' ? runtime : null;
 
 export const useConversationRuntimeView = (conversation_id: string): UseConversationRuntimeViewReturn => {
   const getSnapshot = useCallback(() => getConversationRuntimeViewSnapshot(conversation_id), [conversation_id]);
@@ -88,33 +92,63 @@ export const useConversationRuntimeView = (conversation_id: string): UseConversa
     }
 
     let cancelled = false;
+    let requestSequence = 0;
+    let streamRevision = 0;
     flushRuntimeViewLogs(hydrateStarted(conversation_id));
 
-    void getConversationOrNull(conversation_id)
-      .then((conversation) => {
-        if (cancelled) {
-          return;
-        }
-        const runtime = getRuntimeOrNull(conversation?.runtime);
-        flushRuntimeViewLogs(hydrateSucceeded(conversation_id, runtime));
-        // Reconcile the sidebar spinner against authoritative runtime state:
-        // a missed WS frame (window reload/reconnect race) can otherwise
-        // leave the row dark even though the runtime is still processing.
-        if (runtime) {
-          reconcileGeneratingFromRuntime(conversation_id, runtime.is_processing === true);
-          reconcileWaitingConfirmationFromRuntime(conversation_id, runtime.pending_confirmations ?? 0);
-        }
-      })
-      .catch((error: unknown) => {
-        if (cancelled) {
-          return;
-        }
-        const reason = error instanceof Error ? error.message : String(error);
-        flushRuntimeViewLogs(hydrateFailed(conversation_id, normalizeReason(reason)));
-      });
+    const hydrate = (recovery?: object): void => {
+      const sequence = ++requestSequence;
+      const revision = streamRevision;
+      const before = getConversationRuntimeViewSnapshot(conversation_id);
+      const snapshot = recovery
+        ? getConversationRecoverySnapshot(conversation_id, recovery)
+        : getConversationOrNull(conversation_id);
+      void snapshot
+        .then((conversation) => {
+          // A local send, stop, completion or newer read owns the view now.
+          if (
+            cancelled ||
+            sequence !== requestSequence ||
+            revision !== streamRevision ||
+            getConversationRuntimeViewSnapshot(conversation_id) !== before
+          ) {
+            return;
+          }
+          const runtime = getRuntimeOrNull(conversation?.runtime);
+          flushRuntimeViewLogs(hydrateSucceeded(conversation_id, runtime));
+          if (runtime) {
+            if (recovery) {
+              reconcileRecoveredConversationRuntime(conversation_id, runtime, before.activeTurnId);
+            } else {
+              reconcileGeneratingFromRuntime(conversation_id, runtime.is_processing === true);
+              reconcileWaitingConfirmationFromRuntime(conversation_id, runtime.pending_confirmations ?? 0);
+            }
+          }
+        })
+        .catch((error: unknown) => {
+          if (
+            cancelled ||
+            sequence !== requestSequence ||
+            revision !== streamRevision ||
+            getConversationRuntimeViewSnapshot(conversation_id) !== before
+          ) {
+            return;
+          }
+          const reason = error instanceof Error ? error.message : String(error);
+          flushRuntimeViewLogs(hydrateFailed(conversation_id, normalizeReason(reason)));
+        });
+    };
+
+    hydrate();
+    const disposeStream = ipcBridge.conversation.responseStream?.on((message) => {
+      if (message.conversation_id === conversation_id) streamRevision++;
+    });
+    const disposeRecovery = ipcBridge.realtime?.recovery?.on((event) => hydrate(event));
 
     return () => {
       cancelled = true;
+      disposeStream?.();
+      disposeRecovery?.();
     };
   }, [conversation_id]);
 

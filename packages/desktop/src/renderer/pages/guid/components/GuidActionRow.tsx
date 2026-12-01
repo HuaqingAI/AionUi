@@ -20,7 +20,9 @@ import { useLayoutContext } from '@/renderer/hooks/context/LayoutContext';
 import { getCleanFileNames, FileService } from '@/renderer/services/FileService';
 import { iconColors } from '@/renderer/styles/colors';
 import { isElectronDesktop } from '@/renderer/utils/platform';
+import { getSkillDisplayDescription } from '@/renderer/utils/internalResources';
 import type { AcpModelInfo } from '../types';
+import type { GuidSessionSkill } from '../utils/sessionSkills';
 import { getAvailableModels } from '../utils/modelUtils';
 import { Button, Checkbox, Dropdown, Menu, Message, Tooltip } from '@arco-design/web-react';
 import {
@@ -102,7 +104,7 @@ type GuidActionRowProps = {
   onModeSelect: (mode: string) => void;
 
   // Skills management
-  allSkills: Array<{ name: string; description: string; isAuto: boolean }>;
+  allSkills: GuidSessionSkill[];
   disabledBuiltinSkills: string[];
   enabledSkills: string[];
   onToggleSkill: (name: string, isAuto: boolean) => void;
@@ -365,7 +367,7 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
           options: allSkills.map((skill) => ({
             key: skill.name,
             label: skill.name,
-            description: skill.description || undefined,
+            description: getSkillDisplayDescription(skill, t) || undefined,
             active: isSkillChecked(skill),
           })),
           onSelect: (name) => {

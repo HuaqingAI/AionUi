@@ -18,8 +18,7 @@ import TalkToButlerButton from '@/renderer/components/base/TalkToButlerButton';
 import { AionSearchInput } from '@/renderer/components/base';
 import { formatDateTime } from '@/renderer/services/i18n/format';
 import { buildSkillImportNotice, getSkillImportErrorMessage } from './skillImportMessages';
-import { getSkillDisplayDescription } from './skillDescriptions';
-import { filterVisibleSkills } from '@/renderer/utils/internalResources';
+import { filterVisibleSkills, getSkillDisplayDescription } from '@/renderer/utils/internalResources';
 
 // Skill 淇℃伅绫诲瀷 / Skill info type
 interface SkillInfo {

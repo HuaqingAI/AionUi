@@ -12,7 +12,10 @@ import { uuid } from '@/common/utils';
 import type { ThoughtData } from '@/renderer/components/chat/ThoughtDisplay';
 import { useMergeLiveMessage } from '@/renderer/pages/conversation/Messages/hooks';
 import { logStreamTerminalObserved } from '@/renderer/pages/conversation/runtime/useConversationRuntimeView';
-import { getConversationOrNull } from '@/renderer/pages/conversation/utils/conversationCache';
+import {
+  getConversationOrNull,
+  getConversationRecoverySnapshot,
+} from '@/renderer/pages/conversation/utils/conversationCache';
 import { isConversationProcessing } from '@/renderer/pages/conversation/utils/conversationRuntime';
 import { beginConversationTurn, endConversationTurn } from '@/renderer/pages/conversation/utils/conversationTurnClock';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -59,6 +62,10 @@ export const useAionrsMessage = (
   const hasActiveToolsRef = useRef(hasActiveTools);
   const streamRunningRef = useRef(streamRunning);
   const waitingResponseRef = useRef(waitingResponse);
+  const stateRevisionRef = useRef(0);
+  const recoverySequenceRef = useRef(0);
+  const conversationIdRef = useRef(conversation_id);
+  conversationIdRef.current = conversation_id;
 
   // Track whether current turn has content output
   // Only reset waitingResponse when finish arrives after content (not after tool calls)
@@ -145,7 +152,15 @@ export const useAionrsMessage = (
 
   // Set current active message ID
   const setActiveMsgId = useCallback((msgId: string | null) => {
+    stateRevisionRef.current++;
     activeMsgIdRef.current = msgId;
+  }, []);
+
+  const setWaitingResponseTracked = useCallback<React.Dispatch<React.SetStateAction<boolean>>>((action) => {
+    stateRevisionRef.current++;
+    const next = typeof action === 'function' ? action(waitingResponseRef.current) : action;
+    waitingResponseRef.current = next;
+    setWaitingResponse(next);
   }, []);
 
   const processCompletedAssistantMessage = useCallback(
@@ -207,6 +222,7 @@ export const useAionrsMessage = (
       if (conversation_id !== message.conversation_id) {
         return;
       }
+      stateRevisionRef.current++;
 
       if (isErrorTipMessage(message)) {
         setStreamRunning(false);
@@ -283,7 +299,11 @@ export const useAionrsMessage = (
               });
             }
             setStreamRunning(false);
+            streamRunningRef.current = false;
             setWaitingResponse(false);
+            waitingResponseRef.current = false;
+            setHasActiveTools(false);
+            hasActiveToolsRef.current = false;
             setThought({ subject: '', description: '' });
             if (message.msg_id) {
               void processCompletedAssistantMessage(message.msg_id);
@@ -362,6 +382,8 @@ export const useAionrsMessage = (
             streamRunningRef.current = false;
             setWaitingResponse(false);
             waitingResponseRef.current = false;
+            setHasActiveTools(false);
+            hasActiveToolsRef.current = false;
             setThought({ subject: '', description: '' });
             onError?.(message as IResponseMessage);
           } else {
@@ -389,6 +411,58 @@ export const useAionrsMessage = (
 
   useEffect(() => {
     let cancelled = false;
+    const unsubscribe = ipcBridge.realtime?.recovery?.on((event) => {
+      const sequence = ++recoverySequenceRef.current;
+      const revision = stateRevisionRef.current;
+      void getConversationRecoverySnapshot(conversation_id, event)
+        .then((conversation) => {
+          if (
+            cancelled ||
+            conversationIdRef.current !== conversation_id ||
+            sequence !== recoverySequenceRef.current ||
+            revision !== stateRevisionRef.current
+          )
+            return;
+          if (!conversation?.runtime || typeof conversation.runtime.is_processing !== 'boolean') return;
+
+          const processing = isConversationProcessing(conversation);
+          const throttle = thoughtThrottleRef.current;
+          if (throttle.timer) clearTimeout(throttle.timer);
+          throttle.timer = null;
+          throttle.pending = null;
+          setThought({ subject: '', description: '' });
+          hasContentInTurnRef.current = false;
+          activeMsgIdRef.current = null;
+          hydratedConversationRef.current = conversation_id;
+          streamRunningRef.current = processing;
+          waitingResponseRef.current = processing;
+          hasActiveToolsRef.current = false;
+          setStreamRunning(processing);
+          setWaitingResponse(processing);
+          setHasActiveTools(false);
+          if (processing) setTurnStartedAtMs(beginConversationTurn(conversation_id));
+          else {
+            messageBufferRef.current.clear();
+            endConversationTurn(conversation_id);
+            setTurnStartedAtMs(null);
+          }
+          setTokenUsage(conversation?.type === 'aionrs' ? (conversation.extra?.last_token_usage ?? null) : null);
+          setHasHydratedRunningState(true);
+        })
+        .catch(() => {
+          if (!cancelled) console.warn('[useAionrsMessage] Failed to recover conversation state');
+        });
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [conversation_id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const revision = ++stateRevisionRef.current;
+    const sequence = recoverySequenceRef.current;
 
     setThought({ subject: '', description: '' });
     setTokenUsage(null);
@@ -399,6 +473,10 @@ export const useAionrsMessage = (
     // to avoid flicker when switching to a running conversation
     void getConversationOrNull(conversation_id).then((res) => {
       if (cancelled) {
+        return;
+      }
+      if (revision !== stateRevisionRef.current || sequence !== recoverySequenceRef.current) {
+        setHasHydratedRunningState(true);
         return;
       }
 
@@ -446,6 +524,7 @@ export const useAionrsMessage = (
   }, [conversation_id]);
 
   const resetState = useCallback(() => {
+    stateRevisionRef.current++;
     setWaitingResponse(false);
     waitingResponseRef.current = false;
     setStreamRunning(false);
@@ -466,7 +545,7 @@ export const useAionrsMessage = (
     turnStartedAtMs,
     tokenUsage,
     setActiveMsgId,
-    setWaitingResponse,
+    setWaitingResponse: setWaitingResponseTracked,
     resetState,
   };
 };

@@ -7,7 +7,10 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { tokenUsageFromAcpUsage, useAcpMessage } from '@/renderer/pages/conversation/platforms/acp/useAcpMessage';
-import { getConversationOrNull } from '@/renderer/pages/conversation/utils/conversationCache';
+import {
+  getConversationOrNull,
+  getConversationRecoverySnapshot,
+} from '@/renderer/pages/conversation/utils/conversationCache';
 import { resetConversationTurnClockForTests } from '@/renderer/pages/conversation/utils/conversationTurnClock';
 import { resetEnsureConversationRuntimeStateForTests } from '@/renderer/pages/conversation/utils/ensureConversationRuntime';
 import type { IResponseMessage } from '@/common/adapter/ipcBridge';
@@ -19,6 +22,7 @@ const {
   getUsageInvokeMock,
   responseStreamOnMock,
   responseStreamHandlerRef,
+  recoveryHandlerRef,
 } = vi.hoisted(() => ({
   addOrUpdateMessageMock: vi.fn(),
   ensureRuntimeInvokeMock: vi.fn(),
@@ -28,6 +32,7 @@ const {
   responseStreamHandlerRef: {
     current: undefined as ((message: IResponseMessage) => void) | undefined,
   },
+  recoveryHandlerRef: { current: undefined as ((event: { timestamp: number }) => void) | undefined },
 }));
 
 vi.mock('@/renderer/pages/conversation/Messages/hooks', () => ({
@@ -37,10 +42,19 @@ vi.mock('@/renderer/pages/conversation/Messages/hooks', () => ({
 
 vi.mock('@/renderer/pages/conversation/utils/conversationCache', () => ({
   getConversationOrNull: vi.fn(),
+  getConversationRecoverySnapshot: vi.fn(),
 }));
 
 vi.mock('@/common', () => ({
   ipcBridge: {
+    realtime: {
+      recovery: {
+        on: vi.fn((handler: (event: { timestamp: number }) => void) => {
+          recoveryHandlerRef.current = handler;
+          return vi.fn();
+        }),
+      },
+    },
     acpConversation: {
       responseStream: {
         on: responseStreamOnMock.mockImplementation((handler: (message: IResponseMessage) => void) => {
@@ -82,6 +96,8 @@ describe('useAcpMessage', () => {
     getSlashCommandsInvokeMock.mockResolvedValue([]);
     getUsageInvokeMock.mockResolvedValue(null);
     responseStreamHandlerRef.current = undefined;
+    recoveryHandlerRef.current = undefined;
+    vi.mocked(getConversationRecoverySnapshot).mockReset().mockResolvedValue(null);
   });
 
   it('completes hydration when the conversation lookup fails', async () => {
@@ -621,6 +637,170 @@ describe('useAcpMessage', () => {
     expect(result.current.turnStartedAtMs).toBe(500_000);
     nowSpy2.mockRestore();
   });
+});
+
+describe('useAcpMessage foreground recovery', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetConversationTurnClockForTests();
+    resetEnsureConversationRuntimeStateForTests();
+    ensureRuntimeInvokeMock.mockResolvedValue({ recovered: false, config_options: [], runtime: null });
+    getSlashCommandsInvokeMock.mockResolvedValue([]);
+    getUsageInvokeMock.mockResolvedValue(null);
+    vi.mocked(getConversationOrNull).mockReset().mockResolvedValue(null);
+    vi.mocked(getConversationRecoverySnapshot)
+      .mockReset()
+      .mockResolvedValue({ runtime: { is_processing: false } } as never);
+  });
+
+  it('clears a completed turn and restores usage without preparing the runtime again', async () => {
+    const { result } = renderHook(() => useAcpMessage('conv-1'));
+    await waitFor(() => expect(result.current.hasHydratedRunningState).toBe(true));
+    act(() => {
+      result.current.setAiProcessing(true);
+      result.current.setThought({ subject: 'Working', description: 'old progress' });
+      responseStreamHandlerRef.current?.({
+        type: 'thinking',
+        data: { content: 'thinking' },
+        msg_id: 'thinking-1',
+        conversation_id: 'conv-1',
+      } as IResponseMessage);
+    });
+    const event = { timestamp: 10 };
+    vi.mocked(getConversationRecoverySnapshot).mockResolvedValue({
+      type: 'acp',
+      runtime: { is_processing: false },
+      extra: { last_token_usage: { total_tokens: 240 }, last_context_limit: 1024 },
+    } as never);
+
+    await act(async () => recoveryHandlerRef.current?.(event));
+
+    expect({
+      running: result.current.running,
+      processing: result.current.aiProcessing,
+      thought: result.current.thought,
+      started: result.current.turnStartedAtMs,
+      thinking: result.current.hasThinkingMessage,
+    }).toEqual({
+      running: false,
+      processing: false,
+      thought: { subject: '', description: '' },
+      started: null,
+      thinking: false,
+    });
+    expect({ usage: result.current.tokenUsage, limit: result.current.context_limit }).toEqual({
+      usage: { total_tokens: 240 },
+      limit: 1024,
+    });
+    expect(getConversationRecoverySnapshot).toHaveBeenCalledWith('conv-1', event);
+    expect(ensureRuntimeInvokeMock).toHaveBeenCalledOnce();
+  });
+
+  it('keeps an executing turn running with its original clock', async () => {
+    const { result } = renderHook(() => useAcpMessage('conv-1'));
+    await waitFor(() => expect(result.current.hasHydratedRunningState).toBe(true));
+    act(() => result.current.setAiProcessing(true));
+    const start = result.current.turnStartedAtMs;
+    vi.mocked(getConversationRecoverySnapshot).mockResolvedValue({ runtime: { is_processing: true } } as never);
+
+    await act(async () => recoveryHandlerRef.current?.({ timestamp: 11 }));
+
+    expect(result.current.running).toBe(true);
+    expect(result.current.aiProcessing).toBe(true);
+    expect(result.current.turnStartedAtMs).toBe(start);
+  });
+
+  it.each(['send', 'start', 'finish', 'reset'] as const)(
+    'ignores a recovery read when a newer %s changes local state',
+    async (action) => {
+      const pending = deferred<never>();
+      const { result } = renderHook(() => useAcpMessage('conv-1'));
+      await waitFor(() => expect(result.current.hasHydratedRunningState).toBe(true));
+      act(() => result.current.setAiProcessing(true));
+      vi.mocked(getConversationRecoverySnapshot).mockReturnValue(pending.promise);
+      act(() => recoveryHandlerRef.current?.({ timestamp: 12 }));
+      act(() => {
+        if (action === 'send') result.current.setAiProcessing(true);
+        else if (action === 'reset') result.current.resetState();
+        else
+          responseStreamHandlerRef.current?.({
+            type: action,
+            data: null,
+            conversation_id: 'conv-1',
+          } as IResponseMessage);
+      });
+      const expected = action === 'send' || action === 'start';
+      await act(async () => pending.resolve({ runtime: { is_processing: !expected } } as never));
+
+      expect(result.current.running || result.current.aiProcessing).toBe(expected);
+    }
+  );
+
+  it('keeps current state after a failed recovery and succeeds on the next signal', async () => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { result } = renderHook(() => useAcpMessage('conv-1'));
+    await waitFor(() => expect(result.current.hasHydratedRunningState).toBe(true));
+    act(() => result.current.setAiProcessing(true));
+    vi.mocked(getConversationRecoverySnapshot)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({ runtime: { is_processing: false } } as never);
+    await act(async () => recoveryHandlerRef.current?.({ timestamp: 13 }));
+    expect(result.current.aiProcessing).toBe(true);
+    await act(async () => recoveryHandlerRef.current?.({ timestamp: 14 }));
+    expect(result.current.aiProcessing).toBe(false);
+    warning.mockRestore();
+  });
+
+  it('discards superseded recovery responses and responses for a previous conversation', async () => {
+    const old = deferred<never>();
+    const switched = deferred<never>();
+    const { result, rerender } = renderHook(({ id }) => useAcpMessage(id), { initialProps: { id: 'conv-1' } });
+    await waitFor(() => expect(result.current.hasHydratedRunningState).toBe(true));
+    vi.mocked(getConversationRecoverySnapshot)
+      .mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce({ runtime: { is_processing: false } } as never)
+      .mockReturnValueOnce(switched.promise);
+    act(() => recoveryHandlerRef.current?.({ timestamp: 15 }));
+    await act(async () => recoveryHandlerRef.current?.({ timestamp: 16 }));
+    await act(async () => old.resolve({ runtime: { is_processing: true } } as never));
+    expect(result.current.running).toBe(false);
+    act(() => recoveryHandlerRef.current?.({ timestamp: 17 }));
+    rerender({ id: 'conv-2' });
+    await waitFor(() => expect(result.current.hasHydratedRunningState).toBe(true));
+    await act(async () => switched.resolve({ runtime: { is_processing: true } } as never));
+    expect(result.current.running).toBe(false);
+  });
+
+  it('does not let an old initial hydration overwrite a send or a recovered snapshot', async () => {
+    const initial = deferred<never>();
+    vi.mocked(getConversationOrNull).mockReturnValue(initial.promise);
+    const { result } = renderHook(() => useAcpMessage('conv-1'));
+    act(() => result.current.setAiProcessing(true));
+    await act(async () => initial.resolve(null as never));
+    expect(result.current.aiProcessing).toBe(true);
+    await act(async () => recoveryHandlerRef.current?.({ timestamp: 18 }));
+    expect(result.current.aiProcessing).toBe(false);
+  });
+
+  it.each([null, {}, { runtime: null }, { runtime: {} }])(
+    'preserves an active task when the recovery response lacks authoritative runtime (%j)',
+    async (conversation) => {
+      const { result } = renderHook(() => useAcpMessage('conv-1'));
+      await waitFor(() => expect(result.current.hasHydratedRunningState).toBe(true));
+      act(() => {
+        result.current.setAiProcessing(true);
+        result.current.setThought({ subject: 'Working', description: 'keep progress' });
+      });
+      const started = result.current.turnStartedAtMs;
+      vi.mocked(getConversationRecoverySnapshot).mockResolvedValue(conversation as never);
+
+      await act(async () => recoveryHandlerRef.current?.({ timestamp: 19 }));
+
+      expect(result.current.aiProcessing).toBe(true);
+      expect(result.current.thought).toEqual({ subject: 'Working', description: 'keep progress' });
+      expect(result.current.turnStartedAtMs).toBe(started);
+    }
+  );
 });
 
 describe('tokenUsageFromAcpUsage', () => {

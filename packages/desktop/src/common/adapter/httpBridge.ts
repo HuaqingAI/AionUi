@@ -365,11 +365,16 @@ export function stubProvider<Data, Params = undefined>(name: string, defaultValu
 
 type WsCallback = (data: unknown) => void;
 const REALTIME_RECONNECTED_EVENT = 'realtime.reconnected';
+const REALTIME_RECOVERY_EVENT = 'realtime.recovery';
+const FOREGROUND_RECOVERY_WINDOW_MS = 1000;
 const wsListeners = new Map<string, Set<WsCallback>>();
 let ws: WebSocket | null = null;
 let wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let wsReconnectAttempt = 0;
 let wsHasOpened = false;
+let wsRecoverOnOpen = false;
+let wsLastForegroundRecoveryAt: number | undefined;
+let disposeWsForegroundListeners: (() => void) | null = null;
 
 function dispatchWsEvent(eventName: string, payload: unknown): void {
   const handlers = wsListeners.get(eventName);
@@ -381,6 +386,71 @@ function dispatchWsEvent(eventName: string, payload: unknown): void {
       /* never crash listener */
     }
   }
+}
+
+function recoverWsFromForeground(): void {
+  if (document.visibilityState === 'hidden' || wsListeners.size === 0) return;
+  const timestamp = Date.now();
+  const coalesced =
+    wsLastForegroundRecoveryAt !== undefined && timestamp - wsLastForegroundRecoveryAt < FOREGROUND_RECOVERY_WINDOW_MS;
+  if (coalesced && ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
+  if (wsReconnectTimer !== null) {
+    clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = null;
+  }
+  wsReconnectAttempt = 0;
+  wsRecoverOnOpen = true;
+  // A suspended browser can retain OPEN/CONNECTING after the peer is gone.
+  // Detach first so late events from that socket cannot affect its replacement.
+  const previous = ws;
+  ws = null;
+  if (previous && (previous.readyState === WebSocket.OPEN || previous.readyState === WebSocket.CONNECTING)) {
+    previous.close();
+  }
+  ensureWs();
+  if (!coalesced) {
+    wsLastForegroundRecoveryAt = timestamp;
+    dispatchWsEvent(REALTIME_RECOVERY_EVENT, { timestamp });
+  }
+}
+
+function listenForWsForegroundRecovery(): void {
+  if (
+    disposeWsForegroundListeners ||
+    getBaseUrl() !== '' ||
+    typeof document.addEventListener !== 'function' ||
+    typeof window.addEventListener !== 'function'
+  ) {
+    return;
+  }
+  const foregroundDocument = document;
+  const foregroundWindow = window;
+  foregroundDocument.addEventListener('visibilitychange', recoverWsFromForeground);
+  foregroundWindow.addEventListener('pageshow', recoverWsFromForeground);
+  foregroundWindow.addEventListener('online', recoverWsFromForeground);
+  disposeWsForegroundListeners = () => {
+    foregroundDocument.removeEventListener('visibilitychange', recoverWsFromForeground);
+    foregroundWindow.removeEventListener('pageshow', recoverWsFromForeground);
+    foregroundWindow.removeEventListener('online', recoverWsFromForeground);
+  };
+}
+
+function disposeWs(): void {
+  if (wsReconnectTimer !== null) {
+    clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = null;
+  }
+  disposeWsForegroundListeners?.();
+  disposeWsForegroundListeners = null;
+  const previous = ws;
+  ws = null;
+  previous?.close();
+  wsReconnectAttempt = 0;
+  wsHasOpened = false;
+  wsRecoverOnOpen = false;
+  wsLastForegroundRecoveryAt = undefined;
 }
 
 function ensureWs(): void {
@@ -406,27 +476,39 @@ function ensureWs(): void {
   const current = ws;
 
   current.addEventListener('open', () => {
+    if (ws !== current) return;
     console.debug('[ensureWs] CONNECTED');
     const isReconnect = wsHasOpened;
+    const needsRecovery = isReconnect || wsRecoverOnOpen;
     wsHasOpened = true;
+    wsRecoverOnOpen = false;
     wsReconnectAttempt = 0;
-    if (isReconnect) {
-      dispatchWsEvent(REALTIME_RECONNECTED_EVENT, { timestamp: Date.now() });
+    if (wsReconnectTimer !== null) {
+      clearTimeout(wsReconnectTimer);
+      wsReconnectTimer = null;
+    }
+    if (needsRecovery) {
+      const recovery = { timestamp: Date.now() };
+      if (isReconnect) dispatchWsEvent(REALTIME_RECONNECTED_EVENT, recovery);
+      dispatchWsEvent(REALTIME_RECOVERY_EVENT, recovery);
     }
   });
 
   current.addEventListener('close', (e) => {
+    if (ws !== current) return;
     console.debug('[ensureWs] CLOSED code=' + e.code + ' reason=' + e.reason);
-    if (ws === current) ws = null;
+    ws = null;
     scheduleWsReconnect();
   });
 
   current.addEventListener('error', (e) => {
+    if (ws !== current) return;
     console.error('[ensureWs] ERROR', e);
     current.close();
   });
 
   current.addEventListener('message', (event: MessageEvent) => {
+    if (ws !== current) return;
     try {
       const msg = JSON.parse(event.data as string) as {
         name?: string;
@@ -436,9 +518,27 @@ function ensureWs(): void {
       };
       const eventName = msg.name ?? msg.event;
       const payload = msg.data ?? msg.payload;
-      console.debug('[WS:msg]', eventName, JSON.stringify(payload).slice(0, 200));
+      if (eventName === 'ping') {
+        if (current.readyState === WebSocket.OPEN) {
+          current.send(JSON.stringify({ name: 'pong', data: { timestamp: Date.now() } }));
+        }
+        return;
+      }
+      console.debug('[WS:msg]', eventName, JSON.stringify(payload)?.slice(0, 200));
       if (eventName) {
         dispatchWsEvent(eventName, payload);
+      }
+      if (eventName === 'realtime.error' && payload && typeof payload === 'object') {
+        const error = payload as { code?: unknown; recoverable?: unknown };
+        // Auth errors retain the existing browser login handling. A heartbeat
+        // timeout also says recoverable:false, but only needs a new transport.
+        if (
+          error.recoverable === false &&
+          error.code !== 'REALTIME_AUTH_MISSING' &&
+          error.code !== 'REALTIME_AUTH_EXPIRED'
+        ) {
+          current.close();
+        }
       }
     } catch {
       // ignore non-JSON
@@ -447,7 +547,7 @@ function ensureWs(): void {
 }
 
 function scheduleWsReconnect(): void {
-  if (wsReconnectTimer) return;
+  if (wsReconnectTimer !== null || wsListeners.size === 0) return;
   const delay = Math.min(1000 * Math.pow(2, wsReconnectAttempt), 30000);
   wsReconnectAttempt++;
   wsReconnectTimer = setTimeout(() => {
@@ -492,14 +592,21 @@ type EmitterLike<Params> = {
 export function wsEmitter<Params = undefined>(eventName: string): EmitterLike<Params> {
   return {
     on: (callback: (params: Params) => void) => {
-      ensureWs();
       if (!wsListeners.has(eventName)) {
         wsListeners.set(eventName, new Set());
       }
       const cb = callback as WsCallback;
       wsListeners.get(eventName)!.add(cb);
+      listenForWsForegroundRecovery();
+      ensureWs();
+      let subscribed = true;
       return () => {
-        wsListeners.get(eventName)?.delete(cb);
+        if (!subscribed) return;
+        subscribed = false;
+        const handlers = wsListeners.get(eventName);
+        handlers?.delete(cb);
+        if (handlers?.size === 0) wsListeners.delete(eventName);
+        if (wsListeners.size === 0) disposeWs();
       };
     },
     emit: (() => {}) as EmitterLike<Params>['emit'],

@@ -13,7 +13,10 @@ import type { IResponseMessage } from '@/common/adapter/ipcBridge';
 import type { TokenUsageBreakdown, TokenUsageData } from '@/common/config/storage';
 import { useMergeLiveMessage } from '@/renderer/pages/conversation/Messages/hooks';
 import { logStreamTerminalObserved } from '@/renderer/pages/conversation/runtime/useConversationRuntimeView';
-import { getConversationOrNull } from '@/renderer/pages/conversation/utils/conversationCache';
+import {
+  getConversationOrNull,
+  getConversationRecoverySnapshot,
+} from '@/renderer/pages/conversation/utils/conversationCache';
 import { isConversationProcessing } from '@/renderer/pages/conversation/utils/conversationRuntime';
 import { beginConversationTurn, endConversationTurn } from '@/renderer/pages/conversation/utils/conversationTurnClock';
 import { ensureConversationRuntime } from '@/renderer/pages/conversation/utils/ensureConversationRuntime';
@@ -125,6 +128,10 @@ export const useAcpMessage = (
   // Use refs to sync state for immediate access in event handlers
   const runningRef = useRef(running);
   const aiProcessingRef = useRef(aiProcessing);
+  const stateRevisionRef = useRef(0);
+  const recoverySequenceRef = useRef(0);
+  const conversationIdRef = useRef(conversation_id);
+  conversationIdRef.current = conversation_id;
 
   // Track whether current turn has content output
   const hasContentInTurnRef = useRef(false);
@@ -238,6 +245,7 @@ export const useAcpMessage = (
   // the turn origin alongside the processing flag.
   const setAiProcessingTracked = useCallback<React.Dispatch<React.SetStateAction<boolean>>>(
     (action) => {
+      stateRevisionRef.current++;
       const next = typeof action === 'function' ? action(aiProcessingRef.current) : action;
       if (next) {
         setTurnStartedAtMs(beginConversationTurn(conversation_id));
@@ -260,6 +268,7 @@ export const useAcpMessage = (
       if (message.type === 'skill_suggest' || message.type === 'cron_trigger') {
         return;
       }
+      stateRevisionRef.current++;
 
       if (isErrorTipMessage(message)) {
         turnFinishedRef.current = true;
@@ -584,9 +593,64 @@ export const useAcpMessage = (
     return ipcBridge.acpConversation.responseStream.on(handleResponseMessage);
   }, [handleResponseMessage]);
 
+  useEffect(() => {
+    let cancelled = false;
+    const unsubscribe = ipcBridge.realtime?.recovery?.on((event) => {
+      const sequence = ++recoverySequenceRef.current;
+      const revision = stateRevisionRef.current;
+      void getConversationRecoverySnapshot(conversation_id, event)
+        .then((conversation) => {
+          if (
+            cancelled ||
+            conversationIdRef.current !== conversation_id ||
+            sequence !== recoverySequenceRef.current ||
+            revision !== stateRevisionRef.current
+          )
+            return;
+          if (!conversation?.runtime || typeof conversation.runtime.is_processing !== 'boolean') return;
+
+          const processing = isConversationProcessing(conversation);
+          const throttle = thoughtThrottleRef.current;
+          if (throttle.timer) clearTimeout(throttle.timer);
+          throttle.timer = null;
+          throttle.pending = null;
+          setThought({ subject: '', description: '' });
+          hasContentInTurnRef.current = false;
+          hasThinkingMessageRef.current = false;
+          activeThinkingRef.current = null;
+          requestTraceRef.current = null;
+          setHasThinkingMessage(false);
+          turnFinishedRef.current = !processing;
+          runningRef.current = processing;
+          aiProcessingRef.current = processing;
+          setRunning(processing);
+          setAiProcessing(processing);
+          if (processing) setTurnStartedAtMs(beginConversationTurn(conversation_id));
+          else {
+            endConversationTurn(conversation_id);
+            setTurnStartedAtMs(null);
+          }
+          if (conversation?.type === 'acp' || conversation?.type === 'antigravity') {
+            setTokenUsage(conversation.extra?.last_token_usage ?? null);
+            setContextLimit(conversation.extra?.last_context_limit ?? 0);
+          }
+          setHasHydratedRunningState(true);
+        })
+        .catch(() => {
+          if (!cancelled) console.warn('[useAcpMessage] Failed to recover conversation state');
+        });
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [conversation_id]);
+
   // Reset state when conversation changes and restore actual running status
   useEffect(() => {
     let cancelled = false;
+    const revision = ++stateRevisionRef.current;
+    const sequence = recoverySequenceRef.current;
 
     setThought({ subject: '', description: '' });
     setAcpStatus(null);
@@ -615,6 +679,10 @@ export const useAcpMessage = (
     void getConversationOrNull(conversation_id)
       .then((res) => {
         if (cancelled) {
+          return;
+        }
+        if (revision !== stateRevisionRef.current || sequence !== recoverySequenceRef.current) {
+          setHasHydratedRunningState(true);
           return;
         }
 
@@ -658,6 +726,10 @@ export const useAcpMessage = (
       })
       .catch((error: unknown) => {
         if (cancelled) return;
+        if (revision !== stateRevisionRef.current || sequence !== recoverySequenceRef.current) {
+          setHasHydratedRunningState(true);
+          return;
+        }
         setRunning(false);
         runningRef.current = false;
         setAiProcessing(false);
@@ -715,6 +787,7 @@ export const useAcpMessage = (
   }, [conversation_id, options?.prepareRuntime, options?.skipWarmup]);
 
   const resetState = useCallback(() => {
+    stateRevisionRef.current++;
     turnFinishedRef.current = true;
     setRunning(false);
     runningRef.current = false;

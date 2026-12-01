@@ -5,7 +5,7 @@
  */
 
 import { ipcBridge } from '@/common';
-import type { TChatConversation } from '@/common/config/storage';
+import type { TChatConversation, TConversationRuntimeSummary } from '@/common/config/storage';
 import { addEventListener } from '@/renderer/utils/emitter';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
@@ -560,6 +560,26 @@ const clearCompleted = (conversation_id: string) => {
   next.delete(conversation_id);
   completedConversationIdsState = next;
   completedTurnIdByConversation.delete(conversation_id);
+};
+
+/** Realign indicators after an event gap using a guarded, fresh runtime read. */
+export const reconcileRecoveredConversationRuntime = (
+  conversation_id: string,
+  runtime: TConversationRuntimeSummary,
+  completedTurnId?: string | null
+): void => {
+  if (runtime.is_processing || runtime.state === 'cancelling') {
+    clearCompleted(conversation_id);
+    markGenerating(conversation_id, 'reconcile');
+  } else {
+    markCompleted(conversation_id, completedTurnId);
+    clearGenerating(conversation_id, 'reconcile');
+  }
+  if (runtime.pending_confirmations > 0) {
+    reconcileWaitingConfirmationFromRuntime(conversation_id, runtime.pending_confirmations);
+  } else {
+    clearAllWaitingConfirmation(conversation_id);
+  }
 };
 
 const logLateStreamIgnored = (conversation_id: string, type: string) => {

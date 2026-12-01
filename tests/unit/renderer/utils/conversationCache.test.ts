@@ -9,7 +9,11 @@ import { BackendHttpError } from '@/common/adapter/httpBridge';
 import { ipcBridge } from '@/common';
 import type { TChatConversation } from '@/common/config/storage';
 import { mutate } from 'swr';
-import { getConversationOrNull, refreshConversationCache } from '@/renderer/pages/conversation/utils/conversationCache';
+import {
+  getConversationOrNull,
+  getConversationRecoverySnapshot,
+  refreshConversationCache,
+} from '@/renderer/pages/conversation/utils/conversationCache';
 
 vi.mock('@/common', () => ({
   ipcBridge: {
@@ -113,6 +117,28 @@ describe('conversationCache', () => {
       await expect(refreshConversationCache('conv-1')).rejects.toBe(error);
 
       expect(mutate).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getConversationRecoverySnapshot', () => {
+    it('shares one read per conversation and signal while a new recovery reads fresh state', async () => {
+      const invoke = vi.mocked(ipcBridge.conversation.get.invoke).mockResolvedValue(mockConversation);
+      const recovery = { timestamp: 1 };
+      const first = getConversationRecoverySnapshot('conv-1', recovery);
+      const second = getConversationRecoverySnapshot('conv-1', recovery);
+
+      expect(second).toBe(first);
+      await expect(first).resolves.toBe(mockConversation);
+      await getConversationRecoverySnapshot('conv-1', { timestamp: 2 });
+      expect(invoke).toHaveBeenCalledTimes(2);
+    });
+
+    it('lets a later recovery retry after a rejected shared read', async () => {
+      const invoke = vi.mocked(ipcBridge.conversation.get.invoke);
+      invoke.mockRejectedValueOnce(new Error('Disconnected')).mockResolvedValueOnce(mockConversation);
+
+      await expect(getConversationRecoverySnapshot('conv-1', { timestamp: 1 })).rejects.toThrow('Disconnected');
+      await expect(getConversationRecoverySnapshot('conv-1', { timestamp: 2 })).resolves.toBe(mockConversation);
     });
   });
 });

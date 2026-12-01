@@ -2558,6 +2558,7 @@ export type IRealtimeReconnectedEvent = {
 
 export const realtime = {
   reconnected: wsEmitter<IRealtimeReconnectedEvent>('realtime.reconnected'),
+  recovery: wsEmitter<IRealtimeReconnectedEvent>('realtime.recovery'),
 };
 
 export const team = {

@@ -1,3 +1,21 @@
+/**
+ * @license
+ * Copyright 2025 AionUi (aionui.com)
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import type { TFunction } from 'i18next';
+
+/** Localize built-in skill descriptions for display without changing the skill metadata. */
+export const getSkillDisplayDescription = (
+  skill: { name: string; description?: string; source?: string },
+  t: TFunction
+): string => {
+  const description = skill.description ?? '';
+  if (skill.source !== 'builtin') return description;
+  return t(`settings.skillsHub.builtinDescriptions.${skill.name}`, { defaultValue: description });
+};
+
 /** Resources reserved for AionUi internals and hidden from user-facing pickers. */
 export const isAionUiInternalResource = (name?: string): boolean => (name ?? '').trim().startsWith('aionui-');
 

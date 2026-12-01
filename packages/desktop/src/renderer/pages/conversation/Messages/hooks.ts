@@ -783,12 +783,22 @@ export function normalizeDbMessage(msg: TMessage): TMessage {
 }
 
 const getMessageMergeKey = (message: TMessage): string => {
+  if (message.type === 'acp_tool_call' && message.content?.update?.tool_call_id)
+    return `acp_tool_call:${message.content.update.tool_call_id}`;
+  if (message.type === 'tool_call' && message.content.call_id) return `tool_call:${message.content.call_id}`;
   if (message.msg_id) return `${message.type}:${message.msg_id}`;
   return `id:${message.id}`;
 };
 
 const preferPersistedOrLiveMessage = (persisted: TMessage, live: TMessage): TMessage => {
   if (persisted.type === 'text' && live.type === 'text') {
+    if (
+      live.position !== 'right' &&
+      live.content.content.length > persisted.content.content.length &&
+      live.content.content.startsWith(persisted.content.content)
+    ) {
+      return { ...persisted, content: live.content };
+    }
     return preferTextMessageVersion(persisted, live);
   }
   return persisted;
@@ -798,7 +808,8 @@ const preferPersistedOrLiveMessage = (persisted: TMessage, live: TMessage): TMes
 export function mergeLoadedPageWithCurrent(
   conversationId: string,
   messages: TMessage[],
-  currentList: TMessage[]
+  currentList: TMessage[],
+  options?: { preserveHistory?: boolean; newerLiveMessages?: ReadonlySet<TMessage> }
 ): TMessage[] {
   if (!currentList.length) return foldSupersededTips(messages);
 
@@ -806,6 +817,7 @@ export function mergeLoadedPageWithCurrent(
   if (!sameConversation.length) return foldSupersededTips(messages);
 
   const currentById = new Map(sameConversation.map((message) => [message.id, message]));
+  const currentPositions = new Map(sameConversation.map((message, index) => [message.id, index]));
   const currentByKey = new Map<string, TMessage | undefined>();
   for (const message of sameConversation) {
     const key = getMessageMergeKey(message);
@@ -817,6 +829,7 @@ export function mergeLoadedPageWithCurrent(
     loadedKeyCounts.set(key, (loadedKeyCounts.get(key) ?? 0) + 1);
   }
   const reconciledLiveIds = new Set<string>();
+  let firstReconciledIndex = sameConversation.length;
 
   const mergedMessages = messages.map((message) => {
     const key = getMessageMergeKey(message);
@@ -845,19 +858,32 @@ export function mergeLoadedPageWithCurrent(
     }
     if (!live) return message;
     reconciledLiveIds.add(live.id);
+    firstReconciledIndex = Math.min(firstReconciledIndex, currentPositions.get(live.id) ?? sameConversation.length);
     return {
-      ...preferPersistedOrLiveMessage(message, live),
+      ...(options?.newerLiveMessages?.has(live) ? live : preferPersistedOrLiveMessage(message, live)),
       id: message.id,
       turn_id: message.turn_id ?? live.turn_id,
     };
   });
   const liveOnly = sameConversation.filter((message) => !reconciledLiveIds.has(message.id));
+  const historical = options?.preserveHistory
+    ? liveOnly.filter(
+        (message) =>
+          !options.newerLiveMessages?.has(message) &&
+          (currentPositions.get(message.id) ?? sameConversation.length) < firstReconciledIndex
+      )
+    : [];
+  const historicalIds = new Set(historical.map((message) => message.id));
 
   // Fold after the concat, not before: the live card and the persisted rows of
   // the same retry run reach this point as separate entries (a persisted tip has
   // no msg_id, so neither merge key matches), and only a key-based fold sees
   // that they are one card.
-  return foldSupersededTips(liveOnly.length ? [...mergedMessages, ...liveOnly] : mergedMessages);
+  return foldSupersededTips([
+    ...historical,
+    ...mergedMessages,
+    ...liveOnly.filter((message) => !historicalIds.has(message.id)),
+  ]);
 }
 
 export function prependHistoryMessages(currentList: TMessage[], messages: TMessage[]): TMessage[] {
@@ -986,29 +1012,100 @@ export const useMessageLstCache = (key: string) => {
   // every list change (useState's functional updater runs asynchronously,
   // so update((list) => ...) can't be used for a synchronous read here).
   const listRef = useRef(list);
+  const requestScopeRef = useRef({ key, active: false, sequence: 0 });
+  useEffect(() => {
+    const scope = { key, active: true, sequence: 0 };
+    requestScopeRef.current = scope;
+    return () => {
+      scope.active = false;
+    };
+  }, [key]);
   useEffect(() => {
     listRef.current = list;
   }, [list]);
-  const loadMessages = useCallback(async (): Promise<TMessage[]> => {
-    const result = await loadLatestConversationMessages(key, {
-      limit: DEFAULT_MESSAGE_PAGE_LIMIT,
-      contentMode: 'compact',
-    });
-    const messages = result?.items?.map(normalizeDbMessage);
-    if (messages && Array.isArray(messages)) {
-      update((currentList) => mergeLoadedPageWithCurrent(key, messages, currentList));
-      setPagination({
-        oldestCursor: result.oldest_cursor ?? undefined,
-        newestCursor: result.newest_cursor ?? undefined,
-        hasMoreBefore: result.has_more_before,
-        hasMoreAfter: result.has_more_after,
-        isLoadingBefore: false,
-        isLoadingAnchor: false,
+  const loadMessages = useCallback(
+    async (preserveHistory = false): Promise<TMessage[]> => {
+      const scope = requestScopeRef.current;
+      if (!scope.active || scope.key !== key) return [];
+      const sequence = ++scope.sequence;
+      const beforeRequest = new Map(listRef.current.map((message) => [message.id, message]));
+      const result = await loadLatestConversationMessages(key, {
+        limit: DEFAULT_MESSAGE_PAGE_LIMIT,
+        contentMode: 'compact',
       });
-      return messages;
-    }
-    return [];
-  }, [key, setPagination, update]);
+      if (!scope.active || requestScopeRef.current !== scope || scope.sequence !== sequence) return [];
+      if (!Array.isArray(result?.items)) return [];
+      const pages = [result.items];
+      const knownToolKeys = new Set(
+        [...beforeRequest.values()]
+          .filter((message) => message.type === 'tool_call' || message.type === 'acp_tool_call')
+          .map(getMessageMergeKey)
+      );
+      const seenCursors = new Set<string>();
+      const seenRows = new Set(result.items.map((message) => message.id));
+      let previousPage = result;
+      if (preserveHistory && beforeRequest.size > 0) {
+        while (
+          previousPage.has_more_before &&
+          !previousPage.items.some(
+            (message) => beforeRequest.has(message.id) || knownToolKeys.has(getMessageMergeKey(message))
+          )
+        ) {
+          const before = previousPage.oldest_cursor;
+          if (!before || seenCursors.has(before)) throw new Error('Message recovery pagination did not advance');
+          seenCursors.add(before);
+          // Fill the missed interval before publishing a complete recovered window.
+          // eslint-disable-next-line no-await-in-loop
+          const page = await loadConversationMessagePage(key, {
+            before,
+            limit: DEFAULT_MESSAGE_PAGE_LIMIT,
+            contentMode: 'compact',
+          });
+          if (!scope.active || requestScopeRef.current !== scope || scope.sequence !== sequence) return [];
+          if (page.has_more_before && page.items.every((message) => seenRows.has(message.id))) {
+            throw new Error('Message recovery pagination did not advance');
+          }
+          for (const message of page.items) seenRows.add(message.id);
+          pages.unshift(page.items);
+          previousPage = page;
+        }
+      }
+      const messages = pages.flat().map(normalizeDbMessage);
+      if (messages && Array.isArray(messages)) {
+        update((currentList) => {
+          if (!scope.active || requestScopeRef.current !== scope || scope.sequence !== sequence) return currentList;
+          const newerLiveMessages = new Set(currentList.filter((message) => beforeRequest.get(message.id) !== message));
+          return mergeLoadedPageWithCurrent(key, messages, currentList, { preserveHistory, newerLiveMessages });
+        });
+        setPagination((current) => {
+          if (!scope.active || requestScopeRef.current !== scope || scope.sequence !== sequence) return current;
+          return {
+            oldestCursor: preserveHistory
+              ? (current.oldestCursor ?? previousPage.oldest_cursor ?? undefined)
+              : (result.oldest_cursor ?? undefined),
+            newestCursor: result.newest_cursor ?? undefined,
+            hasMoreBefore:
+              preserveHistory && current.oldestCursor ? current.hasMoreBefore : previousPage.has_more_before,
+            hasMoreAfter: result.has_more_after,
+            isLoadingBefore: false,
+            isLoadingAnchor: false,
+          };
+        });
+        return messages;
+      }
+      return [];
+    },
+    [key, setPagination, update]
+  );
+
+  useEffect(() => {
+    if (!key) return;
+    return ipcBridge.realtime?.recovery?.on(() => {
+      void loadMessages(true).catch((error) => {
+        console.error('[useMessageLstCache] Failed to recover messages after reconnect:', error);
+      });
+    });
+  }, [key, loadMessages]);
 
   useEffect(() => {
     if (!key) return;
@@ -1107,7 +1204,7 @@ export const useMessageLstCache = (key: string) => {
       );
 
       if (hasPendingDelivery) {
-        void loadMessages().catch((error) => {
+        void loadMessages(true).catch((error) => {
           console.error('[useMessageLstCache] Failed to reconcile pending messages after turn completion:', error);
         });
       }

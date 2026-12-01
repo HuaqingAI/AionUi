@@ -6,7 +6,7 @@
 
 import { createInstance } from 'i18next';
 import { describe, expect, it } from 'vitest';
-import { getSkillDisplayDescription } from '@/renderer/pages/settings/SkillsSettings/skillDescriptions';
+import { getSkillDisplayDescription } from '@/renderer/utils/internalResources';
 import enSettings from '@/renderer/services/i18n/locales/en-US/settings.json';
 import zhSettings from '@/renderer/services/i18n/locales/zh-CN/settings.json';
 import zhTWSettings from '@/renderer/services/i18n/locales/zh-TW/settings.json';
