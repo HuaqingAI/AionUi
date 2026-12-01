@@ -19,6 +19,7 @@ import { HTHClientHeartbeatService } from '@process/services/hth/client/clientHe
 import { HTHClientLogUploadService } from '@process/services/hth/client/clientLogUploadService';
 import { HTHClientNotificationService } from '@process/services/hth/client/clientNotificationService';
 import { HTHClientNotificationReadStore } from '@process/services/hth/client/clientNotificationReadStore';
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { shouldRunClientHeartbeat } from '@process/services/hth/client/clientEnvironment';
 import { HTHCoreIdentityService } from '@process/services/hth/coreIdentityService';
@@ -27,6 +28,7 @@ import { HTHWorkspacePreparationServer } from '@process/services/hth/runtime/wor
 import { HTHQuotaService } from '@process/services/hth/quotaService';
 import { BROWSER_SESSION_PARTITION } from '@/common/config/constants';
 import { browserControlService } from '@process/resources/builtinMcp/browser/BrowserControlService';
+import type { HTHSyncAgentConfigsRequest, HTHSyncProgressEvent } from '@/common/types/hth';
 import {
   configureDesktopWebUIIdentity,
   restoreDesktopWebUIFromPreferences,
@@ -332,40 +334,68 @@ export function initApplicationBridge(): void {
       }
     },
   });
-  configureDesktopWebUIIdentity(coreIdentityService, async (operation, query) => {
-    switch (operation) {
-      case 'account': {
-        const status = await hthAuthService.getStatus();
-        return { loggedIn: status.loggedIn, baseUrl: status.baseUrl, email: status.email };
-      }
-      case 'browser-mcp':
-        return { success: true, data: browserControlService.getSessionMcpServer() };
-      case 'model-catalog':
-        return hthConfigSyncService.getInitialModelCatalog();
-      case 'runtime-model-choices': {
-        const assistantId = query.get('assistant_id');
-        if (!assistantId || assistantId.length > 256) throw new Error('An assistant is required');
-        return hthConfigSyncService.getRuntimeModelChoices({ assistant_id: assistantId });
-      }
-      case 'model-pricing': {
-        const models: unknown = JSON.parse(query.get('model_ids') ?? '[]');
-        if (
-          !Array.isArray(models) ||
-          models.length > 100 ||
-          models.some((model) => typeof model !== 'string' || model.length > 256)
-        ) {
-          throw new Error('Invalid model list');
+  const syncAssistants = async (
+    request: HTHSyncAgentConfigsRequest,
+    reportProgress?: (event: HTHSyncProgressEvent) => void
+  ) => {
+    const access = await hthAuthService.getAccess();
+    if (access) await coreIdentityService.establish(access);
+    return hthConfigSyncService.syncAgentConfigs(request, (event) => {
+      ipcBridge.hth.syncAgentConfigsProgress.emit(event);
+      reportProgress?.(event);
+    });
+  };
+  configureDesktopWebUIIdentity(
+    coreIdentityService,
+    async (operation, query) => {
+      switch (operation) {
+        case 'account': {
+          const status = await hthAuthService.getStatus();
+          return { loggedIn: status.loggedIn, baseUrl: status.baseUrl, email: status.email };
         }
-        return hthConfigSyncService.getModelPricingDescriptions(models as string[]);
+        case 'browser-mcp':
+          return { success: true, data: browserControlService.getSessionMcpServer() };
+        case 'model-catalog':
+          return hthConfigSyncService.getInitialModelCatalog();
+        case 'runtime-model-choices': {
+          const assistantId = query.get('assistant_id');
+          if (!assistantId || assistantId.length > 256) throw new Error('An assistant is required');
+          return hthConfigSyncService.getRuntimeModelChoices({ assistant_id: assistantId });
+        }
+        case 'model-pricing': {
+          const models: unknown = JSON.parse(query.get('model_ids') ?? '[]');
+          if (
+            !Array.isArray(models) ||
+            models.length > 100 ||
+            models.some((model) => typeof model !== 'string' || model.length > 256)
+          ) {
+            throw new Error('Invalid model list');
+          }
+          return hthConfigSyncService.getModelPricingDescriptions(models as string[]);
+        }
+        case 'environment-status': {
+          const { ensureManagedNodeEnvironmentMarker } = await import('@process/startup/opencodeStartup');
+          return ensureManagedNodeEnvironmentMarker({ dataPath: getSystemDir().workDir });
+        }
+        case 'quota-summary':
+          return query.get('refresh') === 'true' ? hthQuotaService.refreshSummary() : hthQuotaService.getSummary();
+        case 'assistant-updates':
+          return hthConfigSyncService.checkAgentUpdates();
+        case 'filesystem-roots': {
+          if (process.platform !== 'win32') return { platform: process.platform, paths: ['/'] };
+          const paths = Array.from({ length: 26 }, (_, index) => `${String.fromCharCode(65 + index)}:\\`);
+          const results = await Promise.allSettled(paths.map((directory) => stat(directory)));
+          return {
+            platform: process.platform,
+            paths: results.flatMap((result, index) =>
+              result.status === 'fulfilled' && result.value.isDirectory() ? [paths[index]] : []
+            ),
+          };
+        }
       }
-      case 'environment-status': {
-        const { ensureManagedNodeEnvironmentMarker } = await import('@process/startup/opencodeStartup');
-        return ensureManagedNodeEnvironmentMarker({ dataPath: getSystemDir().workDir });
-      }
-      case 'quota-summary':
-        return query.get('refresh') === 'true' ? hthQuotaService.refreshSummary() : hthQuotaService.getSummary();
-    }
-  });
+    },
+    (request, reportProgress) => syncAssistants({ ...request, force: false, incremental: true }, reportProgress)
+  );
   let repairLegacyAssistantAvatars = (): void => undefined;
   let hthAuthService: HTHAuthService;
   let clientHeartbeatService: HTHClientHeartbeatService;
@@ -501,15 +531,7 @@ export function initApplicationBridge(): void {
     await coreIdentityService.clear();
     return hthAuthService.logout();
   });
-  ipcBridge.hth.syncAgentConfigs.provider(async (request) => {
-    const access = await hthAuthService.getAccess();
-    if (access) {
-      await coreIdentityService.establish(access);
-    }
-    return hthConfigSyncService.syncAgentConfigs(request, (event) =>
-      ipcBridge.hth.syncAgentConfigsProgress.emit(event)
-    );
-  });
+  ipcBridge.hth.syncAgentConfigs.provider((request) => syncAssistants(request));
   ipcBridge.hth.checkAgentUpdates.provider(() => hthConfigSyncService.checkAgentUpdates());
   ipcBridge.hth.injectProjectConfig.provider(async (request) => {
     const access = await hthAuthService.getAccess();

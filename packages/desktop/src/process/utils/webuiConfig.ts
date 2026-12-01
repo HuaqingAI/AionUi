@@ -27,14 +27,17 @@ const DESKTOP_WEBUI_PORT_KEY = 'webui.desktop.port';
 
 let identityService: Pick<HTHCoreIdentityService, 'fetch' | 'getRemoteIdentity' | 'createRemoteSession'> | undefined;
 let readDesktopInfo: RemoteAuthControllerOptions['getDesktopInfo'];
+let runAssistantSync: RemoteAuthControllerOptions['syncAssistants'];
 
 /** Attach the authenticated desktop identity before WebUI can be enabled. */
 export function configureDesktopWebUIIdentity(
   service: NonNullable<typeof identityService>,
-  getDesktopInfo: NonNullable<RemoteAuthControllerOptions['getDesktopInfo']>
+  getDesktopInfo: NonNullable<RemoteAuthControllerOptions['getDesktopInfo']>,
+  syncAssistants?: RemoteAuthControllerOptions['syncAssistants']
 ): void {
   identityService = service;
   readDesktopInfo = getDesktopInfo;
+  runAssistantSync = syncAssistants;
 }
 
 /** Return only the public identity associated with the desktop account. */
@@ -255,6 +258,7 @@ export function startDesktopWebUI(opts: { port?: number; allowRemote?: boolean }
         return active?.id === identity.id ? active : null;
       },
       createBackendSession: (expected) => service.createRemoteSession(expected),
+      syncAssistants: runAssistantSync,
       getDesktopInfo: (desktopOperation, query) => {
         if (!readDesktopInfo) throw new Error('Remote desktop information is unavailable');
         return readDesktopInfo(desktopOperation, query);

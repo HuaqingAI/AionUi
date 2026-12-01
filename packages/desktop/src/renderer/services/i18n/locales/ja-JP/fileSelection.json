@@ -10,6 +10,7 @@
     "selectedCount": "{{count}} 件選択中",
     "up": "上へ",
     "go": "移動",
-    "empty": "ここには何もありません"
+    "empty": "ここには何もありません",
+    "computer": "この PC"
   }
 }

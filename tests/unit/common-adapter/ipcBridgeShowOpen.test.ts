@@ -3,6 +3,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { HTHSyncProgressEvent } from '@/common/types/hth';
 
 const nativeInvoke = vi.hoisted(() => vi.fn(async () => ['/native/path']));
 const nativeProviders = vi.hoisted(
@@ -47,6 +48,7 @@ vi.mock('@/common/adapter/httpBridge', () => {
     httpDelete: provider(),
     httpRequest: vi.fn(),
     getBaseUrl: vi.fn(() => remoteReads.baseUrl),
+    getRemoteCsrfToken: vi.fn(() => 'paired-csrf'),
     stubProvider: vi.fn(() => ({ provider: vi.fn(), invoke: vi.fn() })),
     withResponseMap: vi.fn((inner: unknown) => inner),
     wsEmitter: vi.fn(emitter),
@@ -77,6 +79,16 @@ describe('paired-browser desktop read dispatch', () => {
       operation: 'account',
       path: '/api/remote/account',
       invoke: (adapter: AdapterModule) => adapter.hth.authStatus.invoke(),
+    },
+    {
+      operation: 'assistant updates',
+      path: '/api/remote/assistant-updates',
+      invoke: (adapter: AdapterModule) => adapter.hth.checkAgentUpdates.invoke(),
+    },
+    {
+      operation: 'host filesystem roots',
+      path: '/api/remote/filesystem-roots',
+      invoke: (adapter: AdapterModule) => adapter.fs.getRoots.invoke(),
     },
     {
       operation: 'model catalog',
@@ -162,6 +174,109 @@ describe('paired-browser desktop read dispatch', () => {
 
     expect(nativeInvoke).toHaveBeenCalledWith({ baseUrl: 'https://hth.example.test' });
     expect(remoteReads.paths).toEqual([]);
+  });
+});
+
+describe('paired-browser assistant synchronization', () => {
+  const fetchMock = vi.fn<typeof fetch>();
+  const result = { success: true, imported: 0, skipped: 0, updated: 1, failed: 0, packages: [] };
+
+  beforeEach(() => {
+    nativeInvoke.mockClear();
+    remoteReads.baseUrl = '';
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('streams matching progress before completion and sends only approved fields with session CSRF', async () => {
+    const { hth } = await import('@/common/adapter/ipcBridge');
+    const stream = new TransformStream<Uint8Array, Uint8Array>();
+    const writer = stream.writable.getWriter();
+    const encoder = new TextEncoder();
+    fetchMock.mockResolvedValue(new Response(stream.readable));
+    const listener = vi.fn();
+    const unsubscribe = hth.syncAgentConfigsProgress.on(listener);
+    const sync = hth.syncAgentConfigs.invoke({ syncId: 'web-sync-1', force: true, incremental: false });
+    const progress: HTHSyncProgressEvent = {
+      syncId: 'web-sync-1',
+      stage: 'syncing_assistants',
+      total: 2,
+      completed: 1,
+      synced: 1,
+      failed: 0,
+      currentAssistant: { id: 'hth-helper', name: '华青助手' },
+    };
+    try {
+      await writer.write(
+        encoder.encode(`${JSON.stringify({ type: 'progress', data: { ...progress, syncId: 'other' } })}\n`)
+      );
+      const line = JSON.stringify({ type: 'progress', data: progress }) + '\n';
+      const bytes = encoder.encode(line);
+      const split = encoder.encode(line.slice(0, line.indexOf('华'))).length + 1;
+      await writer.write(bytes.subarray(0, split));
+      await writer.write(bytes.subarray(split));
+      await vi.waitFor(() => expect(listener).toHaveBeenCalledExactlyOnceWith(progress));
+      unsubscribe();
+      await writer.write(encoder.encode(`${JSON.stringify({ type: 'progress', data: progress })}\n`));
+      await writer.write(encoder.encode(JSON.stringify({ type: 'result', data: result })));
+      await writer.close();
+
+      await expect(sync).resolves.toEqual(result);
+      expect(listener).toHaveBeenCalledOnce();
+      expect(fetchMock).toHaveBeenCalledWith('/api/remote/assistant-sync', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'x-csrf-token': 'paired-csrf' },
+        body: JSON.stringify({ syncId: 'web-sync-1', background: false }),
+      });
+      expect(nativeInvoke).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+      writer.releaseLock();
+    }
+  });
+
+  it.each([
+    { body: '', status: 403, error: 'Remote assistant synchronization failed (403)' },
+    {
+      body: '{"type":"error","code":"REMOTE_ASSISTANT_SYNC_FAILED"}\n',
+      status: 200,
+      error: 'Remote assistant synchronization failed',
+    },
+    { body: '{"type":"progress","data":{"syncId":"web-sync-1"}}\n', status: 200, error: 'ended without a result' },
+    { body: '{"type":"result",', status: 200, error: /JSON/ },
+  ])('rejects failed or interrupted synchronization ($status, $body)', async ({ body, status, error }) => {
+    const { hth } = await import('@/common/adapter/ipcBridge');
+    fetchMock.mockResolvedValue(new Response(body, { status }));
+
+    await expect(hth.syncAgentConfigs.invoke({ syncId: 'web-sync-1' })).rejects.toThrow(error);
+  });
+
+  it('generates a correlation ID for background synchronization without randomUUID', async () => {
+    const { hth } = await import('@/common/adapter/ipcBridge');
+    vi.stubGlobal('crypto', { getRandomValues: (bytes: Uint8Array) => bytes.fill(7) });
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ type: 'result', data: result }) + '\n'));
+
+    await expect(hth.syncAgentConfigs.invoke({ incremental: true, background: true })).resolves.toEqual(result);
+    const sent = JSON.parse(fetchMock.mock.calls[0][1]?.body as string);
+    expect(sent).toEqual({ syncId: expect.stringMatching(/^[a-f0-9]{36}$/), background: true });
+  });
+
+  it('keeps desktop synchronization and provider registration on native IPC', async () => {
+    const { hth } = await import('@/common/adapter/ipcBridge');
+    remoteReads.baseUrl = 'http://127.0.0.1:13400';
+    const handler = vi.fn();
+    hth.syncAgentConfigs.provider(handler);
+    const request = { syncId: 'desktop-sync-1', force: false, incremental: true };
+
+    await expect(hth.syncAgentConfigs.invoke(request)).resolves.toEqual(['/native/path']);
+    expect(nativeProviders.get('hth.sync-agent-configs')?.provider).toHaveBeenCalledWith(handler);
+    expect(nativeInvoke).toHaveBeenCalledWith(request);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 

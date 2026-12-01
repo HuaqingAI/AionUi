@@ -39,9 +39,15 @@ export const sortEntries = (entries: PickerEntry[]): PickerEntry[] =>
     return a.name.localeCompare(b.name);
   });
 
-/** POSIX parent directory, clamped at the filesystem root. */
+/** Parent directory using the server path's syntax, clamped at its volume/share root. */
 export const parentOf = (dir: string): string => {
   if (!dir || dir === '/') return '/';
+  const windowsRoot = /^[A-Za-z]:[\\/]/.exec(dir)?.[0] ?? /^[\\/]{2}[^\\/]+[\\/]+[^\\/]+(?=[\\/]|$)/.exec(dir)?.[0];
+  if (windowsRoot) {
+    const trimmed = dir.replace(/[\\/]+$/, '');
+    const idx = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+    return idx <= windowsRoot.length ? windowsRoot : trimmed.slice(0, idx);
+  }
   const trimmed = dir.replace(/\/+$/, '');
   const idx = trimmed.lastIndexOf('/');
   if (idx <= 0) return '/';

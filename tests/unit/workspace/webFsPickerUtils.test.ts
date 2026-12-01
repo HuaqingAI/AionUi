@@ -78,6 +78,10 @@ describe('parentOf', () => {
     ['', '/'],
     ['/data/easy-my/', '/data'],
     ['/data/easy-my///', '/data'],
+    ['/data/reports\\2026/file.txt', '/data/reports\\2026'],
+    ['/data/report\\draft', '/data'],
+    ['notes\\draft/sub', 'notes\\draft'],
+    ['notes\\draft.txt', '/'],
   ])('maps %s to %s', (input, expected) => {
     expect(parentOf(input)).toBe(expected);
   });
@@ -86,6 +90,43 @@ describe('parentOf', () => {
     let dir = '/a/b/c';
     for (let i = 0; i < 10; i++) dir = parentOf(dir);
     expect(dir).toBe('/');
+  });
+
+  it.each([
+    ['C:\\Users\\huaqi\\.bmad', 'C:\\Users\\huaqi'],
+    ['C:\\Users\\huaqi\\', 'C:\\Users'],
+    ['C:\\Users', 'C:\\'],
+    ['C:\\', 'C:\\'],
+    ['C:\\\\', 'C:\\'],
+    ['c:/Users/huaqi/.bmad', 'c:/Users/huaqi'],
+    ['c:/Users/', 'c:/'],
+    ['c:/', 'c:/'],
+    ['Z:/shared/project///', 'Z:/shared'],
+    ['C:/Users\\huaqi/.bmad\\', 'C:/Users\\huaqi'],
+    ['C:\\Users/huaqi\\.bmad/', 'C:\\Users/huaqi'],
+  ])('finds the Windows parent of %s without consulting the browser OS', (input, expected) => {
+    expect(parentOf(input)).toBe(expected);
+  });
+
+  it('walks a Windows user directory one level at a time and stays at the drive root', () => {
+    const parent = parentOf('C:\\Users\\huaqi\\.bmad');
+    const grandparent = parentOf(parent);
+    const root = parentOf(grandparent);
+
+    expect([parent, grandparent, root, parentOf(root)]).toEqual(['C:\\Users\\huaqi', 'C:\\Users', 'C:\\', 'C:\\']);
+  });
+
+  it.each([
+    ['\\\\server\\share\\folder\\child', '\\\\server\\share\\folder'],
+    ['\\\\server\\share\\folder', '\\\\server\\share'],
+    ['\\\\server\\share', '\\\\server\\share'],
+    ['\\\\server\\share\\', '\\\\server\\share'],
+    ['\\\\server\\share\\\\', '\\\\server\\share'],
+    ['\\\\server/share\\folder/file', '\\\\server/share\\folder'],
+    ['//server/share/folder/', '//server/share'],
+    ['//server/share', '//server/share'],
+  ])('keeps UNC parent navigation within the share for %s', (input, expected) => {
+    expect(parentOf(input)).toBe(expected);
   });
 });
 

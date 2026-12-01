@@ -1108,6 +1108,7 @@ export type I18nKey =
   | 'fileSelection.pleaseSelectFile'
   | 'fileSelection.selectDirectory'
   | 'fileSelection.selectFile'
+  | 'fileSelection.webFsPicker.computer'
   | 'fileSelection.webFsPicker.empty'
   | 'fileSelection.webFsPicker.go'
   | 'fileSelection.webFsPicker.loadFailed'

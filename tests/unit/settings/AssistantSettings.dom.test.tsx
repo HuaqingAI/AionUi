@@ -5,7 +5,7 @@
  */
 
 import React from 'react';
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ConfigProvider } from '@arco-design/web-react';
 import { MemoryRouter } from 'react-router-dom';
@@ -13,6 +13,7 @@ import AssistantSettings from '@/renderer/pages/settings/AssistantSettings';
 import EnabledAssistantsList from '@/renderer/pages/settings/AssistantSettings/home/EnabledAssistantsList';
 import MyAssistantsList from '@/renderer/pages/settings/AssistantSettings/home/MyAssistantsList';
 import type { AssistantListItem } from '@/renderer/pages/settings/AssistantSettings/types';
+import type { HTHSyncProgressEvent, HTHSyncResult } from '@/common/types/hth';
 import { SWRConfig } from 'swr';
 
 const useAssistantListMock = vi.fn();
@@ -20,6 +21,7 @@ const useAssistantEditorMock = vi.fn();
 const hthMocks = vi.hoisted(() => ({
   checkAgentUpdates: vi.fn(),
   syncAgentConfigs: vi.fn(),
+  progress: null as ((event: HTHSyncProgressEvent) => void) | null,
 }));
 
 vi.mock('@/common', async () => {
@@ -32,6 +34,14 @@ vi.mock('@/common', async () => {
         ...actual.ipcBridge.hth,
         checkAgentUpdates: { invoke: hthMocks.checkAgentUpdates },
         syncAgentConfigs: { invoke: hthMocks.syncAgentConfigs },
+        syncAgentConfigsProgress: {
+          on: (listener: (event: HTHSyncProgressEvent) => void) => {
+            hthMocks.progress = listener;
+            return () => {
+              hthMocks.progress = null;
+            };
+          },
+        },
       },
     },
   };
@@ -112,6 +122,7 @@ describe('AssistantSettings', () => {
   beforeEach(() => {
     hthMocks.checkAgentUpdates.mockReset().mockResolvedValue([]);
     hthMocks.syncAgentConfigs.mockReset();
+    hthMocks.progress = null;
     useAssistantListMock.mockReturnValue({
       assistants: [],
       activeAssistantId: 'assistant-1',
@@ -184,6 +195,10 @@ describe('AssistantSettings', () => {
     });
   });
 
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   const renderHome = () => {
     useAssistantEditorMock.mockReturnValue({ ...useAssistantEditorMock(), editVisible: false });
     useAssistantListMock.mockReturnValue({
@@ -239,7 +254,8 @@ describe('AssistantSettings', () => {
     warning.mockRestore();
   });
 
-  it('synchronizes changed assistants and clears their version badges after successful installation', async () => {
+  it('shows sync progress and clears version badges after installation without crypto.randomUUID', async () => {
+    vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
     hthMocks.checkAgentUpdates
       .mockResolvedValueOnce([
         { assistantId: 'hth-helper', localVersion: '1.0.0', remoteVersion: '1.0.1', updateAvailable: true },
@@ -247,40 +263,78 @@ describe('AssistantSettings', () => {
       .mockResolvedValue([
         { assistantId: 'hth-helper', localVersion: '1.0.1', remoteVersion: '1.0.1', updateAvailable: false },
       ]);
-    hthMocks.syncAgentConfigs.mockResolvedValue({
+    let finish!: (result: HTHSyncResult) => void;
+    hthMocks.syncAgentConfigs.mockReturnValue(
+      new Promise<HTHSyncResult>((resolve) => {
+        finish = resolve;
+      })
+    );
+    const result: HTHSyncResult = {
       success: true,
       imported: 0,
       skipped: 0,
       failed: 0,
       updated: 1,
       packages: [{ id: 'hth-helper', name: 'HTH Helper', version: '1.0.1', status: 'updated' }],
-    });
+    };
     renderHome();
     await screen.findByTestId('assistant-update-hth-helper');
 
     fireEvent.click(screen.getByRole('button', { name: 'settings.HTH.syncAssistants' }));
 
-    await waitFor(() => expect(screen.queryByTestId('assistant-update-hth-helper')).not.toBeInTheDocument());
+    const progressModal = screen.getByTestId('assistant-sync-progress-modal');
+    expect(progressModal).toBeVisible();
     expect(hthMocks.syncAgentConfigs).toHaveBeenCalledWith({
       incremental: true,
       force: false,
       syncId: expect.any(String),
     });
+    const { syncId } = hthMocks.syncAgentConfigs.mock.calls[0][0] as { syncId: string };
+    const progress: HTHSyncProgressEvent = {
+      syncId,
+      stage: 'syncing_assistants',
+      total: 2,
+      completed: 1,
+      synced: 1,
+      failed: 0,
+      currentAssistant: { id: 'hth-helper', name: 'HTH Helper' },
+    };
+    act(() => hthMocks.progress?.({ ...progress, syncId: 'another-sync' }));
+    expect(screen.getByTestId('assistant-sync-progress-current')).toHaveTextContent('Preparing synchronization');
+    act(() => hthMocks.progress?.(progress));
+    expect(screen.getByTestId('assistant-sync-progress-processed')).toHaveTextContent('Processed 1 / 2');
+    expect(screen.getByTestId('assistant-sync-progress-current')).toHaveTextContent('HTH Helper');
+
+    await act(async () => finish(result));
+
+    await waitFor(() => expect(progressModal).not.toBeVisible());
+    expect(screen.queryByTestId('assistant-update-hth-helper')).not.toBeInTheDocument();
     expect(useAssistantListMock().loadAssistants).toHaveBeenCalled();
   });
 
-  it('preserves version badges when synchronizing fails', async () => {
+  it('closes progress and preserves version badges when synchronization fails without crypto.randomUUID', async () => {
+    vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
     hthMocks.checkAgentUpdates.mockResolvedValue([
       { assistantId: 'hth-helper', localVersion: '1.0.0', remoteVersion: '1.0.1', updateAvailable: true },
     ]);
-    hthMocks.syncAgentConfigs.mockRejectedValue(new Error('Download failed'));
+    let fail!: (error: Error) => void;
+    hthMocks.syncAgentConfigs.mockReturnValue(
+      new Promise<HTHSyncResult>((_resolve, reject) => {
+        fail = reject;
+      })
+    );
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     renderHome();
     await screen.findByTestId('assistant-update-hth-helper');
 
     fireEvent.click(screen.getByRole('button', { name: 'settings.HTH.syncAssistants' }));
+    const progressModal = screen.getByTestId('assistant-sync-progress-modal');
+    expect(progressModal).toBeVisible();
+
+    await act(async () => fail(new Error('Download failed')));
 
     await waitFor(() => expect(error).toHaveBeenCalled());
+    await waitFor(() => expect(progressModal).not.toBeVisible());
     expect(screen.getByTestId('assistant-update-hth-helper')).toBeInTheDocument();
     error.mockRestore();
   });

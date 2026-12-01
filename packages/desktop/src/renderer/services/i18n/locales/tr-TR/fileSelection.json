@@ -10,6 +10,7 @@
     "selectedCount": "{{count}} seçildi",
     "up": "Yukarı",
     "go": "Git",
-    "empty": "Burada bir şey yok"
+    "empty": "Burada bir şey yok",
+    "computer": "Bu bilgisayar"
   }
 }

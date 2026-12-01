@@ -10,6 +10,7 @@
     "selectedCount": "已選擇 {{count}} 項",
     "up": "上級",
     "go": "前往",
-    "empty": "這裡空空如也"
+    "empty": "這裡空空如也",
+    "computer": "本機"
   }
 }

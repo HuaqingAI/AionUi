@@ -37,6 +37,7 @@ import './utils/ui/runtimePatches';
 
 // Browser adapter setup
 import '@/common/adapter/browser';
+import './components/workspace/registerWebFsPicker';
 
 // React and core dependencies
 import type { PropsWithChildren } from 'react';

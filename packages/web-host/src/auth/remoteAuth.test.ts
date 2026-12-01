@@ -10,6 +10,7 @@ import {
   type RemoteDesktopOperation,
   type RemoteIdentity,
   type PersistedRemoteSession,
+  type RemoteAuthControllerOptions,
 } from './index.js';
 
 const { randomIntMock } = vi.hoisted(() => ({ randomIntMock: vi.fn<(min: number, max: number) => number>() }));
@@ -32,14 +33,23 @@ class ResponseFixture extends EventEmitter {
   statusCode = 200;
   headers: Record<string, string | string[]> = {};
   body = '';
+  writableEnded = false;
 
   setHeader(name: string, value: string | string[]): this {
     this.headers[name.toLowerCase()] = value;
     return this;
   }
 
-  end(body: string): void {
-    this.body = body;
+  flushHeaders(): void {}
+
+  write(body: string): boolean {
+    this.body += body;
+    return true;
+  }
+
+  end(body = ''): void {
+    this.body += body;
+    this.writableEnded = true;
     this.emit('finish');
   }
 }
@@ -52,10 +62,16 @@ function request(
     csrf?: string;
     origin?: string | null;
     body?: unknown;
+    rawBody?: string;
     upgrade?: string;
   } = {}
 ): IncomingMessage {
-  const body = options.body === undefined ? [] : [JSON.stringify(options.body)];
+  const body =
+    options.rawBody !== undefined
+      ? [options.rawBody]
+      : options.body === undefined
+        ? []
+        : [JSON.stringify(options.body)];
   return Object.assign(Readable.from(body), {
     url: path,
     method: options.method ?? 'GET',
@@ -64,7 +80,7 @@ function request(
       ...(options.origin === null ? {} : { origin: options.origin ?? ORIGIN }),
       ...(options.cookies ? { cookie: options.cookies } : {}),
       ...(options.csrf ? { 'x-csrf-token': options.csrf } : {}),
-      ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...(options.body === undefined && options.rawBody === undefined ? {} : { 'content-type': 'application/json' }),
       ...(options.upgrade ? { upgrade: options.upgrade } : {}),
     },
     socket: new Socket(),
@@ -140,6 +156,7 @@ describe('remote browser authorization', () => {
   let getDesktopInfo: ReturnType<
     typeof vi.fn<(operation: RemoteDesktopOperation, query: URLSearchParams) => Promise<unknown>>
   >;
+  let syncAssistants: ReturnType<typeof vi.fn<NonNullable<RemoteAuthControllerOptions['syncAssistants']>>>;
 
   beforeEach(() => {
     randomIntMock.mockClear();
@@ -151,10 +168,12 @@ describe('remote browser authorization', () => {
     getIdentity = vi.fn(async () => identity);
     createBackendSession = vi.fn(async (user) => ({ identity: { ...user }, headers: { ...CORE_HEADERS } }));
     getDesktopInfo = vi.fn(async (operation) => ({ operation, available: true }));
+    syncAssistants = vi.fn(async () => ({ success: true, imported: 0, packages: [] }));
     controller = new RemoteAuthController({
       getIdentity,
       createBackendSession,
       getDesktopInfo,
+      syncAssistants,
     });
   });
 
@@ -641,7 +660,7 @@ describe('remote browser authorization', () => {
     await expect(controller.createPairingCode()).rejects.toThrow('signed-in desktop identity');
   });
 
-  it.each(['account', 'browser-mcp', 'quota-summary?refresh=true'])(
+  it.each(['account', 'browser-mcp', 'quota-summary?refresh=true', 'filesystem-roots'])(
     'rejects the %s desktop read before pairing without invoking the desktop callback',
     async (operation) => {
       const res = await handle(controller, request(`/api/remote/${operation}`));
@@ -682,6 +701,8 @@ describe('remote browser authorization', () => {
     'model-pricing',
     'environment-status',
     'quota-summary',
+    'assistant-updates',
+    'filesystem-roots',
   ] as const)('serves the approved %s desktop read to a paired browser', async (operation) => {
     const paired = await pair(controller);
     const res = await handle(
@@ -719,12 +740,224 @@ describe('remote browser authorization', () => {
     ]);
   });
 
+  it.each(['GET', 'HEAD', 'DELETE'])('does not synchronize assistants through %s', async (method) => {
+    const paired = await pair(controller);
+    const res = await handle(controller, request('/api/remote/assistant-sync', { method, cookies: paired.cookies }));
+
+    expect([res.statusCode, res.headers.allow]).toEqual([405, 'POST']);
+    expect(syncAssistants).not.toHaveBeenCalled();
+  });
+
+  it.each(['unpaired', 'missing CSRF', 'incorrect CSRF', 'cross-origin', 'missing Origin'] as const)(
+    'rejects assistant synchronization with %s before running the service',
+    async (condition) => {
+      const paired = await pair(controller);
+      const res = await handle(
+        controller,
+        request('/api/remote/assistant-sync', {
+          method: 'POST',
+          cookies: condition === 'unpaired' ? undefined : paired.cookies,
+          csrf:
+            condition === 'missing CSRF' ? undefined : condition === 'incorrect CSRF' ? 'x'.repeat(43) : paired.csrf,
+          origin:
+            condition === 'cross-origin' ? 'http://attacker.example' : condition === 'missing Origin' ? null : ORIGIN,
+          body: { syncId: 'sync-1' },
+        })
+      );
+
+      expect(res.statusCode).toBe(condition === 'unpaired' ? 401 : 403);
+      expect(syncAssistants).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    null,
+    [],
+    {},
+    { syncId: '' },
+    { syncId: 'x'.repeat(65) },
+    { syncId: 'sync/other' },
+    { syncId: 'sync-1', background: 'true' },
+    { syncId: 'sync-1', force: true },
+    { syncId: 'sync-1', incremental: true },
+    { syncId: 'sync-1', token: 'credential' },
+  ])('rejects an invalid assistant synchronization body %j', async (body) => {
+    const paired = await pair(controller);
+    const res = await handle(
+      controller,
+      request('/api/remote/assistant-sync', { method: 'POST', cookies: paired.cookies, csrf: paired.csrf, body })
+    );
+
+    expect([res.statusCode, JSON.parse(res.body).code]).toEqual([400, 'INVALID_REQUEST']);
+    expect(syncAssistants).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: 'invalid JSON', rawBody: '{', contentType: 'application/json', status: 400 },
+    {
+      name: 'oversized input',
+      rawBody: JSON.stringify({ syncId: 'x'.repeat(1024) }),
+      contentType: 'application/json',
+      status: 413,
+    },
+    { name: 'incorrect content type', rawBody: '{}', contentType: 'text/plain', status: 415 },
+  ])('rejects assistant synchronization with $name', async ({ rawBody, contentType, status }) => {
+    const paired = await pair(controller);
+    const req = request('/api/remote/assistant-sync', {
+      method: 'POST',
+      cookies: paired.cookies,
+      csrf: paired.csrf,
+      rawBody,
+    });
+    req.headers['content-type'] = contentType;
+    const res = await handle(controller, req);
+
+    expect(res.statusCode).toBe(status);
+    expect(syncAssistants).not.toHaveBeenCalled();
+  });
+
+  it('times out an incomplete assistant synchronization body before running the service', async () => {
+    const paired = await pair(controller);
+    const template = request('/api/remote/assistant-sync', {
+      method: 'POST',
+      cookies: paired.cookies,
+      csrf: paired.csrf,
+      body: {},
+    });
+    const req = Object.assign(new Readable({ read() {} }), {
+      url: template.url,
+      method: template.method,
+      headers: template.headers,
+      socket: template.socket,
+    }) as unknown as IncomingMessage;
+    const pending = handle(controller, req);
+    await vi.waitFor(() => expect(req.listenerCount('data')).toBe(1));
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect((await pending).statusCode).toBe(408);
+    expect(syncAssistants).not.toHaveBeenCalled();
+  });
+
+  it('rechecks the active account after reading the synchronization body', async () => {
+    const paired = await pair(controller);
+    const template = request('/api/remote/assistant-sync', {
+      method: 'POST',
+      cookies: paired.cookies,
+      csrf: paired.csrf,
+      body: {},
+    });
+    const req = Object.assign(new Readable({ read() {} }), {
+      url: template.url,
+      method: template.method,
+      headers: template.headers,
+      socket: template.socket,
+    }) as unknown as IncomingMessage;
+    const pending = handle(controller, req);
+    await vi.waitFor(() => expect(req.listenerCount('data')).toBe(1));
+    identity = { id: 'account-b', username: 'Bob' };
+    req.push(JSON.stringify({ syncId: 'sync-1' }));
+    req.push(null);
+
+    expect((await pending).statusCode).toBe(401);
+    expect(syncAssistants).not.toHaveBeenCalled();
+  });
+
+  it('streams assistant progress before the final synchronization result', async () => {
+    const paired = await pair(controller);
+    const completion = deferred<unknown>();
+    syncAssistants.mockReturnValueOnce(completion.promise);
+    const req = request('/api/remote/assistant-sync', {
+      method: 'POST',
+      cookies: paired.cookies,
+      csrf: paired.csrf,
+      body: { syncId: 'sync-1', background: false },
+    });
+    const res = new ResponseFixture();
+    const pending = controller.handleRequest(req, res as unknown as ServerResponse);
+    await vi.waitFor(() => expect(syncAssistants).toHaveBeenCalledOnce());
+    const progress = {
+      syncId: 'sync-1',
+      stage: 'syncing_assistants',
+      completed: 1,
+      currentAssistant: { name: '测试助手' },
+    };
+    syncAssistants.mock.calls[0][1](progress);
+    await vi.waitFor(() => expect(res.body).toContain('测试助手'));
+    expect(res.writableEnded).toBe(false);
+    const result = { success: true, imported: 1, packages: [] };
+    completion.resolve(result);
+    await pending;
+
+    expect(
+      res.body
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+    ).toEqual([
+      { type: 'progress', data: progress },
+      { type: 'result', data: result },
+    ]);
+    expect(res.headers).toMatchObject({ 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' });
+    expect(syncAssistants.mock.calls[0][0]).toEqual({ syncId: 'sync-1', background: false });
+  });
+
+  it('returns a safe stream error when synchronization fails without leaking its exception', async () => {
+    const paired = await pair(controller);
+    syncAssistants.mockRejectedValueOnce(new Error('Bearer secret-sync-service-credential'));
+    const res = await handle(
+      controller,
+      request('/api/remote/assistant-sync', {
+        method: 'POST',
+        cookies: paired.cookies,
+        csrf: paired.csrf,
+        body: { syncId: 'sync-1' },
+      })
+    );
+
+    expect(res.body).toBe(`${JSON.stringify({ type: 'error', code: 'REMOTE_ASSISTANT_SYNC_FAILED' })}\n`);
+    expect(JSON.stringify([res.headers, res.body, vi.mocked(console.warn).mock.calls])).not.toContain(
+      'secret-sync-service-credential'
+    );
+  });
+
+  it.each(['account change', 'browser logout', 'gateway stop', 'session expiry'] as const)(
+    'stops streaming progress and results after %s',
+    async (change) => {
+      const paired = await pair(controller);
+      const completion = deferred<unknown>();
+      syncAssistants.mockReturnValueOnce(completion.promise);
+      const req = request('/api/remote/assistant-sync', {
+        method: 'POST',
+        cookies: paired.cookies,
+        csrf: paired.csrf,
+        body: { syncId: 'sync-1' },
+      });
+      const res = new ResponseFixture();
+      const pending = controller.handleRequest(req, res as unknown as ServerResponse);
+      await vi.waitFor(() => expect(syncAssistants).toHaveBeenCalledOnce());
+      if (change === 'account change') identity = { id: 'account-b', username: 'Bob' };
+      else if (change === 'browser logout')
+        await handle(controller, request('/logout', { method: 'POST', cookies: paired.cookies, csrf: paired.csrf }));
+      else if (change === 'gateway stop') await controller.stop();
+      else vi.setSystemTime(new Date('2027-03-01T00:00:00Z'));
+      syncAssistants.mock.calls[0][1]({ syncId: 'sync-1', privateData: 'revoked-account-progress' });
+      completion.resolve({ privateData: 'revoked-account-result' });
+      await pending;
+
+      expect(req.socket.destroyed).toBe(true);
+      expect(res.body).toBe('');
+    }
+  );
+
   it.each([
     { path: '/api/remote/unknown-provider', method: 'GET', status: 404, code: 'REMOTE_OPERATION_NOT_FOUND' },
     { path: '/api/remote/account', method: 'POST', status: 405, code: 'METHOD_NOT_ALLOWED' },
     { path: '/api/remote/account', method: 'DELETE', status: 405, code: 'METHOD_NOT_ALLOWED' },
     { path: '/api/remote/browser-mcp', method: 'POST', status: 405, code: 'METHOD_NOT_ALLOWED' },
     { path: '/api/remote/browser-mcp', method: 'DELETE', status: 405, code: 'METHOD_NOT_ALLOWED' },
+    { path: '/api/remote/filesystem-roots', method: 'POST', status: 405, code: 'METHOD_NOT_ALLOWED' },
+    { path: '/api/remote/filesystem-roots', method: 'DELETE', status: 405, code: 'METHOD_NOT_ALLOWED' },
   ])('rejects $method $path without dispatching a desktop operation', async ({ path, method, status, code }) => {
     const paired = await pair(controller);
     const res = await handle(controller, request(path, { method, cookies: paired.cookies, csrf: paired.csrf }));
@@ -734,7 +967,7 @@ describe('remote browser authorization', () => {
     expect(getDesktopInfo).not.toHaveBeenCalled();
   });
 
-  it.each(['account', 'browser-mcp'])(
+  it.each(['account', 'browser-mcp', 'filesystem-roots'])(
     'rejects cross-origin %s reads even with a valid browser session',
     async (operation) => {
       const paired = await pair(controller);
@@ -765,7 +998,7 @@ describe('remote browser authorization', () => {
     expect(getDesktopInfo).toHaveBeenCalledOnce();
   });
 
-  it.each(['account', 'browser-mcp'])(
+  it.each(['account', 'browser-mcp', 'filesystem-roots'])(
     'does not release %s data if the account changes during the read',
     async (operation) => {
       const paired = await pair(controller);

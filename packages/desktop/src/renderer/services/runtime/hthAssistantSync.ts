@@ -6,6 +6,7 @@
 
 import { ipcBridge } from '@/common';
 import type { HTHAuthStatus, HTHSyncProgressEvent, HTHSyncResult } from '@/common/types/hth';
+import { uuid } from '@/common/utils/utils';
 import { mutate } from 'swr';
 
 const startupScopes = new Set<string>();
@@ -39,7 +40,7 @@ export function syncHTHAssistantsAfterLogin(status: HTHAuthStatus): Promise<HTHS
   if (loginSync?.key === key) return loginSync.promise;
 
   startupScopes.add(scope);
-  const syncId = crypto.randomUUID();
+  const syncId = uuid(36);
   loginProgress = { syncId, stage: 'preparing', total: 0, completed: 0, synced: 0, failed: 0 };
   listeners.forEach((listener) => listener());
   const unsubscribe = ipcBridge.hth.syncAgentConfigsProgress.on((event) => {

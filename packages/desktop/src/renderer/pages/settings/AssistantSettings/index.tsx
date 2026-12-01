@@ -20,6 +20,7 @@
 import { Message } from '@arco-design/web-react';
 import { ipcBridge } from '@/common';
 import { isHTHUnauthorizedSyncResult, type HTHSyncProgressEvent, type HTHSyncResult } from '@/common/types/hth';
+import { uuid } from '@/common/utils/utils';
 import { useAssistantEditor, useAssistantList } from '@/renderer/hooks/assistant';
 import { useManagedAgentRuntimeCatalog } from '@/renderer/hooks/agent/useManagedAgents';
 import { buildAssistantEditorBackends, filterCreateAssistantBackends, resolveAvatarImageSrc } from './assistantUtils';
@@ -143,7 +144,7 @@ const AssistantSettings: React.FC = () => {
   }, []);
 
   const handleSyncFromHTH = useCallback(async () => {
-    const syncId = crypto.randomUUID();
+    const syncId = uuid(36);
     activeSyncIdRef.current = syncId;
     setSyncProgress(INITIAL_HTH_SYNC_PROGRESS);
     setSyncingFromHTH(true);

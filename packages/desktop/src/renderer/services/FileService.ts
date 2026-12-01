@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { getBaseUrl } from '@/common/adapter/httpBridge';
+import { getBaseUrl, getRemoteCsrfToken } from '@/common/adapter/httpBridge';
 import { trackUpload, type UploadSource } from '@/renderer/hooks/file/useUploadState';
 
 /** Sentinel error message used when an upload is cancelled by the caller. */
@@ -47,7 +47,12 @@ export async function uploadFileViaHttp(
 
   return new Promise<string>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', `${getBaseUrl()}/api/fs/upload`);
+    const baseUrl = getBaseUrl();
+    xhr.open('POST', `${baseUrl}/api/fs/upload`);
+    if (baseUrl === '') {
+      const csrfToken = getRemoteCsrfToken();
+      if (csrfToken) xhr.setRequestHeader('x-csrf-token', csrfToken);
+    }
 
     // Wire AbortSignal → xhr.abort. Closing the XHR tears down the underlying
     // socket; the backend (axum/multer) treats the truncated multipart body as
@@ -337,16 +342,12 @@ class FileServiceClass {
           signal: controller.signal,
         });
       } catch (error) {
-        // Re-throw size errors so caller can show user-facing toast
-        if (error instanceof Error && error.message === 'FILE_TOO_LARGE') {
-          throw error;
-        }
         if (error instanceof Error && error.message === UPLOAD_ABORTED_ERROR) {
           // User-initiated abort: drop this file silently (the UI already reflects it).
           continue;
         }
         console.error('Failed to upload file:', error);
-        continue;
+        throw error;
       } finally {
         tracker.finish();
       }

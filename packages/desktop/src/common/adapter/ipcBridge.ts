@@ -17,6 +17,7 @@ import type { AcpSlashCommandApiItem } from '@/common/chat/slash/types';
 import { BUILTIN_BROWSER_MCP_NAME } from '@/common/config/constants';
 import type { BrowserOpenFailure, BrowserOpenRequest, BrowserWebContentsReport } from '../types/platform/browser';
 import { bridge } from '@/common/platform/bridge';
+import { uuid } from '@/common/utils/utils';
 import { buildListTasksPath } from './teamTaskPath';
 import type { OpenDialogOptions } from 'electron';
 import type {
@@ -135,6 +136,7 @@ import {
 } from './apiModelMapper';
 import {
   getBaseUrl,
+  getRemoteCsrfToken,
   httpDelete,
   httpGet,
   httpPatch,
@@ -894,8 +896,12 @@ export const application = {
 };
 
 // ---------------------------------------------------------------------------
-// hth desktop integration - Electron-local auth and package sync
+// hth desktop integration and approved paired-browser operations
 // ---------------------------------------------------------------------------
+
+const nativeAssistantSync = bridge.buildProvider<HTHSyncResult, HTHSyncAgentConfigsRequest>('hth.sync-agent-configs');
+const nativeAssistantSyncProgress = bridge.buildEmitter<HTHSyncProgressEvent>('hth.sync-agent-configs.progress');
+const remoteAssistantSyncListeners = new Set<(event: HTHSyncProgressEvent) => void>();
 
 export const hth = {
   notifications: {
@@ -917,8 +923,58 @@ export const hth = {
   openDefaultBrowserSettings: bridge.buildProvider<boolean, void>('hth.open-default-browser-settings'),
   exchangeLoginCode: bridge.buildProvider<HTHAuthStatus, HTHExchangeLoginCodeRequest>('hth.exchange-login-code'),
   logout: bridge.buildProvider<HTHAuthStatus, void>('hth.logout'),
-  syncAgentConfigs: bridge.buildProvider<HTHSyncResult, HTHSyncAgentConfigsRequest>('hth.sync-agent-configs'),
-  checkAgentUpdates: bridge.buildProvider<HTHAssistantUpdate[], void>('hth.check-agent-updates'),
+  syncAgentConfigs: {
+    ...nativeAssistantSync,
+    async invoke(request: HTHSyncAgentConfigsRequest): Promise<HTHSyncResult> {
+      if (getBaseUrl() !== '') return nativeAssistantSync.invoke(request);
+
+      const syncId = request.syncId ?? uuid(36);
+      const csrf = getRemoteCsrfToken();
+      const response = await fetch('/api/remote/assistant-sync', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', ...(csrf ? { 'x-csrf-token': csrf } : {}) },
+        body: JSON.stringify({ syncId, background: request.background === true }),
+      });
+      if (!response.ok || !response.body) {
+        throw new Error(`Remote assistant synchronization failed (${response.status})`);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      try {
+        while (true) {
+          // Stream chunks must be decoded in arrival order.
+          // eslint-disable-next-line no-await-in-loop
+          const { done, value } = await reader.read();
+          buffer += decoder.decode(value, { stream: !done });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() ?? '';
+          if (done && buffer.trim()) lines.push(buffer);
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            const event = JSON.parse(line) as { type: string; data?: unknown };
+            if (event?.type === 'result' && event.data) return event.data as HTHSyncResult;
+            if (event?.type === 'error') throw new Error('Remote assistant synchronization failed');
+            if (event?.type === 'progress' && event.data) {
+              const progress = event.data as HTHSyncProgressEvent;
+              if (progress.syncId === syncId) {
+                for (const listener of remoteAssistantSyncListeners) listener(progress);
+              }
+            }
+          }
+          if (done) throw new Error('Remote assistant synchronization ended without a result');
+        }
+      } finally {
+        await reader.cancel().catch((): void => undefined);
+        reader.releaseLock();
+      }
+    },
+  },
+  checkAgentUpdates: desktopReadableProvider<HTHAssistantUpdate[]>(
+    'hth.check-agent-updates',
+    '/api/remote/assistant-updates'
+  ),
   initialModelCatalog: desktopReadableProvider<HTHInitialModelCatalog | null>(
     'hth.initial-model-catalog',
     '/api/remote/model-catalog'
@@ -927,7 +983,14 @@ export const hth = {
     'hth.runtime-model-choices',
     (params) => `/api/remote/runtime-model-choices?assistant_id=${encodeURIComponent(params.assistant_id)}`
   ),
-  syncAgentConfigsProgress: bridge.buildEmitter<HTHSyncProgressEvent>('hth.sync-agent-configs.progress'),
+  syncAgentConfigsProgress: {
+    ...nativeAssistantSyncProgress,
+    on(listener: (event: HTHSyncProgressEvent) => void): () => void {
+      if (getBaseUrl() !== '') return nativeAssistantSyncProgress.on(listener);
+      remoteAssistantSyncListeners.add(listener);
+      return () => remoteAssistantSyncListeners.delete(listener);
+    },
+  },
   injectProjectConfig: bridge.buildProvider<HTHInjectProjectConfigResult, HTHInjectProjectConfigRequest>(
     'hth.inject-project-config'
   ),
@@ -1062,6 +1125,7 @@ function fromBackendFileMetadata(raw: RawFileMetadata): IFileMetadata {
 }
 
 export const fs = {
+  getRoots: httpGet<{ platform: string; paths: string[] }, void>('/api/remote/filesystem-roots'),
   getFilesByDir: httpPost<Array<IDirOrFile>, { dir: string; root: string }>('/api/fs/dir'),
   // Reveal a project-scoped entry in the OS file manager (Finder/Explorer).
   // The backend resolves the pe-ref to an absolute path (resolve_reference) and

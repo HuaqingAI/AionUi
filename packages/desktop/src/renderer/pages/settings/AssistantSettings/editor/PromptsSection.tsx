@@ -73,21 +73,12 @@ const PromptsSection: React.FC<PromptsSectionProps> = ({
       {showPromptPanel ? (
         <div className='space-y-6px rounded-12px border border-border-2 bg-fill-1 px-12px py-6px'>
           {recommendedPromptItems.length > 0 ? (
-            <div className='space-y-4px'>
+            <div className='space-y-8px'>
               {recommendedPromptItems.map((prompt, index) => {
                 const isEditingPrompt = editingPromptIndex === index;
                 return (
-                  <div
-                    key={`${prompt}-${index}`}
-                    className={isEditingPrompt ? 'flex items-start gap-10px' : 'flex items-center gap-10px'}
-                  >
-                    <div
-                      className={
-                        isEditingPrompt
-                          ? 'w-24px pt-9px text-end text-12px font-500 leading-18px text-t-quaternary'
-                          : 'flex h-36px w-24px items-center justify-end text-end text-12px font-500 leading-18px text-t-quaternary'
-                      }
-                    >
+                  <div key={`${prompt}-${index}`} className='flex items-start gap-10px'>
+                    <div className='w-24px shrink-0 pt-9px text-end text-12px font-500 leading-18px text-t-quaternary'>
                       {index + 1}.
                     </div>
                     <div className='min-w-0 flex-1'>
@@ -98,7 +89,7 @@ const PromptsSection: React.FC<PromptsSectionProps> = ({
                             onChange={(value) => setEditingPromptDraft(value)}
                             data-testid={`input-assistant-recommended-prompt-${index}`}
                           />
-                          <div className='flex items-center gap-8px'>
+                          <div className='flex flex-wrap items-center gap-8px'>
                             <Button size='small' type='primary' className='!rounded-full' onClick={onSavePromptEdit}>
                               {t('common.save', { defaultValue: 'Save' })}
                             </Button>
@@ -116,12 +107,12 @@ const PromptsSection: React.FC<PromptsSectionProps> = ({
                           </div>
                         </div>
                       ) : (
-                        <div className='flex items-center gap-12px'>
-                          <div className='flex h-36px flex-1 items-center px-4px text-13px font-500 leading-18px text-t-primary'>
+                        <div className='flex min-w-0 flex-col gap-4px md:flex-row md:items-start md:gap-12px'>
+                          <div className='box-border min-h-36px min-w-0 flex-1 break-words px-4px py-8px text-13px font-500 leading-20px text-t-primary [overflow-wrap:anywhere]'>
                             {prompt}
                           </div>
                           {isPromptEditable ? (
-                            <div className='flex flex-shrink-0 items-center gap-8px'>
+                            <div className='flex shrink-0 items-center justify-end gap-8px md:py-4px'>
                               <Button
                                 size='small'
                                 type='secondary'
@@ -150,8 +141,9 @@ const PromptsSection: React.FC<PromptsSectionProps> = ({
           ) : null}
 
           {addingPrompt && isPromptEditable ? (
-            <div className='flex items-center gap-8px rounded-10px bg-base p-4px'>
+            <div className='flex min-w-0 flex-col gap-8px rounded-10px bg-base p-4px md:flex-row md:items-center'>
               <Input
+                className='min-w-0 flex-1'
                 value={newPromptDraft}
                 onChange={(value) => setNewPromptDraft(value)}
                 placeholder={t('settings.assistantRecommendedPromptsPlaceholder', {
@@ -159,20 +151,22 @@ const PromptsSection: React.FC<PromptsSectionProps> = ({
                 })}
                 data-testid='input-assistant-recommended-prompt-new'
               />
-              <Button size='small' type='primary' className='!rounded-full' onClick={onAddPrompt}>
-                {t('common.add', { defaultValue: 'Add' })}
-              </Button>
-              <Button
-                size='small'
-                type='secondary'
-                className='!rounded-full'
-                onClick={() => {
-                  setAddingPrompt(false);
-                  setNewPromptDraft('');
-                }}
-              >
-                {t('common.cancel', { defaultValue: 'Cancel' })}
-              </Button>
+              <div className='flex shrink-0 flex-wrap items-center justify-end gap-8px'>
+                <Button size='small' type='primary' className='!rounded-full' onClick={onAddPrompt}>
+                  {t('common.add', { defaultValue: 'Add' })}
+                </Button>
+                <Button
+                  size='small'
+                  type='secondary'
+                  className='!rounded-full'
+                  onClick={() => {
+                    setAddingPrompt(false);
+                    setNewPromptDraft('');
+                  }}
+                >
+                  {t('common.cancel', { defaultValue: 'Cancel' })}
+                </Button>
+              </div>
             </div>
           ) : null}
         </div>

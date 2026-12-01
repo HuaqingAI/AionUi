@@ -48,6 +48,7 @@ export const WebFsPicker: React.FC<PickerProps> = ({ options, onDone }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>('');
   const settledRef = useRef(false);
+  const loadIdRef = useRef(0);
 
   const settle = useCallback(
     (paths: string[] | undefined) => {
@@ -62,25 +63,41 @@ export const WebFsPicker: React.FC<PickerProps> = ({ options, onDone }) => {
 
   const load = useCallback(
     async (dir: string) => {
+      const loadId = ++loadIdRef.current;
       setLoading(true);
       setError('');
+      setSelected([]);
       try {
-        const raw = (await ipcBridge.fs.getFilesByDir.invoke({ dir, root: dir })) as unknown;
-        const list = Array.isArray(raw) ? raw.map(normalizeEntry).filter((e): e is Entry => e !== null) : [];
+        let targetDir = dir;
+        let list: Entry[] | undefined;
+        if (!dir || dir === '/') {
+          const roots = await ipcBridge.fs.getRoots.invoke();
+          if (roots.platform === 'win32') {
+            targetDir = '';
+            list = roots.paths.map((root) => ({ name: root, fullPath: root, isDir: true }));
+          } else {
+            targetDir = '/';
+          }
+        }
+        if (!list) {
+          const raw = (await ipcBridge.fs.getFilesByDir.invoke({ dir: targetDir, root: targetDir })) as unknown;
+          list = Array.isArray(raw) ? raw.map(normalizeEntry).filter((e): e is Entry => e !== null) : [];
+        }
+        if (loadId !== loadIdRef.current) return;
         setEntries(sortEntries(list));
-        setCurrentDir(dir);
-        setPathDraft(dir);
-        setSelected([]);
+        setCurrentDir(targetDir);
+        setPathDraft(targetDir);
         try {
-          localStorage.setItem(LAST_DIR_KEY, dir);
+          localStorage.setItem(LAST_DIR_KEY, targetDir || '/');
         } catch {
           /* storage unavailable — non-fatal */
         }
       } catch {
+        if (loadId !== loadIdRef.current) return;
         setError(t('fileSelection.webFsPicker.loadFailed', { defaultValue: 'Cannot open this directory' }));
         setEntries([]);
       } finally {
-        setLoading(false);
+        if (loadId === loadIdRef.current) setLoading(false);
       }
     },
     [t]
@@ -131,7 +148,9 @@ export const WebFsPicker: React.FC<PickerProps> = ({ options, onDone }) => {
     [allowMultiple]
   );
 
-  const confirmDisabled = fileMode && selected.length === 0 && !wantsDirectory;
+  const confirmDisabled =
+    loading || Boolean(error) || !currentDir || (fileMode && selected.length === 0 && !wantsDirectory);
+  const locationLabel = currentDir || t('fileSelection.webFsPicker.computer', { defaultValue: 'This PC' });
 
   const handleConfirm = useCallback(() => {
     if (fileMode && selected.length > 0) {
@@ -157,14 +176,14 @@ export const WebFsPicker: React.FC<PickerProps> = ({ options, onDone }) => {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
           <span
             style={{ fontSize: 12, color: 'var(--color-text-3)', overflow: 'hidden', textOverflow: 'ellipsis' }}
-            title={fileMode && selected.length > 0 ? selected.join('\n') : currentDir}
+            title={fileMode && selected.length > 0 ? selected.join('\n') : locationLabel}
           >
             {fileMode && selected.length > 0
               ? t('fileSelection.webFsPicker.selectedCount', {
                   defaultValue: '{{count}} selected',
                   count: selected.length,
                 })
-              : currentDir}
+              : locationLabel}
           </span>
           <span style={{ flexShrink: 0 }}>
             <Button onClick={() => settle(undefined)} style={{ marginInlineEnd: 8 }}>
@@ -178,16 +197,22 @@ export const WebFsPicker: React.FC<PickerProps> = ({ options, onDone }) => {
       }
     >
       <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-        <Button onClick={() => void load(parentOf(currentDir))} disabled={loading || currentDir === '/'}>
+        <Button
+          onClick={() => {
+            const parent = parentOf(currentDir);
+            void load(parent === currentDir ? '' : parent);
+          }}
+          disabled={loading || !currentDir || currentDir === '/'}
+        >
           {t('fileSelection.webFsPicker.up', { defaultValue: 'Up' })}
         </Button>
         <Input
           value={pathDraft}
           onChange={setPathDraft}
-          onPressEnter={() => void load(pathDraft.trim() || '/')}
-          placeholder='/path/to/folder'
+          onPressEnter={() => void load(pathDraft.trim())}
+          placeholder={currentDir ? '/path/to/folder' : locationLabel}
         />
-        <Button onClick={() => void load(pathDraft.trim() || '/')} disabled={loading}>
+        <Button onClick={() => void load(pathDraft.trim())} disabled={loading}>
           {t('fileSelection.webFsPicker.go', { defaultValue: 'Go' })}
         </Button>
       </div>

@@ -22,12 +22,20 @@ export type RemoteDesktopOperation =
   | 'runtime-model-choices'
   | 'model-pricing'
   | 'environment-status'
-  | 'quota-summary';
+  | 'quota-summary'
+  | 'assistant-updates'
+  | 'filesystem-roots';
+
+export type RemoteAssistantSyncRequest = { syncId: string; background?: boolean };
 
 export type RemoteAuthControllerOptions = {
   getIdentity: () => Promise<RemoteIdentity | null>;
   createBackendSession: (identity: RemoteIdentity) => Promise<RemoteBackendSession>;
   getDesktopInfo?: (operation: RemoteDesktopOperation, query: URLSearchParams) => Promise<unknown>;
+  syncAssistants?: (
+    request: RemoteAssistantSyncRequest,
+    reportProgress: (progress: unknown) => void
+  ) => Promise<unknown>;
   sessionStore?: {
     load: () => Promise<PersistedRemoteSession[]>;
     save: (sessions: PersistedRemoteSession[]) => Promise<void>;
@@ -59,7 +67,7 @@ const MAX_SESSIONS = 32;
 const MAX_PENDING_CSRF = 256;
 const MAX_PAIRING_FAILURES = 5;
 const PAIRING_RATE_WINDOW_MS = 60 * 1000;
-const MAX_PAIRING_BODY_BYTES = 1024;
+const MAX_REMOTE_BODY_BYTES = 1024;
 const MAX_DESKTOP_QUERY_BYTES = 8192;
 const DESKTOP_OPERATIONS = new Set<RemoteDesktopOperation>([
   'account',
@@ -69,6 +77,8 @@ const DESKTOP_OPERATIONS = new Set<RemoteDesktopOperation>([
   'model-pricing',
   'environment-status',
   'quota-summary',
+  'assistant-updates',
+  'filesystem-roots',
 ]);
 
 function sessionExpiresAt(createdAt: number): number {
@@ -93,6 +103,11 @@ function persistedSession(session: RemoteSession): PersistedRemoteSession {
 }
 
 class RemoteSessionInactiveError extends Error {}
+class RemoteRequestBodyError extends Error {
+  constructor(readonly status: number) {
+    super('Invalid remote request body');
+  }
+}
 
 /**
  * Keeps remote browser credentials separate from desktop/Core credentials.
@@ -286,6 +301,10 @@ export class RemoteAuthController {
     const path = this.requestPath(req);
     if (!path) {
       this.respond(res, 400, { success: false, code: 'INVALID_REQUEST' });
+      return true;
+    }
+    if (path === '/api/remote/assistant-sync') {
+      await this.syncAssistants(req, res);
       return true;
     }
     if (path === '/api/remote' || path.startsWith('/api/remote/')) {
@@ -526,6 +545,135 @@ export class RemoteAuthController {
     this.respond(res, 200, { success: true, data });
   }
 
+  private async syncAssistants(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (this.stopped) {
+      this.respond(res, 503, { success: false, code: 'REMOTE_WEBUI_STOPPED' });
+      return;
+    }
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST');
+      this.respond(res, 405, { success: false, code: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    const identity = await this.refreshIdentity();
+    const session = this.findSession(req, identity);
+    if (!session) {
+      this.respond(res, 401, { success: false, code: 'REMOTE_AUTH_REQUIRED' });
+      return;
+    }
+    if (!this.hasSameOrigin(req) || !this.hasSessionCsrf(req, session)) {
+      this.respond(res, 403, { success: false, code: 'CSRF_INVALID' });
+      return;
+    }
+    if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+      this.respond(res, 415, { success: false, code: 'JSON_REQUIRED' });
+      return;
+    }
+    if (!this.options.syncAssistants) {
+      this.respond(res, 503, { success: false, code: 'REMOTE_ASSISTANT_SYNC_UNAVAILABLE' });
+      return;
+    }
+    const version = this.identityVersion;
+    let input: unknown;
+    try {
+      input = await this.readJsonBody(req);
+    } catch (error) {
+      this.respond(res, error instanceof RemoteRequestBodyError ? error.status : 400, {
+        success: false,
+        code: 'INVALID_REQUEST',
+      });
+      return;
+    }
+    if (
+      !input ||
+      typeof input !== 'object' ||
+      Array.isArray(input) ||
+      !('syncId' in input) ||
+      typeof input.syncId !== 'string' ||
+      !/^[A-Za-z0-9_-]{1,64}$/.test(input.syncId) ||
+      ('background' in input && typeof input.background !== 'boolean') ||
+      Object.keys(input).some((key) => key !== 'syncId' && key !== 'background')
+    ) {
+      this.respond(res, 400, { success: false, code: 'INVALID_REQUEST' });
+      return;
+    }
+    const request: RemoteAssistantSyncRequest = { syncId: input.syncId };
+    if ('background' in input) request.background = input.background as boolean;
+    const currentIdentity = await this.refreshIdentity();
+    if (
+      this.identityVersion !== version ||
+      this.sessionsById.get(session.id) !== session ||
+      this.findSession(req, currentIdentity) !== session
+    ) {
+      this.respond(res, 401, { success: false, code: 'REMOTE_AUTH_REQUIRED' });
+      return;
+    }
+
+    this.trackSocket(session.id, req.socket);
+    if (req.socket.destroyed) return;
+    let closed = false;
+    const onClose = (): void => {
+      closed = true;
+    };
+    res.once('close', onClose);
+    const isCurrentSession = (): boolean =>
+      !closed &&
+      !req.socket.destroyed &&
+      !res.destroyed &&
+      !res.writableEnded &&
+      !this.stopped &&
+      !this.storeFailed &&
+      !this.revoking &&
+      this.identityVersion === version &&
+      this.sessionsById.get(session.id) === session &&
+      !this.isExpired(session);
+    const isActive = async (): Promise<boolean> => {
+      if (!isCurrentSession()) {
+        req.socket.destroy();
+        return false;
+      }
+      const activeIdentity = await this.refreshIdentity();
+      if (!isCurrentSession() || this.findSession(req, activeIdentity) !== session) {
+        req.socket.destroy();
+        return false;
+      }
+      return true;
+    };
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'application/x-ndjson');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.flushHeaders();
+    let progressWrites = Promise.resolve();
+    try {
+      const result = await this.options.syncAssistants(request, (progress) => {
+        progressWrites = progressWrites
+          .then(async () => {
+            if ((await isActive()) && isCurrentSession())
+              res.write(`${JSON.stringify({ type: 'progress', data: progress })}\n`);
+          })
+          .catch(() => {
+            req.socket.destroy();
+          });
+      });
+      await progressWrites;
+      if ((await isActive()) && isCurrentSession()) {
+        res.write(`${JSON.stringify({ type: 'result', data: result })}\n`);
+        res.end();
+      }
+    } catch {
+      await progressWrites;
+      console.warn('[RemoteWebUI] assistant synchronization failed');
+      if ((await isActive()) && isCurrentSession()) {
+        res.write(`${JSON.stringify({ type: 'error', code: 'REMOTE_ASSISTANT_SYNC_FAILED' })}\n`);
+        res.end();
+      }
+    } finally {
+      closed = true;
+      res.off('close', onClose);
+    }
+  }
+
   private async pair(
     req: IncomingMessage,
     res: ServerResponse,
@@ -641,11 +789,17 @@ export class RemoteAuthController {
     return true;
   }
 
-  private readPairingCode(req: IncomingMessage): Promise<string | null> {
+  private async readPairingCode(req: IncomingMessage): Promise<string | null> {
+    const value = await this.readJsonBody(req);
+    const code = value && typeof value === 'object' && 'code' in value ? value.code : null;
+    return typeof code === 'string' && /^[0-9]{6}$/.test(code.trim()) ? code.trim() : null;
+  }
+
+  private readJsonBody(req: IncomingMessage): Promise<unknown> {
     return new Promise((resolve, reject) => {
       let size = 0;
       const chunks: Buffer[] = [];
-      const timeout = setTimeout(() => fail(), 10_000);
+      const timeout = setTimeout(() => fail(new RemoteRequestBodyError(408)), 10_000);
       timeout.unref();
       const cleanup = (): void => {
         clearTimeout(timeout);
@@ -654,16 +808,16 @@ export class RemoteAuthController {
         req.off('error', fail);
         req.off('aborted', fail);
       };
-      const fail = (): void => {
+      const fail = (error?: unknown): void => {
         cleanup();
         req.resume();
-        reject(new Error('Invalid pairing request'));
+        reject(error instanceof RemoteRequestBodyError ? error : new RemoteRequestBodyError(400));
       };
       const onData = (chunk: Buffer | string): void => {
         const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         size += buffer.length;
-        if (size > MAX_PAIRING_BODY_BYTES) {
-          fail();
+        if (size > MAX_REMOTE_BODY_BYTES) {
+          fail(new RemoteRequestBodyError(413));
           return;
         }
         chunks.push(buffer);
@@ -671,11 +825,9 @@ export class RemoteAuthController {
       const onEnd = (): void => {
         cleanup();
         try {
-          const value: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          const code = value && typeof value === 'object' && 'code' in value ? value.code : null;
-          resolve(typeof code === 'string' && /^[0-9]{6}$/.test(code.trim()) ? code.trim() : null);
+          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown);
         } catch {
-          reject(new Error('Invalid pairing request'));
+          reject(new RemoteRequestBodyError(400));
         }
       };
       req.on('data', onData);
