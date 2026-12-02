@@ -53,6 +53,34 @@ function lease(id = 'lease-one'): TunnelLease {
   };
 }
 
+async function windowsDirectoryAcl(directory: string): Promise<{
+  user: string;
+  owner: string;
+  administrator: boolean;
+  protected: boolean;
+  sddl: string;
+  rules: Array<{ sid: string; rights: string; access: string }>;
+}> {
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    '$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()',
+    '$principal = [System.Security.Principal.WindowsPrincipal]::new($identity)',
+    '$acl = Get-Acl -LiteralPath $env:AIONUI_TEST_ACL_DIRECTORY',
+    '$rules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { @{ sid = $_.IdentityReference.Value; rights = $_.FileSystemRights.ToString(); access = $_.AccessControlType.ToString() } })',
+    '@{ user = $identity.User.Value; owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value; administrator = $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator); protected = $acl.AreAccessRulesProtected; sddl = $acl.Sddl; rules = $rules } | ConvertTo-Json -Depth 3 -Compress',
+  ].join('; ');
+  const { stdout } = await promisify(execFile)(
+    nodePath.join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    ['-NoProfile', '-NonInteractive', '-Command', script],
+    {
+      windowsHide: true,
+      timeout: 5000,
+      env: { SystemRoot: process.env.SystemRoot, AIONUI_TEST_ACL_DIRECTORY: directory },
+    }
+  );
+  return JSON.parse(stdout);
+}
+
 describe('automatic public WebUI connection', () => {
   let ingress: PublicIngress | null;
   let service: RemoteTunnelService;
@@ -280,14 +308,25 @@ describe('automatic public WebUI connection', () => {
     expect(service.getStatus().publicUrl).toBeUndefined();
   });
 
-  it.skipIf(!existsSync(bundledFrpc))('generates a configuration accepted by the bundled official frpc', async () => {
+  it.skipIf(!existsSync(bundledFrpc)).for([
+    { name: 'generates a private configuration accepted by the bundled official frpc', administratorsDefault: false },
+    { name: 'normalizes an elevated Windows Administrators default owner', administratorsDefault: true },
+  ])('$name', async ({ administratorsDefault }, context) => {
+    if (administratorsDefault && process.platform !== 'win32') context.skip();
     vi.useRealTimers();
     const userDataPath = await fs.mkdtemp(nodePath.join(os.tmpdir(), 'hqbuddy-frpc-config-'));
+    const parent = nodePath.join(userDataPath, 'remote-tunnel');
     const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), kill: vi.fn() });
     child.stdin.once('finish', () => child.emit('exit', 0));
     spawnMock.mockReturnValueOnce(child);
     let officialRuntime: Awaited<ReturnType<typeof createFrpcRuntime>> | undefined;
     try {
+      if (administratorsDefault) {
+        await fs.mkdir(parent);
+        const acl = await windowsDirectoryAcl(parent);
+        // This branch requires a Windows token whose default owner is Administrators.
+        if (!acl.administrator || acl.owner !== 'S-1-5-32-544') context.skip();
+      }
       const currentLease = lease();
       officialRuntime = await createFrpcRuntime(
         { resourcesPath: '', userDataPath, isPackaged: false, appPath: process.cwd() },
@@ -312,9 +351,55 @@ describe('automatic public WebUI connection', () => {
         timeout: 5000,
       });
       expect(result.stdout).toContain('syntax is ok');
+      if (process.platform === 'win32') {
+        const permissions = await Promise.all(
+          [parent, nodePath.dirname(configFile), configFile].map(windowsDirectoryAcl)
+        );
+        expect(permissions.slice(0, 2).every((acl) => acl.owner === acl.user && acl.protected)).toBe(true);
+        for (const acl of permissions) {
+          expect(acl.rules).toEqual([{ sid: acl.user, rights: 'FullControl', access: 'Allow' }]);
+        }
+      }
     } finally {
       await officialRuntime?.close();
       await fs.rm(userDataPath, { recursive: true, force: true });
     }
   });
+
+  it.skipIf(process.platform !== 'win32' || !existsSync(bundledFrpc))(
+    'rejects a junction without changing the target ACL or writing runtime credentials',
+    async () => {
+      vi.useRealTimers();
+      const userDataPath = await fs.mkdtemp(nodePath.join(os.tmpdir(), 'hqbuddy-frpc-junction-'));
+      const target = nodePath.join(userDataPath, 'target');
+      const parent = nodePath.join(userDataPath, 'remote-tunnel');
+      try {
+        await fs.mkdir(target);
+        await fs.symlink(target, parent, 'junction');
+        const before = await windowsDirectoryAcl(target);
+        const currentLease = lease();
+        await expect(
+          createFrpcRuntime(
+            { resourcesPath: '', userDataPath, isPackaged: false, appPath: process.cwd() },
+            currentLease,
+            {
+              origin: currentLease.publicUrl,
+              leaseId: currentLease.leaseId,
+              secret: 'a'.repeat(64),
+              probeKey: 'b'.repeat(64),
+            },
+            25809,
+            'device-one',
+            new AbortController().signal
+          )
+        ).rejects.toThrow('Private directory cannot be a reparse point');
+        expect((await windowsDirectoryAcl(target)).sddl).toBe(before.sddl);
+        expect(await fs.readdir(target)).toEqual([]);
+        expect(spawnMock).not.toHaveBeenCalled();
+      } finally {
+        await fs.rm(parent, { force: true });
+        await fs.rm(userDataPath, { recursive: true, force: true });
+      }
+    }
+  );
 });

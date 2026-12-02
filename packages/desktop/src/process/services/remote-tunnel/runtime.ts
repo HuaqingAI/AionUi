@@ -90,11 +90,18 @@ async function privateDirectory(directory: string): Promise<void> {
   }
   const systemRoot = process.env.SystemRoot;
   if (!systemRoot) throw new TunnelError('privateStorageFailed');
+  // Elevated Windows accounts can create directories owned by Administrators.
+  // Normalize only that enabled group to the current user before restricting access.
   const script = [
     "$ErrorActionPreference = 'Stop'",
-    '$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().User',
+    '$windowsIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent()',
+    '$identity = $windowsIdentity.User',
     '$directory = [System.IO.DirectoryInfo]::new($env:AIONUI_FRP_PRIVATE_DIRECTORY)',
-    '$owner = $directory.GetAccessControl([System.Security.AccessControl.AccessControlSections]::Owner).GetOwner([System.Security.Principal.SecurityIdentifier])',
+    "if ($directory.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'Private directory cannot be a reparse point' }",
+    '$ownership = $directory.GetAccessControl([System.Security.AccessControl.AccessControlSections]::Owner)',
+    '$owner = $ownership.GetOwner([System.Security.Principal.SecurityIdentifier])',
+    '$principal = [System.Security.Principal.WindowsPrincipal]::new($windowsIdentity)',
+    "if ($owner.Value -eq 'S-1-5-32-544' -and $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)) { $ownership.SetOwner($identity); $directory.SetAccessControl($ownership); $owner = $directory.GetAccessControl([System.Security.AccessControl.AccessControlSections]::Owner).GetOwner([System.Security.Principal.SecurityIdentifier]) }",
     "if ($owner -ne $identity) { throw 'Private directory is owned by another account' }",
     '$acl = $directory.GetAccessControl([System.Security.AccessControl.AccessControlSections]::Access)',
     '$acl.SetAccessRuleProtection($true, $false)',
