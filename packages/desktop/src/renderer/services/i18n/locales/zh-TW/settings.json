@@ -1552,5 +1552,14 @@
   "webui.pairingCode": "配對碼",
   "webui.pairingExpires": "配對碼將於 {{seconds}} 秒後到期，並自動更新。",
   "webui.pairingRefresh": "更新配對碼",
-  "webui.pairingGenerateFailed": "產生配對碼失敗。"
+  "webui.pairingGenerateFailed": "產生配對碼失敗。",
+  "webui.publicUrl": "公網位址",
+  "webui.publicConnecting": "正在連線至公網…",
+  "webui.publicUnavailable": "公司尚未啟用公網存取，本機 WebUI 仍可使用。",
+  "webui.publicWaiting": "正在等待上一裝置連線關閉…",
+  "webui.publicExpired": "公網存取已到期，正在重新連線…",
+  "webui.publicSignIn": "請重新登入以恢復公網存取。",
+  "webui.publicBinaryMissing": "內建連線元件遺失或損壞，請重新安裝應用程式。",
+  "webui.publicFailed": "公網連線失敗，本機 WebUI 仍可使用。",
+  "webui.lanAccess": "允許區域網路存取"
 }

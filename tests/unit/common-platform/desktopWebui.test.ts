@@ -105,7 +105,10 @@ describe('desktop WebUI lifecycle', () => {
     vi.spyOn(console, 'info').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
     host = serverHandle(25911);
-    startWebHostMock.mockReset().mockResolvedValue(host);
+    startWebHostMock.mockReset().mockImplementation(async (options) => {
+      options.remoteAuth?.setLocalOrigins([host.localUrl, 'http://127.0.0.1:' + host.port]);
+      return host;
+    });
     service = {
       getRemoteIdentity: vi.fn().mockResolvedValue(desktopIdentity),
       createRemoteSession: vi
@@ -156,6 +159,7 @@ describe('desktop WebUI lifecycle', () => {
       networkUrl: host.networkUrl,
       lanIP: host.lanIP,
       authMode: 'pairing',
+      tunnelState: 'unavailable',
     });
     expect(statusChangedMock).toHaveBeenCalledWith(status);
   });
@@ -244,15 +248,17 @@ describe('desktop WebUI lifecycle', () => {
     expect(await store.load()).toHaveLength(1);
   });
 
-  it('permanently clears device pairings when remote network access is disabled', async () => {
+  it('preserves device pairings when only LAN listening is disabled', async () => {
     const store = new FileRemoteSessionStore(path.join(profile.directory, 'webui', 'sessions.json'));
     await store.save([savedSession()]);
     await webui.startDesktopWebUI({ allowRemote: true });
 
     await webui.startDesktopWebUI({ allowRemote: false });
 
-    expect(await store.load()).toEqual([]);
-    await expect(startWebHostMock.mock.calls[1][0].remoteAuth!.authorizeRequest(browserRequest())).resolves.toBeNull();
+    expect(await store.load()).toHaveLength(1);
+    await expect(
+      startWebHostMock.mock.calls[1][0].remoteAuth!.authorizeRequest(browserRequest())
+    ).resolves.not.toBeNull();
   });
 
   it('clears saved pairings on desktop logout even when no WebUI listener is active', async () => {

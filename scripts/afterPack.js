@@ -11,6 +11,7 @@ const {
 } = require('./rebuildNativeModules');
 const { verifyBundledAioncoreResources } = require('../packages/shared-scripts/src/verify-bundled-aioncore-resources');
 const { resolveExecutableName } = require('./appNaming');
+const { verifyFrpcBundle, recordSignedFrpcHashes } = require('./prepareFrp');
 
 const MACOS_AD_HOC_DESIGNATED_REQUIREMENT = 'designated => identifier "com.hqbuddy.app"';
 const MACOS_AD_HOC_REQUIREMENTS_ARGUMENT = `=${MACOS_AD_HOC_DESIGNATED_REQUIREMENT}`;
@@ -28,6 +29,7 @@ function resolveResourcesDir(electronPlatformName, appOutDir, packager) {
 }
 
 function verifyBundledResources(resourcesDir, electronPlatformName, targetArch) {
+  verifyFrpcBundle(path.join(resourcesDir, 'bundled-frp'), electronPlatformName, targetArch);
   const result = verifyBundledAioncoreResources({
     resourcesDir,
     electronPlatformName,
@@ -64,6 +66,7 @@ function signAndVerifyMacApp(appOutDir, packager) {
 
   console.log(`   Applying ad-hoc signature to ${appPath}`);
   execFileSync('codesign', ['--force', '--deep', '--sign', '-', '--timestamp=none', appPath], { stdio: 'inherit' });
+  recordSignedFrpcHashes(path.join(appPath, 'Contents', 'Resources'));
 
   // Squirrel compares updates against this requirement. The default ad-hoc
   // requirement uses a per-build cdhash, so it cannot support version updates.

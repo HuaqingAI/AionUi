@@ -1552,5 +1552,14 @@
   "webui.pairingCode": "페어링 코드",
   "webui.pairingExpires": "코드는 {{seconds}}초 후 만료되며 자동으로 갱신됩니다.",
   "webui.pairingRefresh": "페어링 코드 갱신",
-  "webui.pairingGenerateFailed": "페어링 코드를 생성하지 못했습니다."
+  "webui.pairingGenerateFailed": "페어링 코드를 생성하지 못했습니다.",
+  "webui.publicUrl": "공개 URL",
+  "webui.publicConnecting": "공개 액세스 연결 중…",
+  "webui.publicUnavailable": "회사에서 공개 액세스를 활성화하지 않았습니다. 로컬 WebUI는 계속 사용할 수 있습니다.",
+  "webui.publicWaiting": "이전 기기 연결이 종료되기를 기다리는 중…",
+  "webui.publicExpired": "공개 액세스가 만료되었습니다. 다시 연결 중…",
+  "webui.publicSignIn": "공개 액세스를 복구하려면 다시 로그인하세요.",
+  "webui.publicBinaryMissing": "내장 연결 구성 요소가 없거나 손상되었습니다. 앱을 다시 설치하세요.",
+  "webui.publicFailed": "공개 연결에 실패했습니다. 로컬 WebUI는 계속 사용할 수 있습니다.",
+  "webui.lanAccess": "LAN 액세스 허용"
 }

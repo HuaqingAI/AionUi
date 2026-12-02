@@ -1550,5 +1550,14 @@
   "webui.pairingCode": "کد جفت‌سازی",
   "webui.pairingExpires": "کد پس از {{seconds}} ثانیه منقضی و به‌طور خودکار تازه‌سازی می‌شود.",
   "webui.pairingRefresh": "تازه‌سازی کد جفت‌سازی",
-  "webui.pairingGenerateFailed": "ایجاد کد جفت‌سازی ناموفق بود."
+  "webui.pairingGenerateFailed": "ایجاد کد جفت‌سازی ناموفق بود.",
+  "webui.publicUrl": "نشانی عمومی",
+  "webui.publicConnecting": "در حال اتصال دسترسی عمومی…",
+  "webui.publicUnavailable": "شرکت شما دسترسی عمومی را فعال نکرده است. WebUI محلی همچنان در دسترس است.",
+  "webui.publicWaiting": "در انتظار بسته شدن اتصال قبلی دستگاه…",
+  "webui.publicExpired": "دسترسی عمومی منقضی شد. در حال اتصال مجدد…",
+  "webui.publicSignIn": "برای بازیابی دسترسی عمومی دوباره وارد شوید.",
+  "webui.publicBinaryMissing": "جزء اتصال داخلی موجود نیست یا آسیب دیده است. برنامه را دوباره نصب کنید.",
+  "webui.publicFailed": "اتصال عمومی ناموفق بود. WebUI محلی همچنان در دسترس است.",
+  "webui.lanAccess": "اجازه دسترسی شبکه محلی"
 }

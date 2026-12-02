@@ -749,7 +749,7 @@ describe('httpBridge', () => {
 
       beforeEach(() => {
         vi.stubGlobal('window', { location: new URL(origin) });
-        vi.stubGlobal('document', { cookie: `other=value; hqbuddy-webui-csrf=${csrfToken}; trailing=value` });
+        vi.stubGlobal('document', { cookie: `other=value; __Host-hqbuddy-webui-csrf=${csrfToken}; trailing=value` });
         fetchSpy.mockReset().mockImplementation(async () => Response.json({ success: true, data: {} }));
         vi.stubGlobal('fetch', fetchSpy);
         vi.spyOn(console, 'debug').mockImplementation(() => {});
@@ -786,7 +786,7 @@ describe('httpBridge', () => {
 
       it('sends an absolute same-origin request with the current CSRF token', async () => {
         await httpRequest('POST', `${origin}/api/settings/client`);
-        vi.stubGlobal('document', { cookie: 'hqbuddy-webui-csrf=rotated-session-token' });
+        vi.stubGlobal('document', { cookie: '__Host-hqbuddy-webui-csrf=rotated-session-token' });
         await httpRequest('POST', '/api/settings/client');
 
         expect(fetchSpy.mock.calls.map(([, init]) => init?.headers)).toEqual([
@@ -801,6 +801,24 @@ describe('httpBridge', () => {
         await httpRequest('POST', '/api/settings/client');
 
         expect(fetchSpy.mock.calls[0][1]?.headers).toEqual({});
+      });
+
+      it.each([
+        { protocol: 'https:', cookie: `hqbuddy-webui-csrf=${csrfToken}` },
+        { protocol: 'http:', cookie: `__Host-hqbuddy-webui-csrf=${csrfToken}` },
+        { protocol: 'https:', cookie: `__Host-hqbuddy-webui-csrf=${csrfToken}; __Host-hqbuddy-webui-csrf=forged` },
+      ])('does not use a cookie from another transport or an ambiguous cookie %#', async ({ protocol, cookie }) => {
+        vi.stubGlobal('window', { location: new URL(`${protocol}//remote.example:25809`) });
+        vi.stubGlobal('document', { cookie });
+        await httpRequest('POST', '/api/settings/client');
+        expect(fetchSpy.mock.calls[0][1]?.headers).toEqual({});
+      });
+
+      it('keeps the HTTP cookie for direct local WebUI requests', async () => {
+        vi.stubGlobal('window', { location: new URL('http://127.0.0.1:25809') });
+        vi.stubGlobal('document', { cookie: `hqbuddy-webui-csrf=${csrfToken}` });
+        await httpRequest('POST', '/api/settings/client');
+        expect(fetchSpy.mock.calls[0][1]?.headers).toEqual({ 'x-csrf-token': csrfToken });
       });
 
       it('omits browser CSRF headers in the main process', async () => {

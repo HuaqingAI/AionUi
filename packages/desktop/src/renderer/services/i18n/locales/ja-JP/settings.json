@@ -1552,5 +1552,14 @@
   "webui.pairingCode": "ペアリングコード",
   "webui.pairingExpires": "コードは {{seconds}} 秒後に失効し、自動更新されます。",
   "webui.pairingRefresh": "ペアリングコードを更新",
-  "webui.pairingGenerateFailed": "ペアリングコードを生成できませんでした。"
+  "webui.pairingGenerateFailed": "ペアリングコードを生成できませんでした。",
+  "webui.publicUrl": "公開URL",
+  "webui.publicConnecting": "公開接続を確立中…",
+  "webui.publicUnavailable": "会社が公開アクセスを有効にしていません。ローカルWebUIは引き続き利用できます。",
+  "webui.publicWaiting": "前のデバイス接続が終了するのを待っています…",
+  "webui.publicExpired": "公開アクセスの有効期限が切れました。再接続中…",
+  "webui.publicSignIn": "公開アクセスを復元するには、再度ログインしてください。",
+  "webui.publicBinaryMissing": "内蔵の接続コンポーネントが見つからないか破損しています。アプリを再インストールしてください。",
+  "webui.publicFailed": "公開接続に失敗しました。ローカルWebUIは引き続き利用できます。",
+  "webui.lanAccess": "LANアクセスを許可"
 }

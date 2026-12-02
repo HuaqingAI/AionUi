@@ -1551,5 +1551,14 @@
   "webui.pairingCode": "配对码",
   "webui.pairingExpires": "配对码 {{seconds}} 秒后过期，将自动刷新。",
   "webui.pairingRefresh": "刷新配对码",
-  "webui.pairingGenerateFailed": "生成配对码失败。"
+  "webui.pairingGenerateFailed": "生成配对码失败。",
+  "webui.publicUrl": "公网地址",
+  "webui.publicConnecting": "正在连接公网访问…",
+  "webui.publicUnavailable": "公司尚未启用公网访问，本地 WebUI 仍可使用。",
+  "webui.publicWaiting": "正在等待上一设备连接关闭…",
+  "webui.publicExpired": "公网访问已到期，正在重新连接…",
+  "webui.publicSignIn": "请重新登录以恢复公网访问。",
+  "webui.publicBinaryMissing": "内置连接组件缺失或损坏，请重新安装应用。",
+  "webui.publicFailed": "公网连接失败，本地 WebUI 仍可使用。",
+  "webui.lanAccess": "允许局域网访问"
 }

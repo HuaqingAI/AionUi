@@ -394,7 +394,8 @@ export function initApplicationBridge(): void {
         }
       }
     },
-    (request, reportProgress) => syncAssistants({ ...request, force: false, incremental: true }, reportProgress)
+    (request, reportProgress) => syncAssistants({ ...request, force: false, incremental: true }, reportProgress),
+    () => hthAuthService.getTunnelAccess()
   );
   let repairLegacyAssistantAvatars = (): void => undefined;
   let hthAuthService: HTHAuthService;

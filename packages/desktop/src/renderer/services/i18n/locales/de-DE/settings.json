@@ -1550,5 +1550,14 @@
   "webui.pairingCode": "Kopplungscode",
   "webui.pairingExpires": "Der Code läuft in {{seconds}} Sekunden ab und wird automatisch erneuert.",
   "webui.pairingRefresh": "Kopplungscode erneuern",
-  "webui.pairingGenerateFailed": "Der Kopplungscode konnte nicht erstellt werden."
+  "webui.pairingGenerateFailed": "Der Kopplungscode konnte nicht erstellt werden.",
+  "webui.publicUrl": "Öffentliche URL",
+  "webui.publicConnecting": "Öffentlicher Zugriff wird verbunden…",
+  "webui.publicUnavailable": "Ihr Unternehmen hat den öffentlichen Zugriff nicht aktiviert. Die lokale WebUI bleibt verfügbar.",
+  "webui.publicWaiting": "Warten, bis die vorherige Geräteverbindung geschlossen wird…",
+  "webui.publicExpired": "Der öffentliche Zugriff ist abgelaufen. Verbindung wird erneut hergestellt…",
+  "webui.publicSignIn": "Melden Sie sich erneut an, um den öffentlichen Zugriff wiederherzustellen.",
+  "webui.publicBinaryMissing": "Die integrierte Verbindungskomponente fehlt oder ist beschädigt. Installieren Sie die App neu.",
+  "webui.publicFailed": "Die öffentliche Verbindung ist fehlgeschlagen. Die lokale WebUI bleibt verfügbar.",
+  "webui.lanAccess": "LAN-Zugriff erlauben"
 }

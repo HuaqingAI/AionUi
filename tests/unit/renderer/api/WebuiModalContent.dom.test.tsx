@@ -84,9 +84,9 @@ describe('desktop remote pairing code', () => {
     vi.restoreAllMocks();
   });
 
-  it('enables and saves remote access when WebUI is switched on', async () => {
+  it('enables WebUI while retaining the independent LAN preference', async () => {
     getStatus.mockResolvedValue({ ...runningStatus, running: false });
-    start.mockResolvedValue({ ...runningStatus, allowRemote: true });
+    start.mockResolvedValue({ ...runningStatus, allowRemote: false });
     await act(async () => {
       render(<WebuiModalContent />);
     });
@@ -95,10 +95,10 @@ describe('desktop remote pairing code', () => {
       fireEvent.click(screen.getAllByRole('switch')[0]);
     });
 
-    expect(setConfig).toHaveBeenCalledWith('webui.desktop.allowRemote', true);
-    expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ allowRemote: true }));
-    expect(screen.getAllByRole('switch')[1]).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByRole('button', { name: runningStatus.networkUrl })).toBeInTheDocument();
+    expect(setConfig).not.toHaveBeenCalled();
+    expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ allowRemote: false }));
+    expect(screen.getAllByRole('switch')[1]).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('button', { name: runningStatus.localUrl })).toBeInTheDocument();
   });
 
   it('restores the previous remote access preference when WebUI startup fails', async () => {
@@ -112,10 +112,7 @@ describe('desktop remote pairing code', () => {
       fireEvent.click(screen.getAllByRole('switch')[0]);
     });
 
-    expect(setConfig.mock.calls).toEqual([
-      ['webui.desktop.allowRemote', true],
-      ['webui.desktop.allowRemote', false],
-    ]);
+    expect(setConfig).not.toHaveBeenCalled();
     expect(screen.getAllByRole('switch').every((toggle) => toggle.getAttribute('aria-checked') === 'false')).toBe(true);
     expect(messageError).toHaveBeenCalledWith('settings.webui.operationFailed');
   });
@@ -220,5 +217,47 @@ describe('desktop remote pairing code', () => {
 
     expect(screen.getByLabelText('settings.webui.pairingCode')).toHaveTextContent('654321');
     expect(generatePairingCode).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not copy a public address before the authenticated probe is ready', async () => {
+    const publicUrl = 'https://d-abcdefghijklmnopqrstuvwx12.remote.huaqing.run';
+    getStatus.mockResolvedValue({ ...runningStatus, publicUrl, tunnelState: 'checking' });
+    await act(async () => {
+      render(<WebuiModalContent />);
+    });
+    expect(screen.queryByRole('button', { name: publicUrl })).not.toBeInTheDocument();
+    await act(async () => {
+      statusChanged.handler?.({ ...runningStatus, publicUrl, tunnelState: 'ready' });
+    });
+    expect(screen.getByRole('button', { name: publicUrl })).toBeInTheDocument();
+    await act(async () => {
+      statusChanged.handler?.({ running: false });
+    });
+    expect(screen.queryByRole('button', { name: publicUrl })).not.toBeInTheDocument();
+  });
+
+  it('retains a ready event when an older WebUI start response arrives later', async () => {
+    let finishStart!: (value: typeof runningStatus) => void;
+    getStatus.mockResolvedValue({ ...runningStatus, running: false });
+    start.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishStart = resolve;
+        })
+    );
+    await act(async () => {
+      render(<WebuiModalContent />);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('switch')[0]);
+    });
+    const publicUrl = 'https://d-abcdefghijklmnopqrstuvwx12.remote.huaqing.run';
+    await act(async () => {
+      statusChanged.handler?.({ ...runningStatus, publicUrl, tunnelState: 'ready' });
+    });
+    await act(async () => {
+      finishStart(runningStatus);
+    });
+    expect(screen.getByRole('button', { name: publicUrl })).toBeInTheDocument();
   });
 });

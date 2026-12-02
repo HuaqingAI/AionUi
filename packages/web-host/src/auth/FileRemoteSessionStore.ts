@@ -48,6 +48,7 @@ export class FileRemoteSessionStore {
         identity: { id: session.identity.id, username: session.identity.username, email: session.identity.email },
         createdAt: session.createdAt,
         expiresAt: session.expiresAt,
+        ...(session.publicOrigin ? { publicOrigin: session.publicOrigin } : {}),
       })),
     });
     if (sessions.length > 32 || Buffer.byteLength(payload) > MAX_STORE_BYTES) {

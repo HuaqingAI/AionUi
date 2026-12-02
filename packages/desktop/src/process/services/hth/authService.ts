@@ -64,6 +64,8 @@ export type HTHDesktopUpdateAccess = {
   token: string;
 };
 
+export type HTHTunnelAccess = HTHDesktopUpdateAccess & { deviceId: string };
+
 type TokenResponse = {
   access_token?: string;
   token?: string;
@@ -219,6 +221,15 @@ export class HTHAuthService {
       return null;
     }
     return { baseUrl: auth.baseUrl, token };
+  }
+
+  /** Main-process-only credentials for the authenticated company's tunnel API. */
+  async getTunnelAccess(): Promise<HTHTunnelAccess | null> {
+    const auth = await this.readAuth();
+    if (!auth || this.isExpired(auth)) return null;
+    const token = this.decryptToken(auth);
+    if (!token || !auth.deviceId) return null;
+    return { baseUrl: auth.baseUrl, token, deviceId: auth.deviceId };
   }
 
   async startLogin(request: HTHStartLoginRequest): Promise<HTHStartLoginResult> {

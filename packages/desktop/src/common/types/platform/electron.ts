@@ -1,5 +1,7 @@
+import type { RemoteTunnelStatus } from '../remoteTunnel';
+
 // WebUI 状态接口 / WebUI status interface
-export interface WebUIStatus {
+export interface WebUIStatus extends Partial<RemoteTunnelStatus> {
   running: boolean;
   port: number;
   allowRemote: boolean;

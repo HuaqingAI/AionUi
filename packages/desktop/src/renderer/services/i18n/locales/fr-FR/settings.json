@@ -1550,5 +1550,14 @@
   "webui.pairingCode": "Code d’appairage",
   "webui.pairingExpires": "Le code expire dans {{seconds}} secondes et se renouvelle automatiquement.",
   "webui.pairingRefresh": "Renouveler le code d’appairage",
-  "webui.pairingGenerateFailed": "Impossible de générer un code d’appairage."
+  "webui.pairingGenerateFailed": "Impossible de générer un code d’appairage.",
+  "webui.publicUrl": "URL publique",
+  "webui.publicConnecting": "Connexion de l’accès public…",
+  "webui.publicUnavailable": "Votre entreprise n’a pas activé l’accès public. Le WebUI local reste disponible.",
+  "webui.publicWaiting": "En attente de la fermeture de la connexion précédente…",
+  "webui.publicExpired": "L’accès public a expiré. Reconnexion…",
+  "webui.publicSignIn": "Reconnectez-vous pour rétablir l’accès public.",
+  "webui.publicBinaryMissing": "Le composant de connexion intégré est absent ou endommagé. Réinstallez l’application.",
+  "webui.publicFailed": "La connexion publique a échoué. Le WebUI local reste disponible.",
+  "webui.lanAccess": "Autoriser l’accès au réseau local"
 }

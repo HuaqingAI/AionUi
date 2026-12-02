@@ -11,11 +11,7 @@ type BeforeQuitEvent = {
   preventDefault: () => void;
 };
 
-const flushMicrotasks = async () => {
-  for (let i = 0; i < 6; i += 1) {
-    await Promise.resolve();
-  }
-};
+const flushMicrotasks = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 describe('installQuitCleanup', () => {
   it('prevents the first quit until cleanup finishes, then requests quit again', async () => {
@@ -41,6 +37,9 @@ describe('installQuitCleanup', () => {
       markExplicitQuit: () => calls.push('mark-explicit-quit'),
       destroyTray: () => calls.push('destroy-tray'),
       disposeCronResumeListener: () => calls.push('dispose-cron'),
+      stopWebUI: async () => {
+        calls.push('stop-webui');
+      },
       stopBackend,
       destroyPetWindow: () => calls.push('destroy-pet'),
       logInfo: vi.fn(),
@@ -59,6 +58,7 @@ describe('installQuitCleanup', () => {
       'mark-explicit-quit',
       'destroy-tray',
       'dispose-cron',
+      'stop-webui',
       'stop-backend-start',
     ]);
 
@@ -71,6 +71,7 @@ describe('installQuitCleanup', () => {
       'mark-explicit-quit',
       'destroy-tray',
       'dispose-cron',
+      'stop-webui',
       'stop-backend-start',
       'destroy-pet',
       'quit-app',

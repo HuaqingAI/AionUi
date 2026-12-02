@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Socket } from 'node:net';
 import { Readable } from 'node:stream';
@@ -23,6 +23,17 @@ vi.mock('node:crypto', async (importOriginal) => {
 
 const ORIGIN = 'http://127.0.0.1:25809';
 const CSRF_COOKIE = 'hqbuddy-webui-csrf';
+const PUBLIC_INGRESS = {
+  origin: 'https://d-device.remote.huaqing.run',
+  secret: 'a'.repeat(64),
+  probeKey: 'b'.repeat(64),
+  leaseId: 'lease-a',
+};
+const PUBLIC_REQUEST = {
+  origin: PUBLIC_INGRESS.origin,
+  host: new URL(PUBLIC_INGRESS.origin).host,
+  headers: { 'x-aionui-tunnel-secret': PUBLIC_INGRESS.secret },
+};
 const CORE_HEADERS = {
   Authorization: 'Bearer test-core-access-credential',
   Cookie: 'aionui-csrf-token=test-core-csrf-credential',
@@ -64,6 +75,8 @@ function request(
     body?: unknown;
     rawBody?: string;
     upgrade?: string;
+    host?: string;
+    headers?: Record<string, string>;
   } = {}
 ): IncomingMessage {
   const body =
@@ -76,12 +89,13 @@ function request(
     url: path,
     method: options.method ?? 'GET',
     headers: {
-      host: '127.0.0.1:25809',
+      host: options.host ?? '127.0.0.1:25809',
       ...(options.origin === null ? {} : { origin: options.origin ?? ORIGIN }),
       ...(options.cookies ? { cookie: options.cookies } : {}),
       ...(options.csrf ? { 'x-csrf-token': options.csrf } : {}),
       ...(options.body === undefined && options.rawBody === undefined ? {} : { 'content-type': 'application/json' }),
       ...(options.upgrade ? { upgrade: options.upgrade } : {}),
+      ...options.headers,
     },
     socket: new Socket(),
   }) as unknown as IncomingMessage;
@@ -130,22 +144,25 @@ function deferred<T>() {
 }
 
 async function pair(
-  controller: RemoteAuthController
+  controller: RemoteAuthController,
+  options: { origin?: string; host?: string; headers?: Record<string, string> } = {}
 ): Promise<{ cookies: string; csrf: string; response: ResponseFixture }> {
   const pairingCode = await controller.createPairingCode();
-  const status = await handle(controller, request('/api/auth/status'));
+  const status = await handle(controller, request('/api/auth/status', options));
   const preSession = responseCookies(status);
+  const csrfName = options.origin?.startsWith('https:') ? `__Host-${CSRF_COOKIE}` : CSRF_COOKIE;
   const response = await handle(
     controller,
     request('/api/webui/pair', {
+      ...options,
       method: 'POST',
       cookies: cookieHeader(preSession),
-      csrf: preSession[CSRF_COOKIE],
+      csrf: preSession[csrfName],
       body: { code: pairingCode.code },
     })
   );
   const cookies = responseCookies(response);
-  return { cookies: cookieHeader(cookies), csrf: cookies[CSRF_COOKIE], response };
+  return { cookies: cookieHeader(cookies), csrf: cookies[csrfName], response };
 }
 
 describe('remote browser authorization', () => {
@@ -170,6 +187,7 @@ describe('remote browser authorization', () => {
     getDesktopInfo = vi.fn(async (operation) => ({ operation, available: true }));
     syncAssistants = vi.fn(async () => ({ success: true, imported: 0, packages: [] }));
     controller = new RemoteAuthController({
+      localOrigins: [ORIGIN],
       getIdentity,
       createBackendSession,
       getDesktopInfo,
@@ -1056,12 +1074,280 @@ describe('remote browser authorization', () => {
     }
   );
 
+  describe('trusted HTTPS tunnel ingress', () => {
+    beforeEach(() => controller.setPublicIngress(PUBLIC_INGRESS));
+
+    it.each([
+      'http://d-device.remote.huaqing.run',
+      'https://d-device.remote.huaqing.run/path',
+      'https://user@d-device.remote.huaqing.run',
+      'https://d-device.remote.huaqing.run:8443',
+      'https://*.remote.huaqing.run',
+    ])('rejects invalid trusted origin %s', (origin) => {
+      expect(() => controller.setPublicIngress({ ...PUBLIC_INGRESS, origin })).toThrow();
+    });
+
+    it.each([
+      { host: PUBLIC_REQUEST.host, headers: {} },
+      { host: PUBLIC_REQUEST.host, headers: { 'x-aionui-tunnel-secret': 'forged' } },
+      { host: 'attacker.example', headers: PUBLIC_REQUEST.headers },
+      { host: 'attacker.example', headers: { 'x-forwarded-host': PUBLIC_REQUEST.host, 'x-forwarded-proto': 'https' } },
+      { host: '127.0.0.1:25808', headers: {} },
+      { host: '127.0.0.1:25809', headers: PUBLIC_REQUEST.headers },
+    ])('rejects untrusted Host or tunnel marker %# before authentication', async (options) => {
+      const result = await handle(controller, request('/api/auth/status', options));
+      expect([result.statusCode, result.headers['set-cookie'], getIdentity.mock.calls.length]).toEqual([
+        403,
+        undefined,
+        0,
+      ]);
+    });
+
+    it('pairs over the exact HTTPS origin with Secure host cookies while preserving local pairing', async () => {
+      const paired = await pair(controller, PUBLIC_REQUEST);
+      expect(paired.response.headers['set-cookie']).toEqual([
+        expect.stringMatching(
+          /^__Host-hqbuddy-webui-session=.+; Path=\/; SameSite=Strict; Max-Age=\d+; HttpOnly; Secure$/
+        ),
+        expect.stringMatching(/^__Host-hqbuddy-webui-csrf=.+; Path=\/; SameSite=Strict; Max-Age=\d+; Secure$/),
+      ]);
+      const write = await controller.authorizeRequest(
+        request('/api/conversations', {
+          ...PUBLIC_REQUEST,
+          method: 'POST',
+          cookies: paired.cookies,
+          csrf: paired.csrf,
+        })
+      );
+      const local = await pair(controller);
+      expect([write?.headers, local.response.statusCode]).toEqual([CORE_HEADERS, 200]);
+    });
+
+    it.each([null, 'https://d-sibling.remote.huaqing.run', 'http://d-device.remote.huaqing.run'])(
+      'rejects public writes and WS with Origin %s',
+      async (origin) => {
+        const paired = await pair(controller, PUBLIC_REQUEST);
+        const options = { ...PUBLIC_REQUEST, origin, cookies: paired.cookies, csrf: paired.csrf };
+        expect(
+          await controller.authorizeRequest(request('/api/conversations', { ...options, method: 'POST' }))
+        ).toBeNull();
+        expect(await controller.authorizeRequest(request('/ws', { ...options, upgrade: 'websocket' }))).toBeNull();
+      }
+    );
+
+    it('rejects missing CSRF and cookie renaming between public and local transports', async () => {
+      const paired = await pair(controller, PUBLIC_REQUEST);
+      const local = await pair(controller);
+      const results = await Promise.all([
+        controller.authorizeRequest(
+          request('/api/conversations', { ...PUBLIC_REQUEST, method: 'POST', cookies: paired.cookies })
+        ),
+        controller.authorizeRequest(
+          request('/api/conversations', { cookies: paired.cookies.replaceAll('__Host-', '') })
+        ),
+        controller.authorizeRequest(
+          request('/api/conversations', {
+            ...PUBLIC_REQUEST,
+            cookies: local.cookies.replaceAll('hqbuddy-', '__Host-hqbuddy-'),
+          })
+        ),
+      ]);
+      expect(results).toEqual([null, null, null]);
+    });
+
+    it('does not accept local pre-session CSRF renamed as a public cookie', async () => {
+      const code = await controller.createPairingCode();
+      const pre = responseCookies(await handle(controller, request('/api/auth/status')));
+      const response = await handle(
+        controller,
+        request('/api/webui/pair', {
+          ...PUBLIC_REQUEST,
+          method: 'POST',
+          csrf: pre[CSRF_COOKIE],
+          cookies: `__Host-${CSRF_COOKIE}=${pre[CSRF_COOKIE]}`,
+          body: { code: code.code },
+        })
+      );
+      expect([response.statusCode, createBackendSession.mock.calls.length]).toEqual([403, 0]);
+    });
+
+    it('consumes a public pairing code once and rejects a replay', async () => {
+      const code = await controller.createPairingCode();
+      const pre = responseCookies(await handle(controller, request('/api/auth/status', PUBLIC_REQUEST)));
+      const options = {
+        ...PUBLIC_REQUEST,
+        method: 'POST',
+        csrf: pre[`__Host-${CSRF_COOKIE}`],
+        cookies: cookieHeader(pre),
+        body: { code: code.code },
+      };
+      const accepted = await handle(controller, request('/api/webui/pair', options));
+      const next = responseCookies(await handle(controller, request('/api/auth/status', PUBLIC_REQUEST)));
+      const replay = await handle(
+        controller,
+        request('/api/webui/pair', {
+          ...options,
+          csrf: next[`__Host-${CSRF_COOKIE}`],
+          cookies: cookieHeader(next),
+        })
+      );
+      expect([accepted.statusCode, replay.statusCode, createBackendSession.mock.calls.length]).toEqual([200, 401, 1]);
+    });
+
+    it('rejects an expired public pairing code without creating a Core credential', async () => {
+      const code = await controller.createPairingCode();
+      const pre = responseCookies(await handle(controller, request('/api/auth/status', PUBLIC_REQUEST)));
+      vi.setSystemTime(Date.now() + 3 * 60 * 1000);
+      const result = await handle(
+        controller,
+        request('/api/webui/pair', {
+          ...PUBLIC_REQUEST,
+          method: 'POST',
+          csrf: pre[`__Host-${CSRF_COOKIE}`],
+          cookies: cookieHeader(pre),
+          body: { code: code.code },
+        })
+      );
+      expect([result.statusCode, createBackendSession.mock.calls.length]).toEqual([401, 0]);
+    });
+
+    it('rejects duplicate Host authority and sibling origins before revealing authentication status', async () => {
+      const duplicate = request('/api/auth/status', PUBLIC_REQUEST);
+      duplicate.rawHeaders = ['Host', PUBLIC_REQUEST.host, 'Host', 'attacker.example'];
+      const sibling = request('/api/auth/status', {
+        ...PUBLIC_REQUEST,
+        origin: 'https://d-sibling.remote.huaqing.run',
+      });
+      const results = await Promise.all([handle(controller, duplicate), handle(controller, sibling)]);
+      expect(results.map((result) => [result.statusCode, result.headers['set-cookie']])).toEqual([
+        [403, undefined],
+        [403, undefined],
+      ]);
+    });
+
+    it('does not downgrade an in-flight public status response after its ingress is cleared', async () => {
+      const lookup = deferred<RemoteIdentity | null>();
+      const entered = deferred<void>();
+      getIdentity.mockImplementationOnce(() => {
+        entered.resolve();
+        return lookup.promise;
+      });
+      const response = handle(controller, request('/api/auth/status', PUBLIC_REQUEST));
+      await entered.promise;
+      controller.setPublicIngress(null);
+      lookup.resolve(identity);
+      const result = await response;
+      expect([result.statusCode, result.headers['set-cookie']]).toEqual([503, undefined]);
+    });
+
+    it('clears only the public connection run and restores its persisted pairing after reconfiguration', async () => {
+      const store = sessionStoreFixture();
+      await controller.stop();
+      controller = new RemoteAuthController({
+        localOrigins: [ORIGIN],
+        getIdentity,
+        createBackendSession,
+        sessionStore: store,
+      });
+      controller.setPublicIngress(PUBLIC_INGRESS);
+      const paired = await pair(controller, PUBLIC_REQUEST);
+      const local = await pair(controller);
+      const publicRequest = request('/ws', { ...PUBLIC_REQUEST, cookies: paired.cookies, upgrade: 'websocket' });
+      const publicAuth = await controller.authorizeRequest(publicRequest);
+      controller.trackSocket(publicAuth!.sessionId, publicRequest.socket);
+      const localRequest = request('/ws', { cookies: local.cookies, upgrade: 'websocket' });
+      const localAuth = await controller.authorizeRequest(localRequest);
+      controller.trackSocket(localAuth!.sessionId, localRequest.socket);
+      controller.setPublicIngress(null);
+      expect([publicRequest.socket.destroyed, localRequest.socket.destroyed]).toEqual([true, false]);
+      expect(
+        await controller.authorizeRequest(request('/api/private', { ...PUBLIC_REQUEST, cookies: paired.cookies }))
+      ).toBeNull();
+      await controller.stop();
+      controller = new RemoteAuthController({
+        localOrigins: [ORIGIN],
+        getIdentity,
+        createBackendSession,
+        sessionStore: store,
+      });
+      controller.setPublicIngress({ ...PUBLIC_INGRESS, secret: 'c'.repeat(64) });
+      const restored = await controller.authorizeRequest(
+        request('/api/private', {
+          ...PUBLIC_REQUEST,
+          headers: { 'x-aionui-tunnel-secret': 'c'.repeat(64) },
+          cookies: paired.cookies,
+        })
+      );
+      expect(restored?.headers).toEqual(CORE_HEADERS);
+    });
+
+    it('does not issue public credentials after ingress is cleared during the Core exchange', async () => {
+      const exchange = deferred<RemoteBackendSession>();
+      const entered = deferred<void>();
+      createBackendSession.mockImplementationOnce(() => {
+        entered.resolve();
+        return exchange.promise;
+      });
+      const pairing = pair(controller, PUBLIC_REQUEST);
+      await entered.promise;
+      controller.setPublicIngress(null);
+      exchange.resolve({ identity: identity!, headers: CORE_HEADERS });
+      const result = await pairing;
+      expect([result.response.statusCode, result.response.headers['set-cookie']]).toEqual([503, undefined]);
+    });
+
+    it('deletes public cookies with identical Secure attributes on logout', async () => {
+      const paired = await pair(controller, PUBLIC_REQUEST);
+      const response = await handle(
+        controller,
+        request('/logout', {
+          ...PUBLIC_REQUEST,
+          method: 'POST',
+          cookies: paired.cookies,
+          csrf: paired.csrf,
+        })
+      );
+      expect(response.headers['set-cookie']).toEqual([
+        '__Host-hqbuddy-webui-session=; Path=/; SameSite=Strict; Max-Age=0; HttpOnly; Secure',
+        '__Host-hqbuddy-webui-csrf=; Path=/; SameSite=Strict; Max-Age=0; Secure',
+      ]);
+    });
+
+    it('proves this local WebHost run without granting browser access or exposing secrets', async () => {
+      const challenge = 'challenge'.repeat(8);
+      const response = await handle(
+        controller,
+        request('/_aionui/tunnel-check', {
+          ...PUBLIC_REQUEST,
+          headers: { ...PUBLIC_REQUEST.headers, 'x-aionui-probe-challenge': challenge },
+        })
+      );
+      expect([response.statusCode, JSON.parse(response.body), createBackendSession.mock.calls.length]).toEqual([
+        200,
+        {
+          proof: createHmac('sha256', PUBLIC_INGRESS.probeKey)
+            .update(`${challenge}|${PUBLIC_INGRESS.leaseId}`)
+            .digest('hex'),
+        },
+        0,
+      ]);
+      expect((await handle(controller, request('/_aionui/tunnel-check'))).statusCode).toBe(403);
+      expect(await controller.authorizeRequest(request('/api/private', PUBLIC_REQUEST))).toBeNull();
+    });
+  });
+
   describe('persistent browser sessions', () => {
     let store: ReturnType<typeof sessionStoreFixture>;
 
     async function restartController(): Promise<void> {
       await controller.stop();
-      controller = new RemoteAuthController({ getIdentity, createBackendSession, getDesktopInfo, sessionStore: store });
+      controller = new RemoteAuthController({
+        localOrigins: [ORIGIN],
+        getIdentity,
+        createBackendSession,
+        getDesktopInfo,
+        sessionStore: store,
+      });
       await controller.initialize();
     }
 
@@ -1298,7 +1584,12 @@ describe('remote browser authorization', () => {
       saved[0].csrfHash = 'not-a-valid-hash';
       store = sessionStoreFixture(saved);
       await controller.stop();
-      controller = new RemoteAuthController({ getIdentity, createBackendSession, sessionStore: store });
+      controller = new RemoteAuthController({
+        localOrigins: [ORIGIN],
+        getIdentity,
+        createBackendSession,
+        sessionStore: store,
+      });
 
       await expect(controller.initialize()).rejects.toThrow('Invalid remote session store');
       await expect(controller.createPairingCode()).rejects.toThrow('signed-in desktop identity');

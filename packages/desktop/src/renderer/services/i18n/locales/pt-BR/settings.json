@@ -1553,5 +1553,14 @@
   "webui.pairingCode": "Código de pareamento",
   "webui.pairingExpires": "O código expira em {{seconds}} segundos e é atualizado automaticamente.",
   "webui.pairingRefresh": "Atualizar código de pareamento",
-  "webui.pairingGenerateFailed": "Não foi possível gerar um código de pareamento."
+  "webui.pairingGenerateFailed": "Não foi possível gerar um código de pareamento.",
+  "webui.publicUrl": "URL pública",
+  "webui.publicConnecting": "Conectando o acesso público…",
+  "webui.publicUnavailable": "Sua empresa não ativou o acesso público. O WebUI local continua disponível.",
+  "webui.publicWaiting": "Aguardando o encerramento da conexão anterior…",
+  "webui.publicExpired": "O acesso público expirou. Reconectando…",
+  "webui.publicSignIn": "Entre novamente para restaurar o acesso público.",
+  "webui.publicBinaryMissing": "O componente de conexão integrado está ausente ou danificado. Reinstale o aplicativo.",
+  "webui.publicFailed": "A conexão pública falhou. O WebUI local continua disponível.",
+  "webui.lanAccess": "Permitir acesso pela LAN"
 }

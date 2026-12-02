@@ -16,6 +16,7 @@ type QuitCleanupDeps = {
   destroyTray: () => void;
   disposeCronResumeListener: () => void;
   stopBackend: () => Promise<void>;
+  stopWebUI?: () => Promise<void>;
   destroyPetWindow: () => Promise<void> | void;
   logInfo: (message: string) => void;
   logWarn: (message: string) => void;
@@ -55,6 +56,9 @@ async function runQuitCleanup(deps: QuitCleanupDeps): Promise<void> {
   const cleanup = async () => {
     deps.disposeCronResumeListener();
 
+    if (deps.stopWebUI) {
+      await deps.stopWebUI().catch((err) => deps.logError('[App] Failed to stop WebUI:', err));
+    }
     await deps.stopBackend().catch((err) => deps.logError('[App] Failed to stop backend:', err));
 
     try {

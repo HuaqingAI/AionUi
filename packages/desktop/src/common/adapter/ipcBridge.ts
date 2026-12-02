@@ -13,6 +13,7 @@
  */
 
 import type { IConfirmation } from '@/common/chat/chatLib';
+import type { RemoteTunnelStatus } from '@/common/types/remoteTunnel';
 import type { AcpSlashCommandApiItem } from '@/common/chat/slash/types';
 import { BUILTIN_BROWSER_MCP_NAME } from '@/common/config/constants';
 import type { BrowserOpenFailure, BrowserOpenRequest, BrowserWebContentsReport } from '../types/platform/browser';
@@ -1884,7 +1885,7 @@ export const task = {
 // are created only through desktop IPC; browsers exchange them over HTTP.
 // ---------------------------------------------------------------------------
 
-export interface IWebUIStatus {
+export interface IWebUIStatus extends Partial<RemoteTunnelStatus> {
   running: boolean;
   port: number;
   allowRemote: boolean;
@@ -1896,7 +1897,7 @@ export interface IWebUIStatus {
   authMode?: 'pairing';
 }
 
-export interface IWebUIStartResult {
+export interface IWebUIStartResult extends Partial<RemoteTunnelStatus> {
   port: number;
   allowRemote: boolean;
   localUrl: string;
@@ -1910,16 +1911,18 @@ export const webui = {
   getStatus: bridge.buildProvider<IWebUIStatus, void>('webui.get-status'),
   start: bridge.buildProvider<IWebUIStartResult, { port?: number; allowRemote?: boolean }>('webui.start'),
   stop: bridge.buildProvider<void, void>('webui.stop'),
-  statusChanged: bridge.buildEmitter<{
-    running: boolean;
-    allowRemote?: boolean;
-    port?: number;
-    localUrl?: string;
-    networkUrl?: string;
-    lanIP?: string;
-    initialPassword?: string;
-    authMode?: 'pairing';
-  }>('webui.status-changed'),
+  statusChanged: bridge.buildEmitter<
+    {
+      running: boolean;
+      allowRemote?: boolean;
+      port?: number;
+      localUrl?: string;
+      networkUrl?: string;
+      lanIP?: string;
+      initialPassword?: string;
+      authMode?: 'pairing';
+    } & Partial<RemoteTunnelStatus>
+  >('webui.status-changed'),
   changePassword: httpPost<void, { newPassword: string }>('/api/webui/change-password', (p) => ({
     new_password: p.newPassword,
   })),

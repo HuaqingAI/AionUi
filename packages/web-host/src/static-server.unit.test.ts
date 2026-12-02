@@ -9,6 +9,14 @@ import type { AddressInfo } from 'node:net';
 import { startStaticServer, type StaticServerHandle } from './static-server.js';
 import { RemoteAuthController } from './auth/index.js';
 
+const PUBLIC_INGRESS = {
+  origin: 'https://d-device.remote.huaqing.run',
+  secret: 'a'.repeat(64),
+  probeKey: 'b'.repeat(64),
+  leaseId: 'lease-a',
+};
+const PUBLIC_HEADERS = { Host: new URL(PUBLIC_INGRESS.origin).host, 'x-aionui-tunnel-secret': PUBLIC_INGRESS.secret };
+
 async function requestHttp(
   url: string,
   options: { method?: string; headers?: Record<string, string>; body?: string } = {}
@@ -26,8 +34,12 @@ async function requestHttp(
   });
 }
 
-async function pairRemoteBrowser(server: StaticServerHandle, controller: RemoteAuthController): Promise<string> {
-  const status = await requestHttp(`${server.localUrl}/api/auth/status`);
+async function pairRemoteBrowser(
+  server: StaticServerHandle,
+  controller: RemoteAuthController,
+  headers: Record<string, string> = {}
+): Promise<string> {
+  const status = await requestHttp(`${server.localUrl}/api/auth/status`, { headers });
   const cookie = status.headers['set-cookie']?.map((entry) => entry.split(';')[0]).join('; ') ?? '';
   const csrf = /hqbuddy-webui-csrf=([^;]+)/.exec(cookie)?.[1];
   if (!csrf) throw new Error('Pairing status returned no CSRF cookie');
@@ -39,6 +51,7 @@ async function pairRemoteBrowser(server: StaticServerHandle, controller: RemoteA
       Cookie: cookie,
       'x-csrf-token': csrf,
       'content-type': 'application/json',
+      ...headers,
     },
     body: JSON.stringify({ code: pairingCode.code }),
   });
@@ -461,57 +474,64 @@ describe('static-server', () => {
     await h2.stop();
   });
 
-  it('requires pairing and proxies only server-owned credentials without leaking Core cookies', async () => {
-    let backendRequests = 0;
-    const identity = { id: 'owner', username: 'Owner' };
-    const backend = await startMockBackend((req, res) => {
-      backendRequests++;
-      res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'aionui-session=private-core-cookie' });
-      res.end(JSON.stringify(req.headers));
-    });
-    stopBackend = backend.close;
-    const controller = new RemoteAuthController({
-      getIdentity: async () => identity,
-      createBackendSession: async () => ({
-        identity,
+  it.each(['local', 'public'])(
+    'requires %s pairing and proxies only server-owned credentials without leaking Core cookies',
+    async (transport) => {
+      let backendRequests = 0;
+      const identity = { id: 'owner', username: 'Owner' };
+      const backend = await startMockBackend((req, res) => {
+        backendRequests++;
+        res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'aionui-session=private-core-cookie' });
+        res.end(JSON.stringify(req.headers));
+      });
+      stopBackend = backend.close;
+      const controller = new RemoteAuthController({
+        getIdentity: async () => identity,
+        createBackendSession: async () => ({
+          identity,
+          headers: {
+            Authorization: 'Bearer trusted-core-token',
+            Cookie: 'aionui-csrf-token=trusted-csrf',
+            'x-csrf-token': 'trusted-csrf',
+          },
+        }),
+      });
+      handle = await startStaticServer({
+        staticDir,
+        backendPort: backend.port,
+        port: 0,
+        remoteAuth: controller,
+      });
+      const ingressHeaders = transport === 'public' ? { ...PUBLIC_HEADERS, Origin: PUBLIC_INGRESS.origin } : {};
+      if (transport === 'public') controller.setPublicIngress(PUBLIC_INGRESS);
+      const denied = await requestHttp(`${handle.localUrl}/api/private`, {
+        headers: { ...ingressHeaders, Authorization: 'Bearer attacker' },
+      });
+      expect({ status: denied.status, backendRequests }).toEqual({ status: 401, backendRequests: 0 });
+      const cookie = await pairRemoteBrowser(handle, controller, ingressHeaders);
+      const accepted = await requestHttp(`${handle.localUrl}/api/private`, {
         headers: {
-          Authorization: 'Bearer trusted-core-token',
-          Cookie: 'aionui-csrf-token=trusted-csrf',
-          'x-csrf-token': 'trusted-csrf',
+          Cookie: `${cookie}; aionui-session=attacker`,
+          Authorization: 'Bearer attacker',
+          'x-csrf-token': 'attacker',
+          'x-aioncore-bootstrap-secret': 'attacker',
+          'x-aionui-runtime-token': 'attacker',
+          ...ingressHeaders,
         },
-      }),
-    });
-    handle = await startStaticServer({
-      staticDir,
-      backendPort: backend.port,
-      port: 0,
-      remoteAuth: controller,
-    });
-    const denied = await requestHttp(`${handle.localUrl}/api/private`, {
-      headers: { Authorization: 'Bearer attacker' },
-    });
-    expect({ status: denied.status, backendRequests }).toEqual({ status: 401, backendRequests: 0 });
-    const cookie = await pairRemoteBrowser(handle, controller);
-    const accepted = await requestHttp(`${handle.localUrl}/api/private`, {
-      headers: {
-        Cookie: `${cookie}; aionui-session=attacker`,
-        Authorization: 'Bearer attacker',
-        'x-csrf-token': 'attacker',
-        'x-aioncore-bootstrap-secret': 'attacker',
-        'x-aionui-runtime-token': 'attacker',
-      },
-    });
-    expect(JSON.parse(accepted.body)).toMatchObject({
-      authorization: 'Bearer trusted-core-token',
-      cookie: 'aionui-csrf-token=trusted-csrf',
-      'x-csrf-token': 'trusted-csrf',
-    });
-    expect({
-      bootstrap: JSON.parse(accepted.body)['x-aioncore-bootstrap-secret'],
-      runtime: JSON.parse(accepted.body)['x-aionui-runtime-token'],
-      cookie: accepted.headers['set-cookie'],
-    }).toEqual({ bootstrap: undefined, runtime: undefined, cookie: undefined });
-  });
+      });
+      expect(JSON.parse(accepted.body)).toMatchObject({
+        authorization: 'Bearer trusted-core-token',
+        cookie: 'aionui-csrf-token=trusted-csrf',
+        'x-csrf-token': 'trusted-csrf',
+      });
+      expect({
+        bootstrap: JSON.parse(accepted.body)['x-aioncore-bootstrap-secret'],
+        runtime: JSON.parse(accepted.body)['x-aionui-runtime-token'],
+        cookie: accepted.headers['set-cookie'],
+        tunnel: JSON.parse(accepted.body)['x-aionui-tunnel-secret'],
+      }).toEqual({ bootstrap: undefined, runtime: undefined, cookie: undefined, tunnel: undefined });
+    }
+  );
 
   it.each(['/api/auth/internal/external-sessions', '/api/webui/reset-password', '/api/%69nternal/admin', '/login'])(
     'does not expose privileged route %s through the remote gateway',
@@ -540,56 +560,63 @@ describe('static-server', () => {
     }
   );
 
-  it('authenticates WebSocket upgrades, replaces Core headers and closes them when revoked', async () => {
-    const backendServer = http.createServer();
-    let upgradedHeaders: http.IncomingHttpHeaders | undefined;
-    let upgradedSocket: Socket | undefined;
-    backendServer.on('upgrade', (req, socket) => {
-      upgradedSocket = socket;
-      upgradedHeaders = req.headers;
-      socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
-      socket.resume();
-    });
-    await new Promise<void>((resolve) => backendServer.listen(0, '127.0.0.1', resolve));
-    stopBackend = () => {
-      upgradedSocket?.destroy();
-      return new Promise<void>((resolve) => backendServer.close(() => resolve()));
-    };
-    const identity = { id: 'owner', username: 'Owner' };
-    const controller = new RemoteAuthController({
-      getIdentity: async () => identity,
-      createBackendSession: async () => ({
-        identity,
-        headers: {
-          Authorization: 'Bearer trusted-core-token',
-          Cookie: 'aionui-csrf-token=trusted-csrf',
-          'x-csrf-token': 'trusted-csrf',
-        },
-      }),
-    });
-    handle = await startStaticServer({
-      staticDir,
-      backendPort: (backendServer.address() as AddressInfo).port,
-      port: 0,
-      remoteAuth: controller,
-    });
-    const cookie = await pairRemoteBrowser(handle, controller);
-    const socket = connect({ host: '127.0.0.1', port: handle.port });
-    await once(socket, 'connect');
-    socket.write(
-      `GET /ws HTTP/1.1\r\nHost: 127.0.0.1:${handle.port}\r\nOrigin: ${handle.localUrl}\r\nCookie: ${cookie}\r\nAuthorization: Bearer attacker\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`
-    );
-    const [data] = await once(socket, 'data');
-    expect(data.toString()).toContain('101 Switching Protocols');
-    expect(upgradedHeaders).toMatchObject({
-      authorization: 'Bearer trusted-core-token',
-      cookie: 'aionui-csrf-token=trusted-csrf',
-      'x-csrf-token': 'trusted-csrf',
-    });
-    const closed = once(socket, 'close');
-    controller.stop();
-    await closed;
-  });
+  it.each(['local', 'public'])(
+    'authenticates %s WebSocket upgrades and closes them when their ingress stops',
+    async (transport) => {
+      const backendServer = http.createServer();
+      let upgradedHeaders: http.IncomingHttpHeaders | undefined;
+      let upgradedSocket: Socket | undefined;
+      backendServer.on('upgrade', (req, socket) => {
+        upgradedSocket = socket;
+        upgradedHeaders = req.headers;
+        socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
+        socket.resume();
+      });
+      await new Promise<void>((resolve) => backendServer.listen(0, '127.0.0.1', resolve));
+      stopBackend = () => {
+        upgradedSocket?.destroy();
+        return new Promise<void>((resolve) => backendServer.close(() => resolve()));
+      };
+      const identity = { id: 'owner', username: 'Owner' };
+      const controller = new RemoteAuthController({
+        getIdentity: async () => identity,
+        createBackendSession: async () => ({
+          identity,
+          headers: {
+            Authorization: 'Bearer trusted-core-token',
+            Cookie: 'aionui-csrf-token=trusted-csrf',
+            'x-csrf-token': 'trusted-csrf',
+          },
+        }),
+      });
+      handle = await startStaticServer({
+        staticDir,
+        backendPort: (backendServer.address() as AddressInfo).port,
+        port: 0,
+        remoteAuth: controller,
+      });
+      const ingressHeaders = transport === 'public' ? { ...PUBLIC_HEADERS, Origin: PUBLIC_INGRESS.origin } : {};
+      if (transport === 'public') controller.setPublicIngress(PUBLIC_INGRESS);
+      const cookie = await pairRemoteBrowser(handle, controller, ingressHeaders);
+      const socket = connect({ host: '127.0.0.1', port: handle.port });
+      await once(socket, 'connect');
+      socket.write(
+        `GET /ws HTTP/1.1\r\nHost: ${transport === 'public' ? PUBLIC_HEADERS.Host : `127.0.0.1:${handle.port}`}\r\nOrigin: ${transport === 'public' ? PUBLIC_INGRESS.origin : handle.localUrl}\r\n${transport === 'public' ? `X-AionUi-Tunnel-Secret: ${PUBLIC_INGRESS.secret}\r\n` : ''}Cookie: ${cookie}\r\nAuthorization: Bearer attacker\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`
+      );
+      const [data] = await once(socket, 'data');
+      expect(data.toString()).toContain('101 Switching Protocols');
+      expect(upgradedHeaders).toMatchObject({
+        authorization: 'Bearer trusted-core-token',
+        cookie: 'aionui-csrf-token=trusted-csrf',
+        'x-csrf-token': 'trusted-csrf',
+      });
+      expect(upgradedHeaders?.['x-aionui-tunnel-secret']).toBeUndefined();
+      const closed = once(socket, 'close');
+      if (transport === 'public') controller.setPublicIngress(null);
+      else await controller.stop();
+      await closed;
+    }
+  );
 
   it('rejects unpaired WebSocket upgrades before reaching Core', async () => {
     const controller = new RemoteAuthController({

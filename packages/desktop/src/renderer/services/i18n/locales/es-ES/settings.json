@@ -1550,5 +1550,14 @@
   "webui.pairingCode": "Código de vinculación",
   "webui.pairingExpires": "El código caduca en {{seconds}} segundos y se renueva automáticamente.",
   "webui.pairingRefresh": "Renovar código de vinculación",
-  "webui.pairingGenerateFailed": "No se ha podido generar un código de vinculación."
+  "webui.pairingGenerateFailed": "No se ha podido generar un código de vinculación.",
+  "webui.publicUrl": "URL pública",
+  "webui.publicConnecting": "Conectando el acceso público…",
+  "webui.publicUnavailable": "Tu empresa no ha habilitado el acceso público. El WebUI local sigue disponible.",
+  "webui.publicWaiting": "Esperando a que se cierre la conexión anterior…",
+  "webui.publicExpired": "El acceso público ha caducado. Reconectando…",
+  "webui.publicSignIn": "Inicia sesión de nuevo para restablecer el acceso público.",
+  "webui.publicBinaryMissing": "Falta el componente de conexión integrado o está dañado. Reinstala la aplicación.",
+  "webui.publicFailed": "La conexión pública ha fallado. El WebUI local sigue disponible.",
+  "webui.lanAccess": "Permitir acceso por LAN"
 }

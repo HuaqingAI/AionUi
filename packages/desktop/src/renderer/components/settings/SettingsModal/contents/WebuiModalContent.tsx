@@ -33,6 +33,7 @@ const WebuiModalContent: React.FC = () => {
   const [serverRevision, setServerRevision] = useState(0);
   const pairingRequest = useRef(0);
   const pairingInFlight = useRef(false);
+  const statusRevision = useRef(0);
 
   const clearPairing = useCallback(() => {
     pairingRequest.current += 1;
@@ -42,7 +43,9 @@ const WebuiModalContent: React.FC = () => {
   }, []);
 
   const loadStatus = useCallback(async () => {
+    const revision = statusRevision.current;
     const snapshot = await webui.getStatus.invoke();
+    if (revision !== statusRevision.current) return;
     setStatus(snapshot);
     if (snapshot.running) setAllowRemote(snapshot.allowRemote);
   }, []);
@@ -53,10 +56,13 @@ const WebuiModalContent: React.FC = () => {
       .catch(() => Message.error(t('settings.webui.operationFailed')))
       .finally(() => setLoading(false));
     return webui.statusChanged.on((data) => {
+      statusRevision.current += 1;
       if (!data.running) {
         clearPairing();
         setServerRevision((revision) => revision + 1);
-        setStatus((previous) => (previous ? { ...previous, running: false } : null));
+        setStatus((previous) =>
+          previous ? { ...previous, running: false, publicUrl: undefined, tunnelState: 'disabled' } : null
+        );
         return;
       }
       setStatus((previous) => ({
@@ -67,6 +73,7 @@ const WebuiModalContent: React.FC = () => {
         port: data.port ?? WEBUI_DEFAULT_PORT,
         localUrl: data.localUrl ?? `http://localhost:${WEBUI_DEFAULT_PORT}`,
         allowRemote: data.allowRemote ?? previous?.allowRemote ?? false,
+        publicUrl: data.publicUrl,
       }));
     });
   }, [clearPairing, isDesktop, loadStatus, t]);
@@ -74,31 +81,29 @@ const WebuiModalContent: React.FC = () => {
   const handleToggle = async (enabled: boolean) => {
     if (busy || loading) return;
     clearPairing();
-    const previousAllowRemote = allowRemote;
     setBusy(true);
     try {
       if (enabled) {
-        setAllowRemote(true);
-        await configService.set(ALLOW_REMOTE_KEY, true);
-        const result = await webui.start.invoke({ port: WEBUI_DEFAULT_PORT, allowRemote: true });
-        setAllowRemote(result.allowRemote);
-        setStatus((previous) => ({
-          ...previous,
-          ...result,
-          running: true,
-          adminUsername: previous?.adminUsername ?? '',
-        }));
+        const revision = statusRevision.current;
+        const result = await webui.start.invoke({ port: WEBUI_DEFAULT_PORT, allowRemote });
+        if (revision === statusRevision.current) {
+          setAllowRemote(result.allowRemote);
+          setStatus((previous) => ({
+            ...previous,
+            ...result,
+            running: true,
+            adminUsername: previous?.adminUsername ?? '',
+          }));
+        }
         Message.success(t('settings.webui.startSuccess'));
       } else {
         await webui.stop.invoke();
-        setStatus((previous) => (previous ? { ...previous, running: false } : null));
+        setStatus((previous) =>
+          previous ? { ...previous, running: false, publicUrl: undefined, tunnelState: 'disabled' } : null
+        );
         Message.success(t('settings.webui.stopSuccess'));
       }
     } catch {
-      if (enabled) {
-        setAllowRemote(previousAllowRemote);
-        await configService.set(ALLOW_REMOTE_KEY, previousAllowRemote).catch((): void => {});
-      }
       await loadStatus().catch((): void => {});
       Message.error(t('settings.webui.operationFailed'));
     } finally {
@@ -115,8 +120,9 @@ const WebuiModalContent: React.FC = () => {
     try {
       await configService.set(ALLOW_REMOTE_KEY, checked);
       if (status?.running) {
+        const revision = statusRevision.current;
         const result = await webui.start.invoke({ port: status.port, allowRemote: checked });
-        setStatus({ ...status, ...result, running: true });
+        if (revision === statusRevision.current) setStatus({ ...status, ...result, running: true });
         Message.success(t('settings.webui.restartSuccess'));
       }
     } catch {
@@ -139,6 +145,32 @@ const WebuiModalContent: React.FC = () => {
   };
 
   const accessUrl = status?.allowRemote && status.networkUrl ? status.networkUrl : status?.localUrl;
+  const publicUrl = status?.running && status.tunnelState === 'ready' ? status.publicUrl : undefined;
+  let publicStatus: string | null = null;
+  if (status?.running) {
+    switch (status.tunnelState) {
+      case 'disabled':
+      case 'ready':
+        break;
+      case 'unavailable':
+      case undefined:
+        publicStatus = t('settings.webui.publicUnavailable');
+        break;
+      case 'waitingPreviousInstance':
+        publicStatus = t('settings.webui.publicWaiting');
+        break;
+      case 'expired':
+        publicStatus = t('settings.webui.publicExpired');
+        break;
+      case 'error':
+        if (status.tunnelErrorCode === 'signInRequired') publicStatus = t('settings.webui.publicSignIn');
+        else if (status.tunnelErrorCode === 'binaryUnavailable') publicStatus = t('settings.webui.publicBinaryMissing');
+        else publicStatus = t('settings.webui.publicFailed');
+        break;
+      default:
+        publicStatus = t('settings.webui.publicConnecting');
+    }
+  }
   const pairingReady = isDesktop && status?.running === true && !busy && !loading;
   const generatePairingCode = useCallback(async () => {
     if (!pairingReady || pairingInFlight.current) return;
@@ -254,7 +286,39 @@ const WebuiModalContent: React.FC = () => {
               </div>
             </PreferenceRow>
           )}
-          <PreferenceRow label={t('settings.webui.allowRemote')}>
+          {publicUrl && (
+            <PreferenceRow label={t('settings.webui.publicUrl')}>
+              <div className='flex items-center gap-8px min-w-0'>
+                <Button
+                  type='text'
+                  className='font-mono'
+                  onClick={() =>
+                    void shell.openExternal
+                      .invoke(publicUrl)
+                      .catch(() => Message.error(t('settings.webui.operationFailed')))
+                  }
+                >
+                  {publicUrl}
+                </Button>
+                <Tooltip content={t('common.copy')}>
+                  <Button
+                    type='text'
+                    size='mini'
+                    aria-label={t('settings.webui.publicUrl')}
+                    onClick={() => void copy(publicUrl)}
+                  >
+                    <Copy size={16} />
+                  </Button>
+                </Tooltip>
+              </div>
+            </PreferenceRow>
+          )}
+          {publicStatus && (
+            <p role='status' className='m-0 text-12px text-t-secondary'>
+              {publicStatus}
+            </p>
+          )}
+          <PreferenceRow label={t('settings.webui.lanAccess')}>
             <Switch checked={allowRemote} disabled={busy || loading} onChange={handleAllowRemoteChange} />
           </PreferenceRow>
         </div>

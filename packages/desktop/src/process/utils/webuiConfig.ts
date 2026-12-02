@@ -19,6 +19,10 @@ import {
 import type { HTHCoreIdentityService } from '@process/services/hth/coreIdentityService';
 import { webui } from '@/common/adapter/ipcBridge';
 import { getDataPath } from './utils';
+import { RemoteTunnelService } from '@process/services/remote-tunnel/RemoteTunnelService';
+import { createFrpcRuntime } from '@process/services/remote-tunnel/runtime';
+import type { TunnelAccess } from '@process/services/remote-tunnel/validation';
+import type { RemoteTunnelStatus } from '@/common/types/remoteTunnel';
 
 const WEBUI_CONFIG_FILE = 'webui.config.json';
 const DESKTOP_WEBUI_ENABLED_KEY = 'webui.desktop.enabled';
@@ -28,16 +32,40 @@ const DESKTOP_WEBUI_PORT_KEY = 'webui.desktop.port';
 let identityService: Pick<HTHCoreIdentityService, 'fetch' | 'getRemoteIdentity' | 'createRemoteSession'> | undefined;
 let readDesktopInfo: RemoteAuthControllerOptions['getDesktopInfo'];
 let runAssistantSync: RemoteAuthControllerOptions['syncAssistants'];
+let tunnelService: RemoteTunnelService | undefined;
 
 /** Attach the authenticated desktop identity before WebUI can be enabled. */
 export function configureDesktopWebUIIdentity(
   service: NonNullable<typeof identityService>,
   getDesktopInfo: NonNullable<RemoteAuthControllerOptions['getDesktopInfo']>,
-  syncAssistants?: RemoteAuthControllerOptions['syncAssistants']
+  syncAssistants?: RemoteAuthControllerOptions['syncAssistants'],
+  getTunnelAccess?: () => Promise<TunnelAccess | null>
 ): void {
   identityService = service;
   readDesktopInfo = getDesktopInfo;
   runAssistantSync = syncAssistants;
+  if (getTunnelAccess) {
+    tunnelService = new RemoteTunnelService({
+      getAccess: getTunnelAccess,
+      createRuntime: (lease, ingress, port, deviceId, signal) =>
+        createFrpcRuntime(
+          {
+            resourcesPath: process.resourcesPath,
+            appPath: app.getAppPath(),
+            userDataPath: app.getPath('userData'),
+            isPackaged: app.isPackaged,
+          },
+          lease,
+          ingress,
+          port,
+          deviceId,
+          signal
+        ),
+      onStatus: () => {
+        if (currentHandle) webui.statusChanged.emit(getDesktopWebUIStatus());
+      },
+    });
+  }
 }
 
 /** Return only the public identity associated with the desktop account. */
@@ -205,11 +233,12 @@ export type DesktopWebUIHandle = {
   networkUrl?: string;
   lanIP?: string;
   authMode: 'pairing';
-};
+} & Partial<RemoteTunnelStatus>;
 
 type ActiveWebUI = WebHostHandle & DesktopWebUIHandle & { remoteAuth: RemoteAuthController };
 let currentHandle: ActiveWebUI | null = null;
 let lifecycleOperation: Promise<unknown> = Promise.resolve();
+let lifecycleGeneration = 0;
 let autoRestoredIdentity: string | undefined;
 let restoringPreferences = false;
 let sessionStore: FileRemoteSessionStore | undefined;
@@ -233,7 +262,10 @@ async function closeDesktopWebUI(handle: ActiveWebUI): Promise<void> {
 
 /** Start or restart the HTTP gateway using the active desktop identity. */
 export function startDesktopWebUI(opts: { port?: number; allowRemote?: boolean }): Promise<DesktopWebUIHandle> {
+  const generation = ++lifecycleGeneration;
+  const stoppedTunnel = tunnelService?.stop();
   const operation = lifecycleOperation.then(async () => {
+    await stoppedTunnel;
     const service = identityService;
     const identity = await service?.getRemoteIdentity();
     if (!service || !identity) throw new Error('Sign in on the desktop before enabling WebUI');
@@ -243,11 +275,7 @@ export function startDesktopWebUI(opts: { port?: number; allowRemote?: boolean }
     if (currentHandle) {
       const previous = currentHandle;
       currentHandle = null;
-      try {
-        if (previous.allowRemote && !allowRemote) await previous.remoteAuth.revokeSessions();
-      } finally {
-        await closeDesktopWebUI(previous);
-      }
+      await closeDesktopWebUI(previous);
     }
     const preferredPort = parsePortValue(opts.port) ?? DEFAULT_WEBUI_PORT;
     const sysDir = getSystemDir();
@@ -288,6 +316,9 @@ export function startDesktopWebUI(opts: { port?: number; allowRemote?: boolean }
         remoteAuth,
       });
       console.info('[WebUI] HTTP gateway started', { port: handle.port, allowRemote });
+      if (generation === lifecycleGeneration) {
+        tunnelService?.start(handle.port, (context) => remoteAuth.setPublicIngress(context));
+      }
       webui.statusChanged.emit({ ...getDesktopWebUIStatus(), running: true });
       return getDesktopWebUIStatus();
     } catch (error) {
@@ -302,7 +333,10 @@ export function startDesktopWebUI(opts: { port?: number; allowRemote?: boolean }
 
 /** Explicitly disable remote access and revoke saved pairings, including while the gateway is stopped. */
 export function stopDesktopWebUI(): Promise<void> {
+  lifecycleGeneration += 1;
+  const stoppedTunnel = tunnelService?.stop();
   const operation = lifecycleOperation.then(async () => {
+    await stoppedTunnel;
     const handle = currentHandle;
     currentHandle = null;
     autoRestoredIdentity = undefined;
@@ -322,7 +356,10 @@ export function stopDesktopWebUI(): Promise<void> {
 
 /** Close the listener for a failed start without discarding existing device pairings. */
 export function suspendDesktopWebUI(): Promise<void> {
+  lifecycleGeneration += 1;
+  const stoppedTunnel = tunnelService?.stop();
   const operation = lifecycleOperation.then(async () => {
+    await stoppedTunnel;
     const handle = currentHandle;
     currentHandle = null;
     if (!handle) return;
@@ -348,6 +385,7 @@ export function getDesktopWebUIStatus(): DesktopWebUIHandle & { running: boolean
       localUrl: `http://localhost:${DEFAULT_WEBUI_PORT}`,
       lanIP: resolvePreferredLanIPv4() || undefined,
       authMode: 'pairing',
+      tunnelState: 'disabled',
     };
   }
   const { port, allowRemote, localUrl, networkUrl, lanIP } = currentHandle;
@@ -359,6 +397,7 @@ export function getDesktopWebUIStatus(): DesktopWebUIHandle & { running: boolean
     networkUrl,
     lanIP,
     authMode: 'pairing',
+    ...(tunnelService?.getStatus() ?? { tunnelState: 'unavailable' as const }),
   };
 }
 

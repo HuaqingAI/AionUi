@@ -1550,5 +1550,14 @@
   "webui.pairingCode": "Pairing code",
   "webui.pairingExpires": "Code expires in {{seconds}} seconds and refreshes automatically.",
   "webui.pairingRefresh": "Refresh pairing code",
-  "webui.pairingGenerateFailed": "Failed to generate a pairing code."
+  "webui.pairingGenerateFailed": "Failed to generate a pairing code.",
+  "webui.publicUrl": "Public URL",
+  "webui.publicConnecting": "Connecting public access…",
+  "webui.publicUnavailable": "Public access is not enabled by your company. Local WebUI remains available.",
+  "webui.publicWaiting": "Waiting for the previous device connection to close…",
+  "webui.publicExpired": "Public access expired. Reconnecting…",
+  "webui.publicSignIn": "Sign in again to restore public access.",
+  "webui.publicBinaryMissing": "The bundled connection component is missing or damaged. Reinstall the app.",
+  "webui.publicFailed": "Public connection failed. Local WebUI remains available.",
+  "webui.lanAccess": "Allow LAN access"
 }

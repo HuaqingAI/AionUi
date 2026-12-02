@@ -88,6 +88,7 @@ import {
   resolveRemoteAccess,
   resolveWebUIPort,
   restoreDesktopWebUIFromPreferences,
+  suspendDesktopWebUI,
 } from './process/utils/webuiConfig';
 import {
   createOrUpdateTray,
@@ -1282,6 +1283,7 @@ installQuitCleanup({
     disposeCronResumeListener?.();
     disposeCronResumeListener = null;
   },
+  stopWebUI: suspendDesktopWebUI,
   // Stop aioncore subprocess — backend shutdown kills all agent children
   // transitively (no separate frontend workerTaskManager remains).
   stopBackend: async () => {

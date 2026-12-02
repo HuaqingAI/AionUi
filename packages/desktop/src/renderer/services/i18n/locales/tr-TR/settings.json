@@ -1550,5 +1550,14 @@
   "webui.pairingCode": "Eşleştirme kodu",
   "webui.pairingExpires": "Kod {{seconds}} saniye sonra geçerliliğini yitirecek ve otomatik olarak yenilenecek.",
   "webui.pairingRefresh": "Eşleştirme kodunu yenile",
-  "webui.pairingGenerateFailed": "Eşleştirme kodu oluşturulamadı."
+  "webui.pairingGenerateFailed": "Eşleştirme kodu oluşturulamadı.",
+  "webui.publicUrl": "Genel URL",
+  "webui.publicConnecting": "Genel erişime bağlanılıyor…",
+  "webui.publicUnavailable": "Şirketiniz genel erişimi etkinleştirmedi. Yerel WebUI kullanılabilir durumda.",
+  "webui.publicWaiting": "Önceki cihaz bağlantısının kapanması bekleniyor…",
+  "webui.publicExpired": "Genel erişimin süresi doldu. Yeniden bağlanılıyor…",
+  "webui.publicSignIn": "Genel erişimi geri yüklemek için yeniden oturum açın.",
+  "webui.publicBinaryMissing": "Yerleşik bağlantı bileşeni eksik veya hasarlı. Uygulamayı yeniden yükleyin.",
+  "webui.publicFailed": "Genel bağlantı başarısız oldu. Yerel WebUI kullanılabilir durumda.",
+  "webui.lanAccess": "LAN erişimine izin ver"
 }

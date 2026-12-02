@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 
@@ -13,7 +13,10 @@ export type PersistedRemoteSession = {
   identity: RemoteIdentity;
   createdAt: number;
   expiresAt: number;
+  publicOrigin?: string;
 };
+
+export type PublicIngressContext = { origin: string; secret: string; probeKey: string; leaseId: string };
 
 export type RemoteDesktopOperation =
   | 'account'
@@ -29,6 +32,7 @@ export type RemoteDesktopOperation =
 export type RemoteAssistantSyncRequest = { syncId: string; background?: boolean };
 
 export type RemoteAuthControllerOptions = {
+  localOrigins?: readonly string[];
   getIdentity: () => Promise<RemoteIdentity | null>;
   createBackendSession: (identity: RemoteIdentity) => Promise<RemoteBackendSession>;
   getDesktopInfo?: (operation: RemoteDesktopOperation, query: URLSearchParams) => Promise<unknown>;
@@ -55,11 +59,13 @@ type RemoteSession = {
   backendRefresh?: Promise<boolean>;
   createdAt: number;
   expiresAt: number;
+  publicOrigin?: string;
   sockets: Set<Socket>;
 };
 
 const SESSION_COOKIE = 'hqbuddy-webui-session';
 const CSRF_COOKIE = 'hqbuddy-webui-csrf';
+const TUNNEL_HEADER = 'x-aionui-tunnel-secret';
 const PAIRING_LIFETIME_MS = 3 * 60 * 1000;
 const PRE_SESSION_CSRF_LIFETIME_MS = 5 * 60 * 1000;
 const BACKEND_RENEWAL_LEAD_MS = 60 * 1000;
@@ -99,6 +105,7 @@ function persistedSession(session: RemoteSession): PersistedRemoteSession {
     identity: { ...session.identity },
     createdAt: session.createdAt,
     expiresAt: session.expiresAt,
+    ...(session.publicOrigin ? { publicOrigin: session.publicOrigin } : {}),
   };
 }
 
@@ -117,6 +124,12 @@ export class RemoteAuthController {
   private readonly sessions = new Map<string, RemoteSession>();
   private readonly sessionsById = new Map<string, RemoteSession>();
   private readonly pendingCsrf = new Map<string, number>();
+  private readonly localOrigins = new Set<string>();
+  private readonly publicSockets = new Set<Socket>();
+  private readonly requestIngress = new WeakMap<IncomingMessage, PublicIngressContext | 'local'>();
+  private publicIngress: PublicIngressContext | null = null;
+  private probeWindowStartedAt = Date.now();
+  private probeRequests = 0;
   private committedSessions: RemoteSession[] = [];
   private initialization?: Promise<void>;
   private shutdown?: Promise<void>;
@@ -133,8 +146,80 @@ export class RemoteAuthController {
   private readonly sweepTimer: ReturnType<typeof setInterval>;
 
   constructor(private readonly options: RemoteAuthControllerOptions) {
+    this.setLocalOrigins(options.localOrigins ?? []);
     this.sweepTimer = setInterval(() => void this.sweep(), 5000);
     this.sweepTimer.unref();
+  }
+
+  /** Configure exact HTTP origins only after the host has bound its actual listening port. */
+  setLocalOrigins(origins: readonly string[]): void {
+    const normalized = origins.map((origin) => {
+      const url = new URL(origin);
+      if (url.protocol !== 'http:' || url.pathname !== '/' || url.search || url.hash || url.username || url.password)
+        throw new Error('Invalid local WebUI origin');
+      return url.origin;
+    });
+    this.localOrigins.clear();
+    for (const origin of normalized) this.localOrigins.add(origin);
+  }
+
+  /** Replace the trusted local tunnel ingress and close connections from its previous run. */
+  setPublicIngress(context: PublicIngressContext | null): void {
+    if (context && this.stopped) throw new RemoteSessionInactiveError('Remote WebUI is stopped');
+    let next: PublicIngressContext | null = null;
+    if (context) {
+      const url = new URL(context.origin);
+      if (
+        url.protocol !== 'https:' ||
+        url.origin !== context.origin ||
+        url.port ||
+        !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(url.hostname) ||
+        !/^[A-Za-z0-9_-]{32,128}$/.test(context.secret) ||
+        !/^[A-Za-z0-9_-]{32,128}$/.test(context.probeKey) ||
+        !/^[A-Za-z0-9_-]{1,128}$/.test(context.leaseId)
+      )
+        throw new Error('Invalid public WebUI ingress');
+      next = { ...context };
+    }
+    if (
+      next &&
+      this.publicIngress &&
+      Object.entries(next).every(([key, value]) => this.publicIngress?.[key as keyof PublicIngressContext] === value)
+    )
+      return;
+    this.publicIngress = next;
+    for (const socket of this.publicSockets) socket.destroy();
+    this.publicSockets.clear();
+  }
+
+  private ingressOrigin(req: IncomingMessage): string | null {
+    const host = req.headers.host;
+    if (!host || /[^A-Za-z0-9.:[\]-]/.test(host)) return null;
+    if (req.rawHeaders?.filter((value, index) => index % 2 === 0 && value.toLowerCase() === 'host').length > 1)
+      return null;
+    let target: URL;
+    try {
+      target = new URL(`http://${host}`);
+    } catch {
+      return null;
+    }
+    if (target.host !== host.toLowerCase()) return null;
+    const previous = this.requestIngress.get(req);
+    if (previous && previous !== 'local' && previous !== this.publicIngress) return null;
+    const context = this.publicIngress;
+    const marker = req.headers[TUNNEL_HEADER];
+    if (context && target.host === new URL(context.origin).host) {
+      if (typeof marker !== 'string' || !timingSafeEqual(this.hash(marker), this.hash(context.secret))) return null;
+      this.requestIngress.set(req, context);
+      if (!this.publicSockets.has(req.socket)) {
+        this.publicSockets.add(req.socket);
+        req.socket.once('close', () => this.publicSockets.delete(req.socket));
+      }
+      return context.origin;
+    }
+    if (marker !== undefined || !this.localOrigins.has(target.origin)) return null;
+    this.requestIngress.set(req, 'local');
+    return target.origin;
   }
 
   /** Restore only browser credential hashes; Core credentials are renewed on demand. */
@@ -173,6 +258,9 @@ export class RemoteAuthController {
           item.createdAt > Date.now() ||
           typeof item.expiresAt !== 'number' ||
           item.expiresAt !== sessionExpiresAt(item.createdAt) ||
+          (item.publicOrigin !== undefined &&
+            (typeof item.publicOrigin !== 'string' ||
+              !/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(item.publicOrigin))) ||
           (restored[0] && restored[0].identity.id !== item.identity.id)
         )
           throw new Error('Invalid remote session store');
@@ -190,6 +278,7 @@ export class RemoteAuthController {
           },
           createdAt: item.createdAt,
           expiresAt: item.expiresAt,
+          ...(item.publicOrigin ? { publicOrigin: item.publicOrigin } : {}),
           headers: {},
           sockets: new Set(),
         });
@@ -298,9 +387,43 @@ export class RemoteAuthController {
 
   /** Handle remote authentication routes before the Core proxy runs. */
   async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+    const origin = this.ingressOrigin(req);
+    if (!origin) {
+      this.respond(res, 403, { success: false, code: 'REMOTE_INGRESS_FORBIDDEN' });
+      return true;
+    }
+    if (origin.startsWith('https:')) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    if (req.headers.origin && !this.hasSameOrigin(req)) {
+      this.respond(res, 403, { success: false, code: 'CSRF_INVALID' });
+      return true;
+    }
     const path = this.requestPath(req);
     if (!path) {
       this.respond(res, 400, { success: false, code: 'INVALID_REQUEST' });
+      return true;
+    }
+    if (path === '/_aionui/tunnel-check') {
+      const context = this.publicIngress;
+      const challenge = req.headers['x-aionui-probe-challenge'];
+      if (this.stopped || !context || origin !== context.origin) {
+        this.respond(res, 403, { success: false, code: 'REMOTE_INGRESS_FORBIDDEN' });
+        return true;
+      }
+      if (req.method !== 'GET' || typeof challenge !== 'string' || !/^[A-Za-z0-9_-]{32,128}$/.test(challenge)) {
+        this.respond(res, 400, { success: false, code: 'INVALID_REQUEST' });
+        return true;
+      }
+      if (Date.now() - this.probeWindowStartedAt >= 60_000) {
+        this.probeWindowStartedAt = Date.now();
+        this.probeRequests = 0;
+      }
+      if (++this.probeRequests > 60) {
+        this.respond(res, 429, { success: false, code: 'REMOTE_PROBE_RATE_LIMITED' });
+        return true;
+      }
+      const proof = createHmac('sha256', context.probeKey).update(`${challenge}|${context.leaseId}`).digest('hex');
+      this.respond(res, 200, { proof });
       return true;
     }
     if (path === '/api/remote/assistant-sync') {
@@ -332,6 +455,10 @@ export class RemoteAuthController {
     }
 
     const identity = await this.refreshIdentity();
+    if (this.ingressOrigin(req) !== origin) {
+      this.respond(res, 503, { success: false, code: 'REMOTE_WEBUI_STOPPED' });
+      return true;
+    }
     const session = this.findSession(req, identity);
     if (isStatus) {
       const storedSession = this.findStoredSession(req);
@@ -379,7 +506,14 @@ export class RemoteAuthController {
         this.respond(res, 503, { success: false, code: 'REMOTE_SESSION_STORE_UNAVAILABLE' });
         return true;
       }
-      res.setHeader('Set-Cookie', [this.cookie(SESSION_COOKIE, '', true, 0), this.cookie(CSRF_COOKIE, '', false, 0)]);
+      if (this.ingressOrigin(req) !== origin) {
+        this.respond(res, 503, { success: false, code: 'REMOTE_WEBUI_STOPPED' });
+        return true;
+      }
+      res.setHeader('Set-Cookie', [
+        this.cookie(req, SESSION_COOKIE, '', true, 0),
+        this.cookie(req, CSRF_COOKIE, '', false, 0),
+      ]);
       res.once('finish', () => req.socket.destroy());
       this.respond(res, 200, { success: true });
       return true;
@@ -391,7 +525,7 @@ export class RemoteAuthController {
 
   /** Authorize a proxied HTTP/WS request and return server-owned Core headers. */
   async authorizeRequest(req: IncomingMessage): Promise<AuthorizedRemoteRequest | null> {
-    if (this.stopped) return null;
+    if (this.stopped || !this.ingressOrigin(req)) return null;
     const path = this.requestPath(req);
     if (!path || this.isBlockedPath(path)) return null;
     const identity = await this.refreshIdentity();
@@ -403,7 +537,7 @@ export class RemoteAuthController {
     if (req.headers.origin && !this.hasSameOrigin(req)) return null;
     if (isUnsafeMethod && !this.hasSessionCsrf(req, session)) return null;
     if (!(await this.ensureBackendSession(session))) return null;
-    if (this.stopped || this.storeFailed || this.sessionsById.get(session.id) !== session || this.isExpired(session))
+    if (this.stopped || this.storeFailed || this.findSession(req, identity) !== session || this.isExpired(session))
       return null;
     return { headers: { ...session.headers }, sessionId: session.id };
   }
@@ -451,8 +585,12 @@ export class RemoteAuthController {
   /** Associate a live HTTP/WS socket with its revocable browser session. */
   trackSocket(sessionId: string, socket: Socket): void {
     const session = this.sessionsById.get(sessionId);
-    if (!session || this.isExpired(session)) {
-      if (session) this.revokeSession(session, 'expired');
+    if (
+      !session ||
+      this.isExpired(session) ||
+      (session.publicOrigin && session.publicOrigin !== this.publicIngress?.origin)
+    ) {
+      if (session && this.isExpired(session)) this.revokeSession(session, 'expired');
       socket.destroy();
       return;
     }
@@ -465,6 +603,7 @@ export class RemoteAuthController {
   stop(): Promise<void> {
     if (this.stopped) return this.shutdown ?? Promise.resolve();
     this.stopped = true;
+    this.setPublicIngress(null);
     this.identityVersion++;
     clearInterval(this.sweepTimer);
     this.pairingCode = null;
@@ -680,6 +819,11 @@ export class RemoteAuthController {
     identity: RemoteIdentity | null,
     previousSession: RemoteSession | null
   ): Promise<void> {
+    const origin = this.ingressOrigin(req);
+    if (!origin) {
+      this.respond(res, 403, { success: false, code: 'REMOTE_INGRESS_FORBIDDEN' });
+      return;
+    }
     if (this.rejectRateLimitedPairing(res)) return;
     if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       this.respond(res, 415, { success: false, code: 'JSON_REQUIRED' });
@@ -711,7 +855,7 @@ export class RemoteAuthController {
     // Consume before awaiting Core so concurrent requests cannot replay a code.
     this.pairingCode = null;
     const preSessionCsrf = this.readCookie(req, CSRF_COOKIE);
-    if (preSessionCsrf) this.pendingCsrf.delete(this.hash(preSessionCsrf).toString('hex'));
+    if (preSessionCsrf) this.pendingCsrf.delete(this.csrfKey(req, preSessionCsrf));
     let backend: RemoteBackendSession;
     try {
       backend = await this.options.createBackendSession({ ...identity });
@@ -720,7 +864,8 @@ export class RemoteAuthController {
         !currentIdentity ||
         currentIdentity.id !== identity.id ||
         backend.identity.id !== identity.id ||
-        pairingCode.identityVersion !== this.identityVersion
+        pairingCode.identityVersion !== this.identityVersion ||
+        this.ingressOrigin(req) !== origin
       ) {
         throw new Error('Remote identity changed during pairing');
       }
@@ -741,6 +886,7 @@ export class RemoteAuthController {
       backendExpiresAt: backend.expiresAt,
       createdAt: now,
       expiresAt: sessionExpiresAt(now),
+      ...(origin.startsWith('https:') ? { publicOrigin: origin } : {}),
       sockets: new Set(),
     };
     try {
@@ -761,14 +907,19 @@ export class RemoteAuthController {
       });
       return;
     }
-    if (this.stopped || this.storeFailed || this.sessionsById.get(session.id) !== session) {
+    if (
+      this.stopped ||
+      this.storeFailed ||
+      this.sessionsById.get(session.id) !== session ||
+      this.ingressOrigin(req) !== origin
+    ) {
       this.respond(res, 503, { success: false, code: 'REMOTE_WEBUI_STOPPED' });
       return;
     }
     const maxAge = Math.max(0, Math.floor((session.expiresAt - Date.now()) / 1000));
     res.setHeader('Set-Cookie', [
-      this.cookie(SESSION_COOKIE, sessionToken, true, maxAge),
-      this.cookie(CSRF_COOKIE, csrf, false, maxAge),
+      this.cookie(req, SESSION_COOKIE, sessionToken, true, maxAge),
+      this.cookie(req, CSRF_COOKIE, csrf, false, maxAge),
     ]);
     console.info('[RemoteWebUI] session created', { sessionId: session.id });
     this.respond(res, 200, { success: true, user: { ...session.identity } });
@@ -897,10 +1048,13 @@ export class RemoteAuthController {
   }
 
   private findStoredSession(req: IncomingMessage): RemoteSession | null {
+    const origin = this.ingressOrigin(req);
+    if (!origin) return null;
     const token = this.readCookie(req, SESSION_COOKIE);
     if (!token) return null;
     const session = this.sessions.get(this.hash(token).toString('hex'));
     if (!session) return null;
+    if (session.publicOrigin !== (origin.startsWith('https:') ? origin : undefined)) return null;
     if (this.isExpired(session)) {
       this.revokeSession(session, 'expired');
       return null;
@@ -938,32 +1092,34 @@ export class RemoteAuthController {
     return (
       typeof header === 'string' &&
       cookie === header &&
-      (this.pendingCsrf.get(this.hash(header).toString('hex')) ?? 0) > Date.now()
+      (this.pendingCsrf.get(this.csrfKey(req, header)) ?? 0) > Date.now()
     );
   }
 
   private ensurePreSessionCsrf(req: IncomingMessage, res: ServerResponse): void {
     const current = this.readCookie(req, CSRF_COOKIE);
-    if (current && (this.pendingCsrf.get(this.hash(current).toString('hex')) ?? 0) > Date.now()) return;
+    if (current && (this.pendingCsrf.get(this.csrfKey(req, current)) ?? 0) > Date.now()) return;
     if (this.pendingCsrf.size >= MAX_PENDING_CSRF) {
       const oldest = this.pendingCsrf.keys().next().value;
       if (oldest) this.pendingCsrf.delete(oldest);
     }
     const token = randomBytes(32).toString('base64url');
-    this.pendingCsrf.set(this.hash(token).toString('hex'), Date.now() + PRE_SESSION_CSRF_LIFETIME_MS);
-    res.setHeader('Set-Cookie', this.cookie(CSRF_COOKIE, token, false, PRE_SESSION_CSRF_LIFETIME_MS / 1000));
+    this.pendingCsrf.set(this.csrfKey(req, token), Date.now() + PRE_SESSION_CSRF_LIFETIME_MS);
+    res.setHeader('Set-Cookie', this.cookie(req, CSRF_COOKIE, token, false, PRE_SESSION_CSRF_LIFETIME_MS / 1000));
+  }
+
+  private csrfKey(req: IncomingMessage, token: string): string {
+    return `${this.ingressOrigin(req)}|${this.hash(token).toString('hex')}`;
   }
 
   private hasSameOrigin(req: IncomingMessage): boolean {
     const origin = req.headers.origin;
-    const host = req.headers.host;
-    if (!origin || !host || /[/\\@?#]/.test(host)) return false;
+    const target = this.ingressOrigin(req);
+    if (!origin || !target) return false;
     try {
       const source = new URL(origin);
-      const target = new URL(`http://${host}`);
       return (
-        source.protocol === 'http:' &&
-        source.origin === target.origin &&
+        source.origin === target &&
         source.pathname === '/' &&
         !source.username &&
         !source.password &&
@@ -977,6 +1133,7 @@ export class RemoteAuthController {
 
   private requestPath(req: IncomingMessage): string | null {
     try {
+      if (!req.url?.startsWith('/') || req.url.startsWith('//')) return null;
       const path = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname).replace(/\/{2,}/g, '/');
       return path.includes('\0') ? null : path;
     } catch {
@@ -994,6 +1151,9 @@ export class RemoteAuthController {
   }
 
   private readCookie(req: IncomingMessage, name: string): string | null {
+    const origin = this.ingressOrigin(req);
+    if (!origin) return null;
+    if (origin.startsWith('https:')) name = `__Host-${name}`;
     const matches = (req.headers.cookie ?? '')
       .split(';')
       .map((cookie) => cookie.trim())
@@ -1003,8 +1163,11 @@ export class RemoteAuthController {
     return /^[A-Za-z0-9_-]{43}$/.test(value) ? value : null;
   }
 
-  private cookie(name: string, value: string, httpOnly: boolean, maxAge: number): string {
-    return `${name}=${value}; Path=/; SameSite=Strict; Max-Age=${maxAge}${httpOnly ? '; HttpOnly' : ''}`;
+  private cookie(req: IncomingMessage, name: string, value: string, httpOnly: boolean, maxAge: number): string {
+    const origin = this.ingressOrigin(req);
+    if (!origin) throw new RemoteSessionInactiveError('Remote ingress is no longer active');
+    const secure = origin.startsWith('https:');
+    return `${secure ? '__Host-' : ''}${name}=${value}; Path=/; SameSite=Strict; Max-Age=${maxAge}${httpOnly ? '; HttpOnly' : ''}${secure ? '; Secure' : ''}`;
   }
 
   private hash(value: string): Buffer {

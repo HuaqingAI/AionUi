@@ -26,6 +26,7 @@ describe('saved remote browser sessions', () => {
       identity: { id: 'account-1', username: 'Alice' },
       createdAt: Date.UTC(2026, 11, 1),
       expiresAt: Date.UTC(2027, 2, 1),
+      publicOrigin: 'https://d-device.remote.huaqing.run',
     };
     const store = new FileRemoteSessionStore(filePath);
     await expect(store.load()).resolves.toEqual([]);

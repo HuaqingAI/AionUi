@@ -789,6 +789,18 @@ try {
     version: resolveAioncoreVersion(projectRoot),
   });
 
+  const { prepareFrpc } = require('./prepareFrp');
+  const frpPlatforms = builderArgs.includes('--all')
+    ? ['win32', 'darwin', 'linux']
+    : [
+        ...(builderArgs.includes('--win') ? ['win32'] : []),
+        ...(builderArgs.includes('--mac') ? ['darwin'] : []),
+        ...(builderArgs.includes('--linux') ? ['linux'] : []),
+      ];
+  for (const platform of frpPlatforms.length ? frpPlatforms : [process.platform]) {
+    for (const arch of multiArch ? archArgs : [targetArch]) prepareFrpc({ projectRoot, platform, arch });
+  }
+
   // 6. Prepare hub resources (index.json + extension zips for offline fallback)
   execSync('node scripts/prepareHubResources.js', { stdio: 'inherit', env: process.env });
 

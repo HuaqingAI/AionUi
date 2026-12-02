@@ -157,13 +157,15 @@ export type HttpRequestOptions = {
 /** Read the gateway's session-bound CSRF token in a remote browser. */
 export function getRemoteCsrfToken(): string | undefined {
   if (typeof document === 'undefined' || typeof document.cookie !== 'string') return undefined;
-  for (const part of document.cookie.split(';')) {
-    const cookie = part.trim();
-    if (cookie.startsWith('hqbuddy-webui-csrf=')) {
-      return cookie.slice('hqbuddy-webui-csrf='.length);
-    }
-  }
-  return undefined;
+  const name =
+    typeof window !== 'undefined' && window.location?.protocol === 'https:'
+      ? '__Host-hqbuddy-webui-csrf='
+      : 'hqbuddy-webui-csrf=';
+  const matches = document.cookie
+    .split(';')
+    .map((cookie) => cookie.trim())
+    .filter((cookie) => cookie.startsWith(name));
+  return matches.length === 1 ? matches[0].slice(name.length) : undefined;
 }
 
 const SENSITIVE_LOG_KEY_PATTERN = /api[_-]?key|authorization|auth[_-]?token|access[_-]?token|refresh[_-]?token|secret/i;

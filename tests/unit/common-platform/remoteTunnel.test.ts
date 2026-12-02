@@ -1,0 +1,234 @@
+import { createHmac } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RemoteTunnelService } from '@/process/services/remote-tunnel/RemoteTunnelService';
+import { validateTunnelLease, type PublicIngress } from '@/process/services/remote-tunnel/validation';
+
+const config = {
+  enabled: true,
+  environment: 'remote',
+  domain: 'remote.huaqing.run',
+  serverAddr: 'tunnel.remote.huaqing.run',
+  serverPort: 443,
+  transport: 'tcp',
+  renewAfterSeconds: 30,
+  leaseTTLSeconds: 120,
+};
+
+function lease(id = 'lease-one') {
+  return {
+    leaseId: id,
+    publicUrl: 'https://d-abcdefghijklmnopqrstuvwx12.remote.huaqing.run',
+    subdomain: 'd-abcdefghijklmnopqrstuvwx12',
+    proxyName: 'webui-' + id,
+    serverAddr: config.serverAddr,
+    serverPort: 443,
+    transport: 'tcp',
+    credential: 'header.payload.signature',
+    expiresAt: new Date(Date.now() + 120000).toISOString(),
+    renewAfterSeconds: 30,
+  };
+}
+
+describe('automatic public WebUI connection', () => {
+  let ingress: PublicIngress | null;
+  let service: RemoteTunnelService;
+  let configValue: unknown;
+  let createResponse: (body: Record<string, unknown>) => Response | Promise<Response>;
+  let renewResponse: () => Response;
+  let proofValid: boolean;
+  let runtime: {
+    close: ReturnType<typeof vi.fn>;
+    updateCredential: ReturnType<typeof vi.fn>;
+    isProxyRunning: ReturnType<typeof vi.fn>;
+  };
+  let createRuntime: ReturnType<typeof vi.fn>;
+  let fetcher: ReturnType<typeof vi.fn<typeof fetch>>;
+  const envelope = (data: unknown) => Response.json({ success: true, data });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+    ingress = null;
+    configValue = config;
+    proofValid = true;
+    createResponse = () => envelope(lease());
+    renewResponse = () => envelope(lease());
+    runtime = {
+      close: vi.fn().mockResolvedValue(undefined),
+      updateCredential: vi.fn().mockResolvedValue(undefined),
+      isProxyRunning: vi.fn().mockResolvedValue(true),
+    };
+    createRuntime = vi.fn().mockResolvedValue(runtime);
+    fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      const target = new URL(String(url));
+      if (target.pathname.endsWith('/config')) return envelope(configValue);
+      if (target.pathname.endsWith('/leases')) return createResponse(JSON.parse(String(init?.body)));
+      if (target.pathname.endsWith('/renew')) return renewResponse();
+      if (target.pathname.endsWith('/revoke')) return envelope({ revoked: true });
+      const challenge = new Headers(init?.headers).get('X-AionUi-Probe-Challenge');
+      return Response.json({
+        proof:
+          ingress && proofValid
+            ? createHmac('sha256', ingress.probeKey)
+                .update(challenge + '|' + ingress.leaseId)
+                .digest('hex')
+            : '0'.repeat(64),
+      });
+    });
+    service = new RemoteTunnelService({
+      getAccess: async () => ({ baseUrl: 'https://hth.example.test', token: 'desktop-secret', deviceId: 'device-one' }),
+      createRuntime,
+      onStatus: () => {},
+      fetch: fetcher,
+    });
+  });
+
+  afterEach(async () => {
+    await service.stop();
+    vi.useRealTimers();
+  });
+
+  const start = async () => {
+    service.start(25809, (context) => {
+      ingress = context;
+    });
+    await vi.advanceTimersByTimeAsync(1);
+  };
+
+  it('keeps local service independent when company public access is disabled', async () => {
+    configValue = { enabled: false };
+    await start();
+    expect(service.getStatus().tunnelState).toBe('unavailable');
+    expect(createRuntime).not.toHaveBeenCalled();
+  });
+
+  it('rejects a server-directed destination outside the fixed trust configuration', async () => {
+    configValue = { ...config, serverAddr: 'untrusted.example' };
+    await start();
+    expect(service.getStatus().tunnelErrorCode).toBe('invalidConfiguration');
+    expect(createRuntime).not.toHaveBeenCalled();
+  });
+
+  it('rejects the retired test environment before creating a public tunnel', async () => {
+    configValue = { ...config, environment: 'remote-test' };
+    await start();
+    expect(service.getStatus().tunnelErrorCode).toBe('invalidConfiguration');
+    expect(createRuntime).not.toHaveBeenCalled();
+    expect(fetcher.mock.calls.some(([url]) => new URL(String(url)).pathname.endsWith('/leases'))).toBe(false);
+  });
+
+  it('uses the remote environment for lease creation, renewal and revocation', async () => {
+    await start();
+    await vi.advanceTimersByTimeAsync(30010);
+    await service.stop();
+    const operations = fetcher.mock.calls
+      .filter(([, init]) => init?.method === 'POST')
+      .map(([url, init]) => ({ path: new URL(String(url)).pathname, body: JSON.parse(String(init?.body)) }));
+    expect(operations.map(({ path }) => path)).toEqual([
+      '/api/aionui/remote-tunnels/leases',
+      '/api/aionui/remote-tunnels/leases/lease-one/renew',
+      '/api/aionui/remote-tunnels/leases/lease-one/revoke',
+    ]);
+    expect(operations.map(({ body }) => body.environment)).toEqual(['remote', 'remote', 'remote']);
+  });
+
+  it('never accepts a public URL with a different origin or embedded credentials', () => {
+    for (const publicUrl of ['https://evil.example', 'https://token@d-abcdefghijklmnopqrstuvwx12.remote.huaqing.run']) {
+      expect(() => validateTunnelLease({ ...lease(), publicUrl }, Date.now())).toThrow('invalidConfiguration');
+    }
+  });
+
+  it('exposes a link only after the current local gateway proves its identity', async () => {
+    proofValid = false;
+    await start();
+    expect(service.getStatus().publicUrl).toBeUndefined();
+    proofValid = true;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(service.getStatus()).toMatchObject({ tunnelState: 'ready', publicUrl: lease().publicUrl });
+    expect(JSON.stringify(service.getStatus())).not.toContain('secret');
+  });
+
+  it('passes the actual WebHost port to the runtime and keeps credentials out of status', async () => {
+    await start();
+    expect(createRuntime).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      25809,
+      'device-one',
+      expect.any(AbortSignal)
+    );
+    expect(JSON.stringify(service.getStatus())).not.toContain(lease().credential);
+  });
+
+  it('invalidates public ingress before waiting for a remote revoke response', async () => {
+    await start();
+    const closing = service.stop();
+    expect(ingress).toBeNull();
+    expect(service.getStatus()).toEqual({ tunnelState: 'disabled' });
+    await closing;
+    expect(runtime.close).toHaveBeenCalled();
+  });
+
+  it('does not revive ingress from a create response that arrives after stop', async () => {
+    let resolve!: (response: Response) => void;
+    createResponse = () =>
+      new Promise<Response>((complete) => {
+        resolve = complete;
+      });
+    await start();
+    await service.stop();
+    resolve(envelope(lease()));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ingress).toBeNull();
+    expect(createRuntime).not.toHaveBeenCalled();
+  });
+
+  it('renews credentials without restarting the proxy process', async () => {
+    await start();
+    await vi.advanceTimersByTimeAsync(30010);
+    expect(runtime.updateCredential).toHaveBeenCalledWith(lease().credential);
+    expect(createRuntime).toHaveBeenCalledTimes(1);
+    expect(Date.parse(service.getStatus().leaseExpiresAt!)).toBeGreaterThan(Date.now() + 110000);
+  });
+
+  it('closes existing access when a renewal loses its authenticated identity', async () => {
+    renewResponse = () => Response.json({}, { status: 401 });
+    await start();
+    await vi.advanceTimersByTimeAsync(30010);
+    expect(ingress).toBeNull();
+    expect(runtime.close).toHaveBeenCalled();
+    expect(service.getStatus().tunnelErrorCode).toBe('signInRequired');
+  });
+
+  it('uses a new create key after the server reports an expired operation', async () => {
+    const keys: unknown[] = [];
+    createResponse = (body) => {
+      keys.push(body.idempotencyKey);
+      return keys.length === 1 ? Response.json({}, { status: 410 }) : envelope(lease());
+    };
+    await start();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).not.toBe(keys[1]);
+    expect(service.getStatus().tunnelState).toBe('ready');
+  });
+
+  it('recreates a lease after a server-side renewal expiry', async () => {
+    let created = 0;
+    createResponse = () => envelope(lease('lease-' + ++created));
+    renewResponse = () => Response.json({}, { status: 410 });
+    await start();
+    await vi.advanceTimersByTimeAsync(32000);
+    expect(runtime.close).toHaveBeenCalled();
+    expect(created).toBe(2);
+    expect(service.getStatus().tunnelState).toBe('ready');
+  });
+
+  it('stops locally at lease expiry when renewal cannot reach the company server', async () => {
+    renewResponse = () => Response.json({}, { status: 503 });
+    await start();
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(runtime.close).toHaveBeenCalled();
+    expect(service.getStatus().publicUrl).toBeUndefined();
+  });
+});

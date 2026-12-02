@@ -1564,5 +1564,14 @@
   "webui.pairingCode": "Код сопряжения",
   "webui.pairingExpires": "Код истечёт через {{seconds}} сек. и обновится автоматически.",
   "webui.pairingRefresh": "Обновить код сопряжения",
-  "webui.pairingGenerateFailed": "Не удалось создать код сопряжения."
+  "webui.pairingGenerateFailed": "Не удалось создать код сопряжения.",
+  "webui.publicUrl": "Публичный URL",
+  "webui.publicConnecting": "Подключение публичного доступа…",
+  "webui.publicUnavailable": "Ваша компания не включила публичный доступ. Локальный WebUI остаётся доступен.",
+  "webui.publicWaiting": "Ожидание закрытия предыдущего подключения устройства…",
+  "webui.publicExpired": "Срок публичного доступа истёк. Переподключение…",
+  "webui.publicSignIn": "Войдите снова, чтобы восстановить публичный доступ.",
+  "webui.publicBinaryMissing": "Встроенный компонент подключения отсутствует или повреждён. Переустановите приложение.",
+  "webui.publicFailed": "Не удалось установить публичное подключение. Локальный WebUI остаётся доступен.",
+  "webui.lanAccess": "Разрешить доступ по LAN"
 }
