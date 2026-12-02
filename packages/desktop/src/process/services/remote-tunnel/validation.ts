@@ -9,8 +9,8 @@ export type TunnelConfig = {
   serverAddr: string;
   serverPort: 443;
   transport: 'tcp';
-  renewAfterSeconds: 30;
-  leaseTTLSeconds: 120;
+  renewAfterSeconds: 60;
+  leaseTTLSeconds: 300;
 };
 export type TunnelLease = {
   leaseId: string;
@@ -22,7 +22,7 @@ export type TunnelLease = {
   transport: 'tcp';
   credential: string;
   expiresAt: string;
-  renewAfterSeconds: 30;
+  renewAfterSeconds: 60;
 };
 export type PublicIngress = { origin: string; secret: string; probeKey: string; leaseId: string };
 
@@ -65,8 +65,8 @@ export function validateTunnelConfig(value: unknown): TunnelConfig | null {
     config.serverAddr !== SERVER ||
     config.serverPort !== 443 ||
     config.transport !== 'tcp' ||
-    config.renewAfterSeconds !== 30 ||
-    config.leaseTTLSeconds !== 120
+    config.renewAfterSeconds !== 60 ||
+    config.leaseTTLSeconds !== 300
   ) {
     throw new TunnelError('invalidConfiguration');
   }
@@ -87,13 +87,13 @@ export function validateTunnelLease(value: unknown, now: number, previous?: Tunn
     lease.serverAddr !== SERVER ||
     lease.serverPort !== 443 ||
     lease.transport !== 'tcp' ||
-    lease.renewAfterSeconds !== 30 ||
+    lease.renewAfterSeconds !== 60 ||
     typeof lease.credential !== 'string' ||
     lease.credential.length > 16384 ||
     !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(lease.credential) ||
     !Number.isFinite(expires) ||
     expires <= now + 1000 ||
-    expires > now + 125000
+    expires > now + 305000
   ) {
     throw new TunnelError('invalidConfiguration');
   }

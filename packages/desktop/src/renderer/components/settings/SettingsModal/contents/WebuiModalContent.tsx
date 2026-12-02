@@ -11,7 +11,7 @@ import AionScrollArea from '@/renderer/components/base/AionScrollArea';
 import { isElectronDesktop } from '@/renderer/utils/platform';
 import { copyText } from '@/renderer/utils/ui/clipboard';
 import { Alert, Button, Message, Switch, Tooltip } from '@arco-design/web-react';
-import { CheckOne, Copy, Earth, Refresh } from '@icon-park/react';
+import { Copy, Earth, Refresh } from '@icon-park/react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSettingsViewMode } from '../settingsViewContext';
@@ -233,22 +233,7 @@ const WebuiModalContent: React.FC = () => {
     <AionScrollArea className='flex-1 min-h-0 pb-16px' disableOverflow={isPageMode}>
       <div className='space-y-12px px-[12px] md:px-[28px]'>
         <h2 className='text-20px font-bold text-t-primary m-0'>{t('settings.webui')}</h2>
-        <div className='space-y-6px'>
-          <p className='m-0 text-13px text-t-secondary leading-relaxed'>{t('settings.webui.description')}</p>
-          <div className='flex flex-wrap gap-x-12px gap-y-6px'>
-            {[t('settings.webui.enable'), t('settings.webui.accessUrl'), t('settings.webui.allowRemote')].map(
-              (label, index) => (
-                <div key={label} className='inline-flex items-center gap-6px'>
-                  <span className='inline-flex items-center justify-center w-16px h-16px rd-50% text-10px font-600 bg-[rgba(var(--primary-6),0.12)] text-[rgb(var(--primary-6))]'>
-                    {index + 1}
-                  </span>
-                  <CheckOne theme='outline' size='12' className='text-[rgb(var(--primary-6))]' />
-                  <span className='text-12px text-t-secondary'>{label}</span>
-                </div>
-              )
-            )}
-          </div>
-        </div>
+        <p className='m-0 text-13px text-t-secondary leading-relaxed'>{t('settings.webui.description')}</p>
         <div className='px-[12px] md:px-[28px] py-14px bg-2 rd-16px'>
           <div className='mb-8px rd-10px border border-line bg-fill-1 px-10px py-8px flex items-start gap-6px'>
             <Earth theme='outline' size='16' className='mt-1px text-[rgb(var(--primary-6))]' />

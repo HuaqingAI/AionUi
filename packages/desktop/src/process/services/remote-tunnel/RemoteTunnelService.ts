@@ -192,7 +192,8 @@ export class RemoteTunnelService {
           if (active.expired) throw new TunnelError('expired', true);
           break;
         }
-        let nextRenewal = Date.now() + 30000;
+        const renewalInterval = config.renewAfterSeconds * 1000;
+        let nextRenewal = Date.now() + renewalInterval;
         let renewalKey = randomUUID();
         let everReady = false;
         while (!signal.aborted) {
@@ -226,7 +227,7 @@ export class RemoteTunnelService {
               this.setExpiry(active, renewed);
               active.access = freshAccess;
               renewalKey = randomUUID();
-              nextRenewal = Date.now() + 29000 + Math.floor(Math.random() * 2000);
+              nextRenewal = Date.now() + renewalInterval - 1000 + Math.floor(Math.random() * 2000);
             } catch (error) {
               if (error instanceof TunnelError && (error.code === 'expired' || !error.retryable)) throw error;
               nextRenewal = Date.now() + 5000;

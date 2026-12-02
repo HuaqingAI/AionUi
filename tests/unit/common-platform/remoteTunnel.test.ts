@@ -1,7 +1,31 @@
+import { execFile } from 'node:child_process';
 import { createHmac } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { existsSync, promises as fs } from 'node:fs';
+import os from 'node:os';
+import nodePath from 'node:path';
+import { PassThrough } from 'node:stream';
+import { promisify } from 'node:util';
+import { parse } from 'smol-toml';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RemoteTunnelService } from '@/process/services/remote-tunnel/RemoteTunnelService';
-import { validateTunnelLease, type PublicIngress } from '@/process/services/remote-tunnel/validation';
+import { createFrpcRuntime } from '@/process/services/remote-tunnel/runtime';
+import { validateTunnelLease, type PublicIngress, type TunnelLease } from '@/process/services/remote-tunnel/validation';
+
+const { spawnMock } = vi.hoisted(() => ({ spawnMock: vi.fn() }));
+
+vi.mock('node:child_process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:child_process')>()),
+  spawn: spawnMock,
+}));
+
+const bundledFrpc = nodePath.join(
+  process.cwd(),
+  'resources',
+  'bundled-frp',
+  process.platform + '-' + process.arch,
+  process.platform === 'win32' ? 'frpc.exe' : 'frpc'
+);
 
 const config = {
   enabled: true,
@@ -10,11 +34,11 @@ const config = {
   serverAddr: 'tunnel.remote.huaqing.run',
   serverPort: 443,
   transport: 'tcp',
-  renewAfterSeconds: 30,
-  leaseTTLSeconds: 120,
+  renewAfterSeconds: 60,
+  leaseTTLSeconds: 300,
 };
 
-function lease(id = 'lease-one') {
+function lease(id = 'lease-one'): TunnelLease {
   return {
     leaseId: id,
     publicUrl: 'https://d-abcdefghijklmnopqrstuvwx12.remote.huaqing.run',
@@ -24,8 +48,8 @@ function lease(id = 'lease-one') {
     serverPort: 443,
     transport: 'tcp',
     credential: 'header.payload.signature',
-    expiresAt: new Date(Date.now() + 120000).toISOString(),
-    renewAfterSeconds: 30,
+    expiresAt: new Date(Date.now() + 300000).toISOString(),
+    renewAfterSeconds: 60,
   };
 }
 
@@ -48,6 +72,7 @@ describe('automatic public WebUI connection', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+    spawnMock.mockReset();
     ingress = null;
     configValue = config;
     proofValid = true;
@@ -117,9 +142,20 @@ describe('automatic public WebUI connection', () => {
     expect(fetcher.mock.calls.some(([url]) => new URL(String(url)).pathname.endsWith('/leases'))).toBe(false);
   });
 
+  it.each([{ renewAfterSeconds: 30 }, { renewAfterSeconds: 61 }, { leaseTTLSeconds: 120 }, { leaseTTLSeconds: 301 }])(
+    'rejects incompatible server lease timing %j before requesting a lease',
+    async (timing) => {
+      configValue = { ...config, ...timing };
+      await start();
+      expect(service.getStatus().tunnelErrorCode).toBe('invalidConfiguration');
+      expect(createRuntime).not.toHaveBeenCalled();
+      expect(fetcher.mock.calls.some(([url]) => new URL(String(url)).pathname.endsWith('/leases'))).toBe(false);
+    }
+  );
+
   it('uses the remote environment for lease creation, renewal and revocation', async () => {
     await start();
-    await vi.advanceTimersByTimeAsync(30010);
+    await vi.advanceTimersByTimeAsync(60010);
     await service.stop();
     const operations = fetcher.mock.calls
       .filter(([, init]) => init?.method === 'POST')
@@ -136,6 +172,13 @@ describe('automatic public WebUI connection', () => {
     for (const publicUrl of ['https://evil.example', 'https://token@d-abcdefghijklmnopqrstuvwx12.remote.huaqing.run']) {
       expect(() => validateTunnelLease({ ...lease(), publicUrl }, Date.now())).toThrow('invalidConfiguration');
     }
+  });
+
+  it.each([
+    { renewAfterSeconds: 30 },
+    { expiresAt: new Date(Date.parse('2026-12-01T00:00:00Z') + 305001).toISOString() },
+  ])('rejects a lease that violates the agreed renewal or expiry limits %j', (timing) => {
+    expect(() => validateTunnelLease({ ...lease(), ...timing }, Date.now())).toThrow('invalidConfiguration');
   });
 
   it('exposes a link only after the current local gateway proves its identity', async () => {
@@ -185,16 +228,18 @@ describe('automatic public WebUI connection', () => {
 
   it('renews credentials without restarting the proxy process', async () => {
     await start();
-    await vi.advanceTimersByTimeAsync(30010);
+    await vi.advanceTimersByTimeAsync(59000);
+    expect(runtime.updateCredential).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1010);
     expect(runtime.updateCredential).toHaveBeenCalledWith(lease().credential);
     expect(createRuntime).toHaveBeenCalledTimes(1);
-    expect(Date.parse(service.getStatus().leaseExpiresAt!)).toBeGreaterThan(Date.now() + 110000);
+    expect(Date.parse(service.getStatus().leaseExpiresAt!)).toBeGreaterThan(Date.now() + 290000);
   });
 
   it('closes existing access when a renewal loses its authenticated identity', async () => {
     renewResponse = () => Response.json({}, { status: 401 });
     await start();
-    await vi.advanceTimersByTimeAsync(30010);
+    await vi.advanceTimersByTimeAsync(60010);
     expect(ingress).toBeNull();
     expect(runtime.close).toHaveBeenCalled();
     expect(service.getStatus().tunnelErrorCode).toBe('signInRequired');
@@ -218,17 +263,58 @@ describe('automatic public WebUI connection', () => {
     createResponse = () => envelope(lease('lease-' + ++created));
     renewResponse = () => Response.json({}, { status: 410 });
     await start();
-    await vi.advanceTimersByTimeAsync(32000);
+    await vi.advanceTimersByTimeAsync(62000);
     expect(runtime.close).toHaveBeenCalled();
     expect(created).toBe(2);
     expect(service.getStatus().tunnelState).toBe('ready');
   });
 
-  it('stops locally at lease expiry when renewal cannot reach the company server', async () => {
+  it('keeps the current link until its five-minute lease expires when renewal is unavailable', async () => {
     renewResponse = () => Response.json({}, { status: 503 });
     await start();
-    await vi.advanceTimersByTimeAsync(120000);
+    await vi.advanceTimersByTimeAsync(299998);
+    expect(runtime.close).not.toHaveBeenCalled();
+    expect(service.getStatus().publicUrl).toBe(lease().publicUrl);
+    await vi.advanceTimersByTimeAsync(1);
     expect(runtime.close).toHaveBeenCalled();
     expect(service.getStatus().publicUrl).toBeUndefined();
+  });
+
+  it.skipIf(!existsSync(bundledFrpc))('generates a configuration accepted by the bundled official frpc', async () => {
+    vi.useRealTimers();
+    const userDataPath = await fs.mkdtemp(nodePath.join(os.tmpdir(), 'hqbuddy-frpc-config-'));
+    const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), kill: vi.fn() });
+    child.stdin.once('finish', () => child.emit('exit', 0));
+    spawnMock.mockReturnValueOnce(child);
+    let officialRuntime: Awaited<ReturnType<typeof createFrpcRuntime>> | undefined;
+    try {
+      const currentLease = lease();
+      officialRuntime = await createFrpcRuntime(
+        { resourcesPath: '', userDataPath, isPackaged: false, appPath: process.cwd() },
+        currentLease,
+        {
+          origin: currentLease.publicUrl,
+          leaseId: currentLease.leaseId,
+          secret: 'a'.repeat(64),
+          probeKey: 'b'.repeat(64),
+        },
+        25809,
+        'device-one',
+        new AbortController().signal
+      );
+      const [, binary, configFile] = spawnMock.mock.calls[0][1] as string[];
+      expect(parse(await fs.readFile(configFile, 'utf8'))).toMatchObject({
+        auth: { additionalScopes: ['HeartBeats', 'NewWorkConns'] },
+        transport: { heartbeatInterval: 30, heartbeatTimeout: 90 },
+      });
+      const result = await promisify(execFile)(binary, ['verify', '-c', configFile], {
+        windowsHide: true,
+        timeout: 5000,
+      });
+      expect(result.stdout).toContain('syntax is ok');
+    } finally {
+      await officialRuntime?.close();
+      await fs.rm(userDataPath, { recursive: true, force: true });
+    }
   });
 });
