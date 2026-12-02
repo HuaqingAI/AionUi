@@ -699,13 +699,24 @@ describe('remote browser authorization', () => {
       },
     },
     { name: 'unavailable', data: null },
-  ])('returns the $name desktop browser MCP descriptor to a paired browser', async ({ data }) => {
+  ])('returns the $name browser and managed computer MCP descriptors to a paired browser', async ({ data }) => {
     const paired = await pair(controller);
-    getDesktopInfo.mockResolvedValueOnce({ success: true, data });
+    const computerUseMcp = {
+      id: 'computer-use',
+      name: 'computer-use',
+      transport: {
+        type: 'stdio',
+        command: 'C:/managed/node.exe',
+        args: ['C:/managed/npm-global/codex-computer-use/bin/codex-cua-mcp.js'],
+        env: { CUA_AGENT_NAME: '华青助手' },
+      },
+    };
+    const snapshot = { success: true, data, computerUseMcp };
+    getDesktopInfo.mockResolvedValueOnce(snapshot);
 
     const res = await handle(controller, request('/api/remote/browser-mcp', { cookies: paired.cookies }));
 
-    expect([res.statusCode, JSON.parse(res.body)]).toEqual([200, { success: true, data: { success: true, data } }]);
+    expect([res.statusCode, JSON.parse(res.body)]).toEqual([200, { success: true, data: snapshot }]);
     expect(getDesktopInfo).toHaveBeenCalledExactlyOnceWith('browser-mcp', new URLSearchParams());
     expect(
       await controller.authorizeRequest(request('/api/remote/browser-mcp', { cookies: paired.cookies }))

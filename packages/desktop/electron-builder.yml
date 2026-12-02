@@ -115,6 +115,10 @@ extraResources:
   - from: resources/hub
     to: hub
 win:
+  extraResources:
+    # Source-built Windows MCP payload, installed into the managed user runtime at startup.
+    - from: resources/windows/support/codex-computer-use
+      to: codex-computer-use
   target:
     - nsis
     #    - msi

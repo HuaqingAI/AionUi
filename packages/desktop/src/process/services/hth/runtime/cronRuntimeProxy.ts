@@ -183,7 +183,7 @@ function startCronRuntimeProxy(child, runtime, reportRuntimeConfirmation, valida
     }
     let consumesSkillSuggestion = false;
     let confirmCodexStartup;
-    if (runtime.browserMcp && runtime.backend === 'codex' &&
+    if ((runtime.browserMcp || runtime.computerUseMcp) && runtime.backend === 'codex' &&
         ['thread/start', 'thread/resume', 'thread/fork'].includes(message.method)) {
       if (!message.params || typeof message.params !== 'object' || Array.isArray(message.params) ||
           (message.params.config != null && (typeof message.params.config !== 'object' || Array.isArray(message.params.config))) ||
@@ -192,25 +192,39 @@ function startCronRuntimeProxy(child, runtime, reportRuntimeConfirmation, valida
         throw new Error(failureMessage);
       }
       const config = message.params.config || {};
-      message.params = { ...message.params, config: { ...config,
-        mcp_servers: { ...config.mcp_servers, 'hq-browser': {
+      const servers = { ...config.mcp_servers };
+      if (runtime.browserMcp) {
+        servers['hq-browser'] = {
           command: runtime.browserMcp.command, args: runtime.browserMcp.args,
           // Codex filters MCP child environments. Forward names only; the
           // current browser credentials stay in the inherited process env.
           env_vars: ['AIONUI_BROWSER_CONTROL_PIPE', 'AIONUI_BROWSER_CONTROL_TOKEN',
             'AIONUI_CDP_ACTIVE_PORT', 'AIONUI_CDP_BRIDGE_TOKEN', 'AIONUI_CONVERSATION_ID'],
-        } },
-      } };
-    } else if (runtime.browserMcp && runtime.backend === 'opencode' &&
+        };
+      }
+      if (runtime.computerUseMcp) servers['computer-use'] = runtime.computerUseMcp;
+      message.params = { ...message.params, config: { ...config, mcp_servers: servers } };
+    } else if ((runtime.browserMcp || runtime.computerUseMcp) && runtime.backend === 'opencode' &&
         ['session/new', 'session/load'].includes(message.method)) {
       if (!message.params || typeof message.params !== 'object' || Array.isArray(message.params) ||
           (message.params.mcpServers != null && !Array.isArray(message.params.mcpServers))) {
         throw new Error(failureMessage);
       }
-      const servers = (message.params.mcpServers || []).filter((server) => !server || server.name !== 'hq-browser');
-      message.params = { ...message.params, mcpServers: [...servers, {
-        name: 'hq-browser', command: runtime.browserMcp.command, args: runtime.browserMcp.args, env: [],
-      }] };
+      const builtinServers = [];
+      if (runtime.browserMcp) {
+        builtinServers.push({
+          name: 'hq-browser', command: runtime.browserMcp.command, args: runtime.browserMcp.args, env: [],
+        });
+      }
+      if (runtime.computerUseMcp) {
+        builtinServers.push({
+          name: 'computer-use', command: runtime.computerUseMcp.command, args: runtime.computerUseMcp.args,
+          env: Object.entries(runtime.computerUseMcp.env).map(([name, value]) => ({ name, value })),
+        });
+      }
+      const servers = (message.params.mcpServers || []).filter((server) =>
+        !server || !builtinServers.some((builtin) => server.name === builtin.name));
+      message.params = { ...message.params, mcpServers: [...servers, ...builtinServers] };
     }
     if (runtime.backend === 'codex' && (runtime.model || runtime.thoughtLevel || runtime.observeOnly) &&
         ['thread/start', 'thread/resume', 'thread/fork'].includes(message.method)) {

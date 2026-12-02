@@ -267,6 +267,16 @@ describe.each(['desktop', 'web'] as const)('host browser tools in new %s convers
     name: 'hq-browser',
     transport: { type: 'stdio', command: 'node', args: ['/bundle/builtin-mcp-browser.js'] },
   };
+  const computerUse: ISessionMcpServer = {
+    id: 'computer-use',
+    name: 'computer-use',
+    transport: {
+      type: 'stdio',
+      command: 'C:/managed/node.exe',
+      args: ['C:/managed/npm-global/codex-computer-use/bin/codex-cua-mcp.js'],
+      env: { CUA_AGENT_NAME: '华青助手' },
+    },
+  };
   const params: ICreateConversationParams = {
     type: 'acp',
     assistant: { id: 'assistant-1', conversation_overrides: { mcp_ids: [] } },
@@ -344,6 +354,53 @@ describe.each(['desktop', 'web'] as const)('host browser tools in new %s convers
     );
   });
 
+  it('injects the managed computer MCP alongside the browser and replaces stale or duplicate descriptors', async () => {
+    const { application, conversation } = await import('@/common/adapter/ipcBridge');
+    vi.spyOn(application.getBrowserMcpServer, 'invoke').mockResolvedValue({
+      success: true,
+      data: browser,
+      computerUseMcp: computerUse,
+    });
+    const userMcp: ISessionMcpServer = { id: 'user', name: 'user', transport: { type: 'stdio', command: 'user-mcp' } };
+    await conversation.create.invoke({
+      ...params,
+      extra: {
+        ...params.extra,
+        selected_session_mcp_servers: [
+          { ...computerUse, id: 'outdated-id' },
+          userMcp,
+          { ...browser, id: 'outdated-browser' },
+          { ...computerUse, name: 'outdated-name' },
+        ],
+      },
+    });
+
+    expect(httpBridgeMocks.httpRequest).toHaveBeenCalledWith(
+      'POST',
+      '/api/conversations',
+      expect.objectContaining({
+        assistant: params.assistant,
+        extra: { ...params.extra, selected_session_mcp_servers: [userMcp, browser, computerUse] },
+      })
+    );
+  });
+
+  it('includes computer tools when the browser is disabled', async () => {
+    const { application, conversation } = await import('@/common/adapter/ipcBridge');
+    vi.spyOn(application.getBrowserMcpServer, 'invoke').mockResolvedValue({
+      success: true,
+      data: null,
+      computerUseMcp: computerUse,
+    });
+    await conversation.create.invoke(params);
+
+    expect(httpBridgeMocks.httpRequest).toHaveBeenCalledWith(
+      'POST',
+      '/api/conversations',
+      expect.objectContaining({ extra: { ...params.extra, selected_session_mcp_servers: [computerUse] } })
+    );
+  });
+
   it('fails visibly when enabled browser tools cannot be prepared', async () => {
     const { application, conversation } = await import('@/common/adapter/ipcBridge');
     vi.spyOn(application.getBrowserMcpServer, 'invoke').mockResolvedValue({
@@ -365,7 +422,7 @@ describe.each(['desktop', 'web'] as const)('host browser tools in new %s convers
     vi.spyOn(application.getBrowserMcpServer, 'invoke').mockReturnValue(new Promise(() => {}));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const result = expect(conversation.create.invoke(params)).rejects.toThrow('desktop browser tool is unavailable');
-    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(40_000);
 
     await result;
     expect(httpBridgeMocks.httpRequest).not.toHaveBeenCalled();

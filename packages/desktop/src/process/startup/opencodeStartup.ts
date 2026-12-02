@@ -525,7 +525,8 @@ function prependPathEntry(binDir: string, env: NodeJS.ProcessEnv = process.env):
   }
 }
 
-function findManagedNodeExecutableSync(dataPath = getDataPath()): string | null {
+/** Locate the managed Node executable used by CLI and built-in MCP processes. */
+export function findManagedNodeExecutableSync(dataPath = getDataPath()): string | null {
   const nodeRuntimeDir = path.join(dataPath, 'runtime', 'node');
   let entries: string[];
   try {

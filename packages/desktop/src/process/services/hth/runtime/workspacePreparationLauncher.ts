@@ -32,6 +32,19 @@ const nodeScript = ${JSON.stringify(nodeScript)};
 const cliType = ${JSON.stringify(cliType)};
 ${CRON_RUNTIME_PROXY_SOURCE}
 
+function isRuntimeMcpConfiguration(server, allowEnv) {
+  if (server === undefined) return true;
+  if (!server || typeof server !== 'object' || Array.isArray(server) ||
+      Object.keys(server).some((key) => !(allowEnv ? ['command', 'args', 'env'] : ['command', 'args']).includes(key)) ||
+      typeof server.command !== 'string' || !server.command.trim() ||
+      server.command.length > 32768 || server.command.includes('\\0') ||
+      !Array.isArray(server.args) || !server.args.every((value) =>
+        typeof value === 'string' && value.length <= 32768 && !value.includes('\\0'))) return false;
+  return !allowEnv || (server.env && typeof server.env === 'object' && !Array.isArray(server.env) &&
+    Object.entries(server.env).every(([name, value]) => name.length > 0 && name.length <= 32768 && !/[=\\0]/.test(name) &&
+      typeof value === 'string' && value.length <= 32768 && !value.includes('\\0')));
+}
+
 function prepareWorkspace(conversationId, pipePath, confirmation, validation) {
   return new Promise((resolve) => {
     const request = JSON.stringify({
@@ -101,14 +114,10 @@ function prepareWorkspace(conversationId, pipePath, confirmation, validation) {
             (typeof value === 'string' && value.length > 0 && value.length <= 500 && !/[\\u0000-\\u001f]/.test(value))) ||
           (runtime.observeOnly !== undefined && (runtime.observeOnly !== true || runtime.backend !== 'codex')) ||
           (runtime.validateSelection !== undefined && runtime.validateSelection !== true) ||
-          (runtime.browserMcp !== undefined && (!runtime.browserMcp || typeof runtime.browserMcp !== 'object' ||
-            Array.isArray(runtime.browserMcp) || Object.keys(runtime.browserMcp).some((key) => !['command', 'args'].includes(key)) ||
-            typeof runtime.browserMcp.command !== 'string' || !runtime.browserMcp.command.trim() ||
-            runtime.browserMcp.command.length > 32768 || runtime.browserMcp.command.includes('\\0') ||
-            !Array.isArray(runtime.browserMcp.args) || !runtime.browserMcp.args.every((value) =>
-              typeof value === 'string' && value.length <= 32768 && !value.includes('\\0')))) ||
+          !isRuntimeMcpConfiguration(runtime.browserMcp, false) ||
+          !isRuntimeMcpConfiguration(runtime.computerUseMcp, true) ||
           (runtime.suppressSkillSuggestion !== undefined && runtime.suppressSkillSuggestion !== true) ||
-          (!runtime.model && !runtime.thoughtLevel && !runtime.observeOnly && !runtime.validateSelection && !runtime.browserMcp && !runtime.suppressSkillSuggestion))) {
+          (!runtime.model && !runtime.thoughtLevel && !runtime.observeOnly && !runtime.validateSelection && !runtime.browserMcp && !runtime.computerUseMcp && !runtime.suppressSkillSuggestion))) {
         finish('Workspace preparation returned an invalid response.');
         return;
       }

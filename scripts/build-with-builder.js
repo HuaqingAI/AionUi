@@ -885,6 +885,8 @@ try {
 
   const isWindowsBuild = builderArgs.includes('--win') || builderArgs.includes('--all');
   if (isWindowsBuild) {
+    const { prepareCodexComputerUse } = require('../packages/shared-scripts/src/prepare-codex-computer-use.js');
+    prepareCodexComputerUse({ projectRoot });
     patchElectronBuilderNsisInstaller();
     cleanupWindowsPackOutput();
   }

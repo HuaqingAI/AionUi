@@ -726,6 +726,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       const runtime: CronRuntimeOverrides = {
         backend: 'codex',
         browserMcp: { command: process.execPath, args: ['browser control.cjs'] },
+        computerUseMcp: { command: process.execPath, args: ['computer use.js'], env: { CUA_AGENT_NAME: '华青助手' } },
         suppressSkillSuggestion: true,
         ...(mode === 'ordinary' ? { observeOnly: true } : { model: 'cron-model', thoughtLevel: 'max' }),
       };
@@ -863,16 +864,22 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   });
 
   it.each(['thread/start', 'thread/resume', 'thread/fork'])(
-    'merges the browser MCP into Codex %s without selecting a model or changing unrelated settings',
+    'merges the browser and computer MCPs into Codex %s without changing unrelated settings',
     async (method) => {
       const browserMcp = { command: process.execPath, args: ['browser control.cjs', '--stdio'] };
-      const connection = await startServer(async () => ({ backend: 'codex', browserMcp }));
+      const computerUseMcp = {
+        command: process.execPath,
+        args: ['C:/managed/npm-global/codex-computer-use/bin/codex-cua-mcp.js'],
+        env: { CUA_AGENT_NAME: '华青助手' },
+      };
+      const connection = await startServer(async () => ({ backend: 'codex', browserMcp, computerUseMcp }));
       const config = {
         model_reasoning_effort: 'low',
         unrelated: { retained: true },
         mcp_servers: {
           documents: { command: 'documents', args: ['--keep'], env: { KEEP: 'yes' } },
           'hq-browser': { command: 'obsolete', args: ['old'], env: { OBSOLETE: 'discard' } },
+          'computer-use': { command: 'obsolete-computer', args: [], env: { CUA_AGENT_NAME: 'Old agent' } },
         },
       };
       const startupParams = { threadId: 'existing-thread', cwd: workspace, config };
@@ -907,6 +914,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
                   'AIONUI_CONVERSATION_ID',
                 ],
               },
+              'computer-use': computerUseMcp,
             },
           },
         },
@@ -917,10 +925,15 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   );
 
   it.each(['session/new', 'session/load'])(
-    'merges one browser MCP into OpenCode %s while preserving other servers and the default model',
+    'merges one browser and computer MCP into OpenCode %s while preserving other servers and the default model',
     async (method) => {
       const browserMcp = { command: process.execPath, args: ['browser control.cjs', '--stdio'] };
-      const connection = await startServer(async () => ({ backend: 'opencode', browserMcp }));
+      const computerUseMcp = {
+        command: process.execPath,
+        args: ['C:/managed/npm-global/codex-computer-use/bin/codex-cua-mcp.js'],
+        env: { CUA_AGENT_NAME: '华青助手' },
+      };
+      const connection = await startServer(async () => ({ backend: 'opencode', browserMcp, computerUseMcp }));
       const documents = { name: 'documents', command: 'documents', args: [], env: [{ name: 'KEEP', value: 'yes' }] };
       const remote = { name: 'remote', type: 'http', url: 'https://example.test/mcp', headers: [] };
       const params = {
@@ -928,8 +941,10 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         sessionId: 'session-1',
         mcpServers: [
           { name: 'hq-browser', command: 'obsolete', args: [], env: [] },
+          { name: 'computer-use', command: 'obsolete-computer', args: [], env: [] },
           documents,
           { name: 'hq-browser', command: 'duplicate', args: [], env: [] },
+          { name: 'computer-use', command: 'duplicate-computer', args: [], env: [] },
           remote,
         ],
         custom: { retained: true },
@@ -945,9 +960,60 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       });
       expect(JSON.parse(result.stdout).result.observed).toEqual({
         ...params,
-        mcpServers: [documents, remote, { name: 'hq-browser', ...browserMcp, env: [] }],
+        mcpServers: [
+          documents,
+          remote,
+          { name: 'hq-browser', ...browserMcp, env: [] },
+          { name: 'computer-use', ...computerUseMcp, env: [{ name: 'CUA_AGENT_NAME', value: '华青助手' }] },
+        ],
       });
       expect({ code: result.code, stderr: result.stderr }).toEqual({ code: 0, stderr: '' });
+    }
+  );
+
+  it.each(['codex', 'opencode'] as const)(
+    'injects the computer MCP into %s sessions when the browser is disabled',
+    async (backend) => {
+      const computerUseMcp = {
+        command: process.execPath,
+        args: ['computer use.js'],
+        env: { CUA_AGENT_NAME: '华青助手' },
+      };
+      const connection = await startServer(async () => ({ backend, computerUseMcp }));
+      const result = await runLauncher(connection, {
+        args: [backend === 'codex' ? 'app-server' : 'acp'],
+        script: `require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+          const request = JSON.parse(line);
+          process.stdout.write(JSON.stringify({ id: request.id, result: request.params }) + '\\n');
+        });`,
+        requests: [{ id: 1, method: backend === 'codex' ? 'thread/start' : 'session/new', params: { cwd: workspace } }],
+      });
+      expect(JSON.parse(result.stdout).result).toEqual(
+        backend === 'codex'
+          ? { cwd: workspace, config: { mcp_servers: { 'computer-use': computerUseMcp } } }
+          : {
+              cwd: workspace,
+              mcpServers: [
+                { name: 'computer-use', ...computerUseMcp, env: [{ name: 'CUA_AGENT_NAME', value: '华青助手' }] },
+              ],
+            }
+      );
+      expect({ code: result.code, stderr: result.stderr }).toEqual({ code: 0, stderr: '' });
+    }
+  );
+
+  it.each([undefined, 'invalid', { CUA_AGENT_NAME: 1 }, { CUA_AGENT_NAME: 'invalid\0name' }])(
+    'rejects invalid computer MCP environment %j before starting the CLI',
+    async (env) => {
+      const runtime = {
+        backend: 'opencode',
+        computerUseMcp: { command: process.execPath, args: ['computer use.js'], env },
+      } as unknown as CronRuntimeOverrides;
+      const connection = await startServer(async () => runtime);
+      const result = await runLauncher(connection, { args: ['acp'] });
+
+      expect(result).toEqual({ code: 1, stdout: '', stderr: 'Workspace preparation returned an invalid response.\n' });
+      await expect(fs.access(path.join(workspace, 'started'))).rejects.toThrow();
     }
   );
 

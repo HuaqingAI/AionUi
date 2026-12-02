@@ -8,6 +8,7 @@
 // ANY module that calls app.getPath('userData'), because Electron caches the path on first call.
 import { getDevelopmentDesktopIconPath } from './process/utils/configureChromium';
 import { browserControlService } from './process/resources/builtinMcp/browser/BrowserControlService';
+import { ensureComputerUseReadyOnStartup } from './process/resources/builtinMcp/computerUse';
 import { installGpuCrashHandler } from './process/utils/gpuRecovery';
 import { captureBackendStartupFailure, initSentry, scheduleStartupLogReport, setSentryDeviceId } from './sentry';
 
@@ -624,6 +625,9 @@ function markBackendReady(backendPort: number, source: string): void {
   notifyHTHWorkspacePreparationBackendReady();
   registerCronResumeBridge(backendPort);
   backendStartedOk = true;
+  void ensureComputerUseReadyOnStartup({ dataPath: openCodeRuntimeDataPath ?? undefined }).catch((error) => {
+    console.warn('[ComputerUse] Failed to prepare source-built runtime:', error);
+  });
   backendStartupFailed = false;
   backendStartupFailureInfo = null;
   (globalThis as typeof globalThis & { __backendStartupFailed?: boolean }).__backendStartupFailed = false;

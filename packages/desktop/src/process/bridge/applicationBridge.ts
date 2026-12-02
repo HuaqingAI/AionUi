@@ -28,6 +28,7 @@ import { HTHWorkspacePreparationServer } from '@process/services/hth/runtime/wor
 import { HTHQuotaService } from '@process/services/hth/quotaService';
 import { BROWSER_SESSION_PARTITION } from '@/common/config/constants';
 import { browserControlService } from '@process/resources/builtinMcp/browser/BrowserControlService';
+import { getComputerUseSessionMcpServer } from '@process/resources/builtinMcp/computerUse';
 import type { HTHSyncAgentConfigsRequest, HTHSyncProgressEvent } from '@/common/types/hth';
 import {
   configureDesktopWebUIIdentity,
@@ -254,9 +255,10 @@ export function initApplicationBridge(): void {
     }
   });
 
-  ipcBridge.application.getBrowserMcpServer.provider(() => ({
+  ipcBridge.application.getBrowserMcpServer.provider(async () => ({
     success: true,
     data: browserControlService.getSessionMcpServer(),
+    computerUseMcp: await getComputerUseSessionMcpServer(),
   }));
 
   ipcBridge.application.reportBrowserWebContentsId.provider(({ webContentsId, requestId }) =>
@@ -354,7 +356,11 @@ export function initApplicationBridge(): void {
           return { loggedIn: status.loggedIn, baseUrl: status.baseUrl, email: status.email };
         }
         case 'browser-mcp':
-          return { success: true, data: browserControlService.getSessionMcpServer() };
+          return {
+            success: true,
+            data: browserControlService.getSessionMcpServer(),
+            computerUseMcp: await getComputerUseSessionMcpServer(),
+          };
         case 'model-catalog':
           return hthConfigSyncService.getInitialModelCatalog();
         case 'runtime-model-choices': {
@@ -466,14 +472,30 @@ export function initApplicationBridge(): void {
       const runtime = await hthConfigSyncService.prepareConversationWorkspace(request);
       if (!runtime) return;
       const browser = browserControlService.getSessionMcpServer();
-      if (!browser || browser.transport.type !== 'stdio') {
-        return runtime.model || runtime.thoughtLevel || runtime.observeOnly || runtime.suppressSkillSuggestion
+      const computerUse = await getComputerUseSessionMcpServer();
+      const browserMcp = browser?.transport.type === 'stdio' ? browser.transport : undefined;
+      const computerUseMcp = computerUse?.transport.type === 'stdio' ? computerUse.transport : undefined;
+      if (!browserMcp && !computerUseMcp) {
+        return runtime.model ||
+          runtime.thoughtLevel ||
+          runtime.observeOnly ||
+          runtime.validateSelection ||
+          runtime.suppressSkillSuggestion
           ? runtime
           : undefined;
       }
       return {
         ...runtime,
-        browserMcp: { command: browser.transport.command, args: browser.transport.args ?? [] },
+        ...(browserMcp ? { browserMcp: { command: browserMcp.command, args: browserMcp.args ?? [] } } : {}),
+        ...(computerUseMcp
+          ? {
+              computerUseMcp: {
+                command: computerUseMcp.command,
+                args: computerUseMcp.args ?? [],
+                env: computerUseMcp.env ?? {},
+              },
+            }
+          : {}),
       };
     },
     async (request, confirmation) => {

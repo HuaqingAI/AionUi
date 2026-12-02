@@ -15,7 +15,6 @@
 import type { IConfirmation } from '@/common/chat/chatLib';
 import type { RemoteTunnelStatus } from '@/common/types/remoteTunnel';
 import type { AcpSlashCommandApiItem } from '@/common/chat/slash/types';
-import { BUILTIN_BROWSER_MCP_NAME } from '@/common/config/constants';
 import type { BrowserOpenFailure, BrowserOpenRequest, BrowserWebContentsReport } from '../types/platform/browser';
 import { bridge } from '@/common/platform/bridge';
 import { uuid } from '@/common/utils/utils';
@@ -320,8 +319,8 @@ function assertChatMessageContent(input: string, files?: readonly unknown[]): vo
   throw error;
 }
 
-/** Include the host's browser in desktop and WebUI sessions without changing the user's MCP selection. */
-async function createConversationWithBrowser(params: ICreateConversationParams): Promise<TChatConversation> {
+/** Include the host's built-in tools in desktop and WebUI sessions alongside the user's MCP selection. */
+async function createConversationWithBuiltinTools(params: ICreateConversationParams): Promise<TChatConversation> {
   let body = params;
   if (typeof window !== 'undefined') {
     let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -329,23 +328,25 @@ async function createConversationWithBrowser(params: ICreateConversationParams):
       const response = await Promise.race([
         application.getBrowserMcpServer.invoke(),
         new Promise<undefined>((resolve) => {
-          timeout = setTimeout(() => resolve(undefined), 5_000);
+          timeout = setTimeout(() => resolve(undefined), 40_000);
         }),
       ]);
       if (!response || !response.success) {
         throw new Error(response?.msg || 'The desktop browser tool is unavailable.');
       }
-      const browser = response?.success ? response.data : null;
-      if (browser) {
+      const servers = [response.data, response.computerUseMcp].filter(
+        (server): server is ISessionMcpServer => server != null
+      );
+      if (servers.length) {
         body = {
           ...params,
           extra: {
             ...params.extra,
             selected_session_mcp_servers: [
               ...(params.extra.selected_session_mcp_servers ?? []).filter(
-                (server) => server.name !== BUILTIN_BROWSER_MCP_NAME && server.id !== browser.id
+                (server) => !servers.some((builtin) => server.name === builtin.name || server.id === builtin.id)
               ),
-              browser,
+              ...servers,
             ],
           },
         };
@@ -368,7 +369,7 @@ async function createConversationWithBrowser(params: ICreateConversationParams):
 export const conversation = {
   create: {
     provider: (_handler: (params: ICreateConversationParams) => Promise<TChatConversation>): void => {},
-    invoke: createConversationWithBrowser,
+    invoke: createConversationWithBuiltinTools,
   },
   createWithConversation: withResponseMap(
     httpPost<TChatConversation, { conversation: TChatConversation }>('/api/conversations/clone', (p) => {
@@ -849,10 +850,9 @@ export const application = {
   setZoomFactor: bridge.buildProvider<number, { factor: number }>('app.set-zoom-factor'),
   getCdpStatus: bridge.buildProvider<IBridgeResponse<ICdpStatus>, void>('app.get-cdp-status'),
   updateCdpConfig: bridge.buildProvider<IBridgeResponse<ICdpConfig>, Partial<ICdpConfig>>('app.update-cdp-config'),
-  getBrowserMcpServer: desktopReadableProvider<IBridgeResponse<ISessionMcpServer | null>>(
-    'app.get-browser-mcp-server',
-    '/api/remote/browser-mcp'
-  ),
+  getBrowserMcpServer: desktopReadableProvider<
+    IBridgeResponse<ISessionMcpServer | null> & { computerUseMcp?: ISessionMcpServer | null }
+  >('app.get-browser-mcp-server', '/api/remote/browser-mcp'),
   browserOpenRequested: bridge.buildEmitter<BrowserOpenRequest>('app.browser-open-requested'),
   browserOpenResult: bridge.buildProvider<IBridgeResponse<void>, BrowserOpenFailure>('app.browser-open-result'),
   /**
