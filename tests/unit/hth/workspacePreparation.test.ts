@@ -82,7 +82,7 @@ describe.each(['darwin', 'win32'] as const)('scheduled MCP platform policy on %s
       const computerUseMcp = {
         command: 'C:/managed/node.exe',
         args: ['C:/managed/codex-computer-use/bin/codex-cua-mcp.js'],
-        env: { CUA_AGENT_NAME: '华青助手' },
+        env: { CUA_AGENT_NAME: '华青智能助手' },
       };
       const browser = { command: 'browser', args: ['--stdio'] };
       const documents = { command: 'documents', args: ['--keep'], env: { KEEP: 'yes' } };
@@ -832,7 +832,11 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       const runtime: CronRuntimeOverrides = {
         backend: 'codex',
         browserMcp: { command: process.execPath, args: ['browser control.cjs'] },
-        computerUseMcp: { command: process.execPath, args: ['computer use.js'], env: { CUA_AGENT_NAME: '华青助手' } },
+        computerUseMcp: {
+          command: process.execPath,
+          args: ['computer use.js'],
+          env: { CUA_AGENT_NAME: '华青智能助手' },
+        },
         suppressSkillSuggestion: true,
         ...(mode === 'ordinary' ? { observeOnly: true } : { model: 'cron-model', thoughtLevel: 'max' }),
       };
@@ -976,7 +980,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       const computerUseMcp = {
         command: process.execPath,
         args: ['C:/managed/npm-global/codex-computer-use/bin/codex-cua-mcp.js'],
-        env: { CUA_AGENT_NAME: '华青助手' },
+        env: { CUA_AGENT_NAME: '华青智能助手' },
       };
       const connection = await startServer(async () => ({ backend: 'codex', browserMcp, computerUseMcp }));
       const config = {
@@ -1039,7 +1043,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       const computerUseMcp = {
         command: process.execPath,
         args: ['C:/managed/npm-global/codex-computer-use/bin/codex-cua-mcp.js'],
-        env: { CUA_AGENT_NAME: '华青助手' },
+        env: { CUA_AGENT_NAME: '华青智能助手' },
       };
       const connection = await startServer(async () => ({ backend: 'opencode', browserMcp, computerUseMcp }));
       const documents = { name: 'documents', command: 'documents', args: [], env: [{ name: 'KEEP', value: 'yes' }] };
@@ -1073,7 +1077,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
           remote,
           { name: 'hq-browser', ...browserMcp, env: [] },
           ...(process.platform === 'win32'
-            ? [{ name: 'computer-use', ...computerUseMcp, env: [{ name: 'CUA_AGENT_NAME', value: '华青助手' }] }]
+            ? [{ name: 'computer-use', ...computerUseMcp, env: [{ name: 'CUA_AGENT_NAME', value: '华青智能助手' }] }]
             : []),
         ],
       });
@@ -1087,7 +1091,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       const computerUseMcp = {
         command: process.execPath,
         args: ['computer use.js'],
-        env: { CUA_AGENT_NAME: '华青助手' },
+        env: { CUA_AGENT_NAME: '华青智能助手' },
       };
       const connection = await startServer(async () => ({ backend, computerUseMcp }));
       const result = await runLauncher(connection, {
@@ -1106,7 +1110,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
             : {
                 cwd: workspace,
                 mcpServers: [
-                  { name: 'computer-use', ...computerUseMcp, env: [{ name: 'CUA_AGENT_NAME', value: '华青助手' }] },
+                  { name: 'computer-use', ...computerUseMcp, env: [{ name: 'CUA_AGENT_NAME', value: '华青智能助手' }] },
                 ],
               }
       );

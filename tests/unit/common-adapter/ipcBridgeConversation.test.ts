@@ -274,7 +274,7 @@ describe.each(['desktop', 'web'] as const)('host browser tools in new %s convers
       type: 'stdio',
       command: 'C:/managed/node.exe',
       args: ['C:/managed/npm-global/codex-computer-use/bin/codex-cua-mcp.js'],
-      env: { CUA_AGENT_NAME: '华青助手' },
+      env: { CUA_AGENT_NAME: '华青智能助手' },
     },
   };
   const params: ICreateConversationParams = {

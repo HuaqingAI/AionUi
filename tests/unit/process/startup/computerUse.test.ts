@@ -54,7 +54,7 @@ describe('source-built computer-use runtime', () => {
         type: 'stdio',
         command: process.execPath,
         args: [path.join(root, 'bin/codex-cua-mcp.js')],
-        env: { CUA_AGENT_NAME: '华青助手' },
+        env: { CUA_AGENT_NAME: '华青智能助手' },
       },
     });
   }, 30000);

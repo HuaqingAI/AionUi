@@ -246,7 +246,7 @@ export async function getComputerUseSessionMcpServer(): Promise<ISessionMcpServe
       type: 'stdio',
       command: findManagedNodeExecutableSync(dataPath) ?? 'node',
       args: [path.join(root, 'bin', 'codex-cua-mcp.js')],
-      env: { CUA_AGENT_NAME: '华青助手' },
+      env: { CUA_AGENT_NAME: '华青智能助手' },
     },
   };
 }
