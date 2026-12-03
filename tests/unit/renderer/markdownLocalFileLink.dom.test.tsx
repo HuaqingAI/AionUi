@@ -38,7 +38,8 @@ vi.mock('@/renderer/utils/chat/latexDelimiters', () => ({
   convertLatexDelimiters: (text: string) => text,
 }));
 
-vi.mock('@/renderer/utils/platform', () => ({
+vi.mock('@/renderer/utils/platform', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/renderer/utils/platform')>()),
   openExternalUrl: openExternalUrlMock,
 }));
 
@@ -235,7 +236,7 @@ describe('MarkdownView workspace file downloads', () => {
     createObjectURL.mockClear();
     revokeObjectURL.mockClear();
     getImageBase64Mock.mockReset().mockResolvedValue('data:application/octet-stream;base64,AQID');
-    openExternalUrlMock.mockClear();
+    openExternalUrlMock.mockReset().mockResolvedValue(undefined);
     previewContextMock.mockReset().mockReturnValue(null);
     vi.mocked(Message.error).mockClear();
     vi.stubGlobal(
@@ -321,7 +322,31 @@ describe('MarkdownView workspace file downloads', () => {
     }
   );
 
-  it('keeps HTTP links in the built-in browser when a preview panel is available', () => {
+  it.each(['http://example.com/news?id=1#article', 'https://example.com/news?id=1#article'])(
+    'opens %s in a new browser tab on WebUI even when a preview panel is available',
+    async (href) => {
+      vi.stubGlobal('electronAPI', undefined);
+      const { openExternalUrl } =
+        await vi.importActual<typeof import('@/renderer/utils/platform')>('@/renderer/utils/platform');
+      openExternalUrlMock.mockImplementationOnce(openExternalUrl);
+      const windowOpen = vi.spyOn(window, 'open').mockReturnValue(null);
+      const openBrowserTab = vi.fn();
+      previewContextMock.mockReturnValue({ openBrowserTab });
+      render(
+        <ConversationProvider value={{ conversation_id: 'conv-1', workspace: '/workspace/demo', type: 'acp' }}>
+          <MarkdownView>{`[News](${href})`}</MarkdownView>
+        </ConversationProvider>
+      );
+
+      fireEvent.click(screen.getByRole('link', { name: 'News' }));
+
+      expect(windowOpen).toHaveBeenCalledExactlyOnceWith(href, '_blank', 'noopener,noreferrer');
+      expect(openBrowserTab).not.toHaveBeenCalled();
+      expect(getImageBase64Mock).not.toHaveBeenCalled();
+    }
+  );
+
+  it('keeps HTTP links in the built-in browser on Electron when a preview panel is available', () => {
     const openBrowserTab = vi.fn();
     previewContextMock.mockReturnValue({ openBrowserTab });
     render(
