@@ -27,6 +27,8 @@ function startCronRuntimeProxy(child, runtime, reportRuntimeConfirmation, valida
   let codexThreadId;
   let codexSelection;
   let auxiliaryCodex = false;
+  const computerUseMcp = process.platform === 'win32' ? runtime.computerUseMcp : undefined;
+  const removeComputerUse = process.platform !== 'win32';
   let runtimeReports = Promise.resolve();
   const failureMessage = runtime.observeOnly
     ? 'Unable to confirm agent runtime settings.'
@@ -183,7 +185,9 @@ function startCronRuntimeProxy(child, runtime, reportRuntimeConfirmation, valida
     }
     let consumesSkillSuggestion = false;
     let confirmCodexStartup;
-    if ((runtime.browserMcp || runtime.computerUseMcp) && runtime.backend === 'codex' &&
+    if ((runtime.browserMcp || computerUseMcp || (removeComputerUse &&
+          message.params?.config?.mcp_servers && Object.prototype.hasOwnProperty.call(message.params.config.mcp_servers, 'computer-use'))) &&
+        runtime.backend === 'codex' &&
         ['thread/start', 'thread/resume', 'thread/fork'].includes(message.method)) {
       if (!message.params || typeof message.params !== 'object' || Array.isArray(message.params) ||
           (message.params.config != null && (typeof message.params.config !== 'object' || Array.isArray(message.params.config))) ||
@@ -193,6 +197,7 @@ function startCronRuntimeProxy(child, runtime, reportRuntimeConfirmation, valida
       }
       const config = message.params.config || {};
       const servers = { ...config.mcp_servers };
+      if (removeComputerUse) delete servers['computer-use'];
       if (runtime.browserMcp) {
         servers['hq-browser'] = {
           command: runtime.browserMcp.command, args: runtime.browserMcp.args,
@@ -202,9 +207,11 @@ function startCronRuntimeProxy(child, runtime, reportRuntimeConfirmation, valida
             'AIONUI_CDP_ACTIVE_PORT', 'AIONUI_CDP_BRIDGE_TOKEN', 'AIONUI_CONVERSATION_ID'],
         };
       }
-      if (runtime.computerUseMcp) servers['computer-use'] = runtime.computerUseMcp;
+      if (computerUseMcp) servers['computer-use'] = computerUseMcp;
       message.params = { ...message.params, config: { ...config, mcp_servers: servers } };
-    } else if ((runtime.browserMcp || runtime.computerUseMcp) && runtime.backend === 'opencode' &&
+    } else if ((runtime.browserMcp || computerUseMcp || (removeComputerUse &&
+          Array.isArray(message.params?.mcpServers) && message.params.mcpServers.some((server) => server?.name === 'computer-use'))) &&
+        runtime.backend === 'opencode' &&
         ['session/new', 'session/load'].includes(message.method)) {
       if (!message.params || typeof message.params !== 'object' || Array.isArray(message.params) ||
           (message.params.mcpServers != null && !Array.isArray(message.params.mcpServers))) {
@@ -216,14 +223,15 @@ function startCronRuntimeProxy(child, runtime, reportRuntimeConfirmation, valida
           name: 'hq-browser', command: runtime.browserMcp.command, args: runtime.browserMcp.args, env: [],
         });
       }
-      if (runtime.computerUseMcp) {
+      if (computerUseMcp) {
         builtinServers.push({
-          name: 'computer-use', command: runtime.computerUseMcp.command, args: runtime.computerUseMcp.args,
-          env: Object.entries(runtime.computerUseMcp.env).map(([name, value]) => ({ name, value })),
+          name: 'computer-use', command: computerUseMcp.command, args: computerUseMcp.args,
+          env: Object.entries(computerUseMcp.env).map(([name, value]) => ({ name, value })),
         });
       }
       const servers = (message.params.mcpServers || []).filter((server) =>
-        !server || !builtinServers.some((builtin) => server.name === builtin.name));
+        !server || ((!removeComputerUse || server.name !== 'computer-use') &&
+          !builtinServers.some((builtin) => server.name === builtin.name)));
       message.params = { ...message.params, mcpServers: [...servers, ...builtinServers] };
     }
     if (runtime.backend === 'codex' && (runtime.model || runtime.thoughtLevel || runtime.observeOnly) &&

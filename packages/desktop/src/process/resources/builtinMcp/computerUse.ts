@@ -235,6 +235,7 @@ export async function ensureComputerUseReadyOnStartup(options: ComputerUseOption
 
 /** Return the same built-in MCP descriptor for desktop, scheduled and web sessions. */
 export async function getComputerUseSessionMcpServer(): Promise<ISessionMcpServer | null> {
+  if (process.platform !== 'win32') return null;
   const dataPath = getSystemDir().workDir;
   const root = await ensureComputerUseReadyOnStartup({ dataPath });
   if (!root) return null;

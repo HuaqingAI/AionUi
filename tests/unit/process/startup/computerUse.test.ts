@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { access, cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import * as initStorage from '@process/utils/initStorage';
 import {
   ensureComputerUseReadyOnStartup,
   getComputerUseSessionMcpServer,
@@ -100,9 +101,16 @@ describe('source-built computer-use runtime', () => {
     await expect(access(path.join(directory, 'escape.js'))).rejects.toBeDefined();
   });
 
-  it('skips Windows-only computer control on other hosts', async () => {
-    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
-    await expect(ensureComputerUseReadyOnStartup({ bundledDirectory: 'missing' })).resolves.toBeNull();
-    await expect(getComputerUseSessionMcpServer()).resolves.toBeNull();
-  });
+  it.each(['darwin', 'linux'] as const)(
+    'skips installation and session injection on %s before reading storage',
+    async (platform) => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+      const getSystemDir = vi.spyOn(initStorage, 'getSystemDir').mockImplementation(() => {
+        throw new Error('Unsupported hosts must not read the computer-use runtime directory');
+      });
+      await expect(ensureComputerUseReadyOnStartup({ bundledDirectory: 'missing' })).resolves.toBeNull();
+      await expect(getComputerUseSessionMcpServer()).resolves.toBeNull();
+      expect(getSystemDir).not.toHaveBeenCalled();
+    }
+  );
 });

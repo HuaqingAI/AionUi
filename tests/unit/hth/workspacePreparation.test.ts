@@ -38,6 +38,112 @@ function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => voi
   return { promise, resolve };
 }
 
+async function forwardProxyRequest(
+  platform: NodeJS.Platform,
+  runtime: CronRuntimeOverrides,
+  message: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const host = { platform, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() };
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    kill: vi.fn(),
+  });
+  const forwarded = deferred<Record<string, unknown>>();
+  child.stdin.once('data', (chunk: Buffer) =>
+    forwarded.resolve(JSON.parse(chunk.toString()) as Record<string, unknown>)
+  );
+  runInNewContext(CRON_RUNTIME_PROXY_SOURCE + '\nstartCronRuntimeProxy(child, runtime);', {
+    require: () => ({ randomUUID }),
+    process: host,
+    child,
+    runtime,
+    setTimeout,
+    clearTimeout,
+  });
+  try {
+    host.stdin.write(JSON.stringify(message) + '\n');
+    return await forwarded.promise;
+  } finally {
+    child.emit('exit', 0);
+    for (const stream of [host.stdin, host.stdout, host.stderr, child.stdin, child.stdout]) stream.destroy();
+  }
+}
+
+describe.each(['darwin', 'win32'] as const)('scheduled MCP platform policy on %s', (platform) => {
+  describe.each([false, true])('fresh computer MCP snapshot available: %s', (hasSnapshot) => {
+    it.each([
+      ['codex', 'thread/start'],
+      ['codex', 'thread/resume'],
+      ['codex', 'thread/fork'],
+      ['opencode', 'session/new'],
+      ['opencode', 'session/load'],
+    ] as const)('forwards supported MCPs for %s %s', async (backend, method) => {
+      const computerUseMcp = {
+        command: 'C:/managed/node.exe',
+        args: ['C:/managed/codex-computer-use/bin/codex-cua-mcp.js'],
+        env: { CUA_AGENT_NAME: '华青助手' },
+      };
+      const browser = { command: 'browser', args: ['--stdio'] };
+      const documents = { command: 'documents', args: ['--keep'], env: { KEEP: 'yes' } };
+      const staleComputer = { command: 'obsolete-computer', args: [], env: {} };
+      const config = {
+        unrelated: { retained: true },
+        mcp_servers: { 'hq-browser': browser, documents, 'computer-use': staleComputer },
+      };
+      const acpServers = [
+        { name: 'hq-browser', ...browser, env: [] },
+        { name: 'documents', ...documents, env: [{ name: 'KEEP', value: 'yes' }] },
+        { name: 'computer-use', ...staleComputer, env: [] },
+      ];
+      const params =
+        backend === 'codex'
+          ? { threadId: 'thread-1', config }
+          : { sessionId: 'session-1', cwd: '/work', mcpServers: acpServers };
+      const result = await forwardProxyRequest(
+        platform,
+        {
+          backend,
+          ...(hasSnapshot ? { computerUseMcp } : {}),
+        },
+        { id: 1, method, params }
+      );
+      const expectedComputer = platform === 'win32' ? (hasSnapshot ? computerUseMcp : staleComputer) : undefined;
+
+      expect(result.params).toEqual(
+        backend === 'codex'
+          ? {
+              threadId: 'thread-1',
+              config: {
+                ...config,
+                mcp_servers: {
+                  'hq-browser': browser,
+                  documents,
+                  ...(expectedComputer ? { 'computer-use': expectedComputer } : {}),
+                },
+              },
+            }
+          : {
+              sessionId: 'session-1',
+              cwd: '/work',
+              mcpServers: [
+                ...acpServers.slice(0, 2),
+                ...(expectedComputer
+                  ? [
+                      {
+                        name: 'computer-use',
+                        ...expectedComputer,
+                        env: Object.entries(expectedComputer.env).map(([name, value]) => ({ name, value })),
+                      },
+                    ]
+                  : []),
+              ],
+            }
+      );
+    });
+  });
+});
+
 describe('managed CLI workspace preparation', () => {
   let workspace: string;
   const servers: HTHWorkspacePreparationServer[] = [];
@@ -864,7 +970,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   });
 
   it.each(['thread/start', 'thread/resume', 'thread/fork'])(
-    'merges the browser and computer MCPs into Codex %s without changing unrelated settings',
+    'merges supported built-in MCPs into Codex %s without changing unrelated settings',
     async (method) => {
       const browserMcp = { command: process.execPath, args: ['browser control.cjs', '--stdio'] };
       const computerUseMcp = {
@@ -897,13 +1003,15 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         .split('\n')
         .map((line) => JSON.parse(line))
         .filter((frame) => !frame.method);
+      const expectedServers: Record<string, unknown> = { ...config.mcp_servers };
+      delete expectedServers['computer-use'];
       expect(responses.map((frame) => frame.result.observed)).toEqual([
         {
           ...startupParams,
           config: {
             ...config,
             mcp_servers: {
-              ...config.mcp_servers,
+              ...expectedServers,
               'hq-browser': {
                 ...browserMcp,
                 env_vars: [
@@ -914,7 +1022,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
                   'AIONUI_CONVERSATION_ID',
                 ],
               },
-              'computer-use': computerUseMcp,
+              ...(process.platform === 'win32' ? { 'computer-use': computerUseMcp } : {}),
             },
           },
         },
@@ -925,7 +1033,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   );
 
   it.each(['session/new', 'session/load'])(
-    'merges one browser and computer MCP into OpenCode %s while preserving other servers and the default model',
+    'merges supported built-in MCPs into OpenCode %s while preserving other servers and the default model',
     async (method) => {
       const browserMcp = { command: process.execPath, args: ['browser control.cjs', '--stdio'] };
       const computerUseMcp = {
@@ -964,7 +1072,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
           documents,
           remote,
           { name: 'hq-browser', ...browserMcp, env: [] },
-          { name: 'computer-use', ...computerUseMcp, env: [{ name: 'CUA_AGENT_NAME', value: '华青助手' }] },
+          ...(process.platform === 'win32'
+            ? [{ name: 'computer-use', ...computerUseMcp, env: [{ name: 'CUA_AGENT_NAME', value: '华青助手' }] }]
+            : []),
         ],
       });
       expect({ code: result.code, stderr: result.stderr }).toEqual({ code: 0, stderr: '' });
@@ -972,7 +1082,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   );
 
   it.each(['codex', 'opencode'] as const)(
-    'injects the computer MCP into %s sessions when the browser is disabled',
+    'injects the computer MCP into %s sessions only on Windows when the browser is disabled',
     async (backend) => {
       const computerUseMcp = {
         command: process.execPath,
@@ -989,14 +1099,16 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         requests: [{ id: 1, method: backend === 'codex' ? 'thread/start' : 'session/new', params: { cwd: workspace } }],
       });
       expect(JSON.parse(result.stdout).result).toEqual(
-        backend === 'codex'
-          ? { cwd: workspace, config: { mcp_servers: { 'computer-use': computerUseMcp } } }
-          : {
-              cwd: workspace,
-              mcpServers: [
-                { name: 'computer-use', ...computerUseMcp, env: [{ name: 'CUA_AGENT_NAME', value: '华青助手' }] },
-              ],
-            }
+        process.platform !== 'win32'
+          ? { cwd: workspace }
+          : backend === 'codex'
+            ? { cwd: workspace, config: { mcp_servers: { 'computer-use': computerUseMcp } } }
+            : {
+                cwd: workspace,
+                mcpServers: [
+                  { name: 'computer-use', ...computerUseMcp, env: [{ name: 'CUA_AGENT_NAME', value: '华青助手' }] },
+                ],
+              }
       );
       expect({ code: result.code, stderr: result.stderr }).toEqual({ code: 0, stderr: '' });
     }

@@ -401,6 +401,41 @@ describe.each(['desktop', 'web'] as const)('host browser tools in new %s convers
     );
   });
 
+  it.each([true, false])(
+    'excludes stale computer tools reported unavailable by a macOS host with browser enabled=%s',
+    async (browserEnabled) => {
+      const { application, conversation } = await import('@/common/adapter/ipcBridge');
+      vi.spyOn(application.getBrowserMcpServer, 'invoke').mockResolvedValue({
+        success: true,
+        data: browserEnabled ? browser : null,
+        computerUseMcp: null,
+      });
+      const userMcp: ISessionMcpServer = {
+        id: 'user',
+        name: 'user',
+        transport: { type: 'stdio', command: 'user-mcp' },
+      };
+      await conversation.create.invoke({
+        ...params,
+        extra: {
+          ...params.extra,
+          selected_session_mcp_servers: [
+            { ...computerUse, id: 'outdated-id' },
+            userMcp,
+            { ...computerUse, name: 'outdated-name' },
+          ],
+        },
+      });
+      expect(httpBridgeMocks.httpRequest).toHaveBeenCalledWith(
+        'POST',
+        '/api/conversations',
+        expect.objectContaining({
+          extra: { ...params.extra, selected_session_mcp_servers: [userMcp, ...(browserEnabled ? [browser] : [])] },
+        })
+      );
+    }
+  );
+
   it('fails visibly when enabled browser tools cannot be prepared', async () => {
     const { application, conversation } = await import('@/common/adapter/ipcBridge');
     vi.spyOn(application.getBrowserMcpServer, 'invoke').mockResolvedValue({

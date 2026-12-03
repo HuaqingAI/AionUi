@@ -337,14 +337,18 @@ async function createConversationWithBuiltinTools(params: ICreateConversationPar
       const servers = [response.data, response.computerUseMcp].filter(
         (server): server is ISessionMcpServer => server != null
       );
-      if (servers.length) {
+      // Use the desktop host's capability, including for paired browsers on a different OS.
+      const computerUseUnavailable = response.computerUseMcp === null;
+      if (servers.length || computerUseUnavailable) {
         body = {
           ...params,
           extra: {
             ...params.extra,
             selected_session_mcp_servers: [
               ...(params.extra.selected_session_mcp_servers ?? []).filter(
-                (server) => !servers.some((builtin) => server.name === builtin.name || server.id === builtin.id)
+                (server) =>
+                  !(computerUseUnavailable && (server.name === 'computer-use' || server.id === 'computer-use')) &&
+                  !servers.some((builtin) => server.name === builtin.name || server.id === builtin.id)
               ),
               ...servers,
             ],
