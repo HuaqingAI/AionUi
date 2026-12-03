@@ -5,8 +5,8 @@
  */
 
 import React from 'react';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 
 const { getClientBusinessSettingMock, googleAuthStatusMock, googleSubscriptionStatusMock, configServiceMock } =
@@ -64,6 +64,32 @@ describe('useGoogleAuthModels', () => {
       tier: 'pro',
       lastChecked: 123,
     });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps Google CLI authentication unavailable in WebUI without querying desktop authentication', async () => {
+    vi.stubGlobal('electronAPI', undefined);
+    const { result } = renderHook(() => useGoogleAuthModels(), { wrapper: createWrapper() });
+
+    await act(async () => {});
+
+    expect(googleAuthStatusMock).not.toHaveBeenCalled();
+    expect(googleSubscriptionStatusMock).not.toHaveBeenCalled();
+    expect(result.current).toEqual({ isGoogleAuth: false, subscriptionStatus: undefined });
+  });
+
+  it('keeps subscription status unavailable when desktop Google authentication is rejected', async () => {
+    googleAuthStatusMock.mockResolvedValue({ success: false });
+    const { result } = renderHook(() => useGoogleAuthModels(), { wrapper: createWrapper() });
+
+    await act(async () => {});
+
+    expect(result.current.isGoogleAuth).toBe(false);
+    expect(googleSubscriptionStatusMock).not.toHaveBeenCalled();
   });
 
   it('reads google config from backend client settings instead of configService', async () => {

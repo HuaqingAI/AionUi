@@ -390,7 +390,9 @@ function dispatchWsEvent(eventName: string, payload: unknown): void {
   }
 }
 
-function recoverWsFromForeground(): void {
+function recoverWsFromForeground(event: Event): void {
+  // The initial pageshow is not a resume and must not abort a fresh handshake.
+  if (event.type === 'pageshow' && !(event as PageTransitionEvent).persisted) return;
   if (document.visibilityState === 'hidden' || wsListeners.size === 0) return;
   const timestamp = Date.now();
   const coalesced =

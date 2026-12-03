@@ -139,6 +139,29 @@ describe('UpdateNotificationCard', () => {
     vi.unstubAllGlobals();
   });
 
+  it('presents Web update availability without calling desktop recovery providers', async () => {
+    const electronAPI = window.electronAPI;
+    Reflect.deleteProperty(window, 'electronAPI');
+    try {
+      render(<UpdateNotificationCard />);
+
+      expect(mocks.autoUpdateRestoreDownloadedMock).not.toHaveBeenCalled();
+      expect(mocks.consumeInstallerLastFailureMock).not.toHaveBeenCalled();
+
+      await act(async () => {
+        mocks.autoStatusHandler?.({
+          status: 'available',
+          version: '2.1.14',
+          currentVersion: '2.1.13',
+        });
+      });
+
+      expect(await screen.findByTestId('update-notification-card')).toHaveTextContent('2.1.14');
+    } finally {
+      Object.defineProperty(window, 'electronAPI', { value: electronAPI, writable: true, configurable: true });
+    }
+  });
+
   it('renders a bottom-right notification card for auto-update availability without a dialog', async () => {
     render(<UpdateNotificationCard />);
 

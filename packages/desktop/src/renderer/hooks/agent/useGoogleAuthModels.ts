@@ -6,6 +6,7 @@
 
 import { ipcBridge } from '@/common';
 import { getClientBusinessSetting } from '@/renderer/services/clientBusinessSettings';
+import { isElectronDesktop } from '@/renderer/utils/platform';
 import useSWR from 'swr';
 
 export interface GoogleAuthModelResult {
@@ -19,6 +20,7 @@ export interface GoogleAuthModelResult {
 }
 
 export const useGoogleAuthModels = (): GoogleAuthModelResult => {
+  const isDesktop = isElectronDesktop();
   const { data: googleConfig } = useSWR('settings.client.google.config', () =>
     getClientBusinessSetting('google.config')
   );
@@ -29,7 +31,7 @@ export const useGoogleAuthModels = (): GoogleAuthModelResult => {
   // completes in an external browser, so returning to this window is the signal
   // to re-check — there is no in-app mutate or WS event for it.
   const { data: isGoogleAuth } = useSWR(
-    'google.auth.status' + proxyKey,
+    isDesktop ? 'google.auth.status' + proxyKey : null,
     async () => {
       const data = await ipcBridge.googleAuth.status.invoke({ proxy: googleConfig?.proxy });
       return data.success;
@@ -37,7 +39,7 @@ export const useGoogleAuthModels = (): GoogleAuthModelResult => {
     { revalidateOnFocus: true }
   );
 
-  const shouldCheckSubscription = Boolean(isGoogleAuth);
+  const shouldCheckSubscription = isDesktop && Boolean(isGoogleAuth);
 
   // Only hit subscription API when authenticated.
   // Opt back into focus revalidation: subscription state changes externally
@@ -52,7 +54,7 @@ export const useGoogleAuthModels = (): GoogleAuthModelResult => {
   );
 
   return {
-    isGoogleAuth: Boolean(isGoogleAuth),
+    isGoogleAuth: shouldCheckSubscription,
     subscriptionStatus: subscriptionResponse ?? undefined,
   };
 };

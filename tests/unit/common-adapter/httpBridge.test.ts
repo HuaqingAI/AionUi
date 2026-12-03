@@ -424,6 +424,20 @@ describe('httpBridge', () => {
       expect(reconnected.mock.calls[0][0]).toBe(recovery.mock.calls[0][0]);
     });
 
+    it.each(['OPEN', 'CONNECTING'])('keeps the initial $0 WebUI socket when the page first appears', (state) => {
+      vi.stubGlobal('window', browserWindow);
+      vi.stubGlobal('document', browserDocument);
+      const recovery = vi.fn();
+      subscribe('realtime.recovery', recovery);
+      const current = FakeWebSocket.instances[0];
+      if (state === 'OPEN') current.dispatchOpen();
+
+      browserWindow.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: false }));
+
+      expect([current.closeCalls, FakeWebSocket.instances.length]).toEqual([0, 1]);
+      expect(recovery).not.toHaveBeenCalled();
+    });
+
     it.each([
       { state: 'OPEN', event: 'visibilitychange' },
       { state: 'CONNECTING', event: 'visibilitychange' },
@@ -563,7 +577,7 @@ describe('httpBridge', () => {
       subscribe('realtime.recovery', nextRecovery);
       FakeWebSocket.instances[1].dispatchOpen();
       expect(nextRecovery).not.toHaveBeenCalled();
-      browserWindow.dispatchEvent(new Event('pageshow'));
+      browserWindow.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
       expect(nextRecovery).toHaveBeenCalledOnce();
     });
 
