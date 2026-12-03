@@ -103,12 +103,13 @@ export const WebFsPicker: React.FC<PickerProps> = ({ options, onDone }) => {
     [t]
   );
 
-  // Resolve the starting directory: explicit defaultPath, then the last visited
-  // directory, then the backend work dir, and finally the filesystem root.
+  // File pickers start at the server root unless an explicit path was supplied.
+  // Directory pickers retain their last visited directory or backend work dir.
   useEffect(() => {
     let cancelled = false;
     const resolveStart = async (): Promise<string> => {
       if (options?.defaultPath) return options.defaultPath;
+      if (wantsFile) return '/';
       try {
         const last = localStorage.getItem(LAST_DIR_KEY);
         if (last) return last;

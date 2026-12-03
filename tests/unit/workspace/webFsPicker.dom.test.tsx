@@ -97,6 +97,38 @@ describe('WebFsPicker startup registration', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it.each([
+    {
+      platform: 'win32',
+      workDir: 'C:\\Users\\huaqi\\.bmad',
+      cachedDir: 'D:\\reports',
+      roots: ['C:\\', 'D:\\'],
+      rootEntry: 'C:\\',
+      initialPath: '',
+      listCalls: [],
+    },
+    {
+      platform: 'darwin',
+      workDir: '/Users/huaqi/.bmad',
+      cachedDir: '/Users/huaqi/reports',
+      roots: ['/'],
+      rootEntry: 'Users',
+      initialPath: '/',
+      listCalls: [[{ dir: '/', root: '/' }]],
+    },
+  ])('starts adding files at the server root on $platform despite a previously visited directory', async (host) => {
+    localStorage.setItem('aionui:web-fs-picker:last-dir', host.cachedDir);
+    filesystem.info.mockResolvedValue({ workDir: host.workDir, platform: host.platform });
+    filesystem.roots.mockResolvedValue({ platform: host.platform, paths: host.roots });
+    filesystem.list.mockResolvedValue([{ name: 'Users', full_path: '/Users', is_dir: true }]);
+    render(<WebFsPicker options={{ properties: ['openFile', 'multiSelections'] }} onDone={vi.fn()} />);
+
+    await screen.findByText(host.rootEntry);
+
+    expect(screen.getByRole('textbox')).toHaveValue(host.initialPath);
+    expect(filesystem.list.mock.calls).toEqual(host.listCalls);
+  });
+
   it('walks Windows parents one level at a time and switches drives above a drive root', async () => {
     filesystem.info.mockResolvedValue({ workDir: 'C:\\Users\\huaqi\\.bmad', platform: 'win32' });
     filesystem.roots.mockResolvedValue({ platform: 'win32', paths: ['C:\\', 'D:\\'] });
@@ -104,7 +136,9 @@ describe('WebFsPicker startup registration', () => {
       dir === 'D:\\' ? [{ name: 'report.txt', full_path: 'D:\\report.txt', is_dir: false }] : []
     );
     const onDone = vi.fn();
-    render(<WebFsPicker options={{ properties: ['openFile'] }} onDone={onDone} />);
+    render(
+      <WebFsPicker options={{ properties: ['openFile'], defaultPath: 'C:\\Users\\huaqi\\.bmad' }} onDone={onDone} />
+    );
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('C:\\Users\\huaqi\\.bmad'));
 
     for (const parent of ['C:\\Users\\huaqi', 'C:\\Users', 'C:\\']) {
