@@ -276,7 +276,7 @@ const QuotaSummaryView: React.FC<QuotaSummaryViewProps> = ({
 
   const totalDisplay = summary.total_available_display || formatQuota(summary.total_available);
   const checkinQuotaDisplay = checkinStatus?.quota_awarded_display?.replace(/\d+\.\d+$/, (amount) =>
-    formatNumber(Number(amount), i18n.language, { maximumFractionDigits: 4, useGrouping: false })
+    formatNumber(Number(amount), i18n.language, { maximumFractionDigits: 2, useGrouping: false })
   );
   const tooltip = `${t('common.modelQuota')}: ${totalDisplay}
 ${t('common.totalAvailableQuota')}: ${totalDisplay}`;

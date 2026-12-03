@@ -269,12 +269,13 @@ describe('SiderFooter quota refresh', () => {
   });
 
   it.each([
-    ['$0.010946', '+$0.0109'],
-    ['$0.010950', '+$0.011'],
+    ['＄7.595700', '+＄7.6'],
+    ['$0.010946', '+$0.01'],
+    ['$0.015000', '+$0.02'],
     ['$9.999960', '+$10'],
     ['¥2.500000', '+¥2.5'],
     ['500000', '+500000'],
-  ])('displays check-in reward %s with at most four decimals as %s', async (display, expected) => {
+  ])('displays check-in reward %s with at most two decimals as %s', async (display, expected) => {
     ipcMocks.checkinStatusInvoke.mockResolvedValue({
       enabled: true,
       checked_in_today: true,
