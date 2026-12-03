@@ -6,18 +6,14 @@
 
 import React from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 
-const { getClientBusinessSettingMock, googleAuthStatusMock, googleSubscriptionStatusMock, configServiceMock } =
-  vi.hoisted(() => ({
-    getClientBusinessSettingMock: vi.fn(),
-    googleAuthStatusMock: vi.fn(),
-    googleSubscriptionStatusMock: vi.fn(),
-    configServiceMock: {
-      get: vi.fn(),
-    },
-  }));
+const { getClientBusinessSettingMock, googleAuthStatusMock, googleSubscriptionStatusMock } = vi.hoisted(() => ({
+  getClientBusinessSettingMock: vi.fn(),
+  googleAuthStatusMock: vi.fn(),
+  googleSubscriptionStatusMock: vi.fn(),
+}));
 
 vi.mock('@/renderer/services/clientBusinessSettings', () => ({
   getClientBusinessSetting: getClientBusinessSettingMock,
@@ -38,25 +34,23 @@ vi.mock('@/common', () => ({
   },
 }));
 
-vi.mock('@/common/config/configService', () => ({
-  configService: configServiceMock,
-}));
-
 import { useGoogleAuthModels } from '@/renderer/hooks/agent/useGoogleAuthModels';
 
 const createWrapper = () => {
-  const cache = new Map();
+  const cache = new Map<string, { data: unknown }>([
+    ['google.auth.status', { data: true }],
+    ['google.subscription.status', { data: { isSubscriber: true, tier: 'pro', lastChecked: 123 } }],
+  ]);
   return ({ children }: { children: React.ReactNode }) => (
     <SWRConfig value={{ provider: () => cache }}>{children}</SWRConfig>
   );
 };
 
+const desktopAPI = window.electronAPI;
+
 describe('useGoogleAuthModels', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    configServiceMock.get.mockImplementation(() => {
-      throw new Error('configService should not be used for google business settings');
-    });
     getClientBusinessSettingMock.mockResolvedValue({ proxy: 'http://proxy.local' });
     googleAuthStatusMock.mockResolvedValue({ success: true });
     googleSubscriptionStatusMock.mockResolvedValue({
@@ -71,8 +65,11 @@ describe('useGoogleAuthModels', () => {
     vi.unstubAllGlobals();
   });
 
-  it('keeps Google CLI authentication unavailable in WebUI without querying desktop authentication', async () => {
-    vi.stubGlobal('electronAPI', undefined);
+  it.each([
+    { platform: 'desktop', electronAPI: desktopAPI },
+    { platform: 'WebUI', electronAPI: undefined },
+  ])('keeps Google CLI unauthorized on $platform despite cached authentication', async (host) => {
+    vi.stubGlobal('electronAPI', host.electronAPI);
     const { result } = renderHook(() => useGoogleAuthModels(), { wrapper: createWrapper() });
 
     await act(async () => {});
@@ -80,33 +77,5 @@ describe('useGoogleAuthModels', () => {
     expect(googleAuthStatusMock).not.toHaveBeenCalled();
     expect(googleSubscriptionStatusMock).not.toHaveBeenCalled();
     expect(result.current).toEqual({ isGoogleAuth: false, subscriptionStatus: undefined });
-  });
-
-  it('keeps subscription status unavailable when desktop Google authentication is rejected', async () => {
-    googleAuthStatusMock.mockResolvedValue({ success: false });
-    const { result } = renderHook(() => useGoogleAuthModels(), { wrapper: createWrapper() });
-
-    await act(async () => {});
-
-    expect(result.current.isGoogleAuth).toBe(false);
-    expect(googleSubscriptionStatusMock).not.toHaveBeenCalled();
-  });
-
-  it('reads google config from backend client settings instead of configService', async () => {
-    const { result } = renderHook(() => useGoogleAuthModels(), { wrapper: createWrapper() });
-
-    await waitFor(() => {
-      expect(result.current.isGoogleAuth).toBe(true);
-      expect(result.current.subscriptionStatus).toEqual({
-        isSubscriber: true,
-        tier: 'pro',
-        lastChecked: 123,
-      });
-    });
-
-    expect(getClientBusinessSettingMock).toHaveBeenCalledWith('google.config');
-    expect(googleAuthStatusMock).toHaveBeenCalledWith({ proxy: 'http://proxy.local' });
-    expect(googleSubscriptionStatusMock).toHaveBeenCalledWith({ proxy: 'http://proxy.local' });
-    expect(configServiceMock.get).not.toHaveBeenCalled();
   });
 });
