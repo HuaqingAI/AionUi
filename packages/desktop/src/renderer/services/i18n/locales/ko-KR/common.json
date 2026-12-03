@@ -1,4 +1,8 @@
 {
+  "dailyCheckin": "일일 출석",
+  "checkinNow": "출석하기",
+  "checkedIn": "출석 완료",
+  "checkinFailed": "출석에 실패했습니다. 다시 시도해 주세요.",
   "send": "전송",
   "cancel": "취소",
   "save": "저장",

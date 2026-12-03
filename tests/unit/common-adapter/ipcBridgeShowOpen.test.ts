@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HTHSyncProgressEvent } from '@/common/types/hth';
 
 const nativeInvoke = vi.hoisted(() => vi.fn(async () => ['/native/path']));
+const remoteRequest = vi.hoisted(() => vi.fn());
 const nativeProviders = vi.hoisted(
   () => new Map<string, { provider: ReturnType<typeof vi.fn>; invoke: typeof nativeInvoke }>()
 );
@@ -46,7 +47,7 @@ vi.mock('@/common/adapter/httpBridge', () => {
     httpPut: provider(),
     httpPatch: provider(),
     httpDelete: provider(),
-    httpRequest: vi.fn(),
+    httpRequest: remoteRequest,
     getBaseUrl: vi.fn(() => remoteReads.baseUrl),
     getRemoteCsrfToken: vi.fn(() => 'paired-csrf'),
     stubProvider: vi.fn(() => ({ provider: vi.fn(), invoke: vi.fn() })),
@@ -62,6 +63,7 @@ type AdapterModule = typeof import('@/common/adapter/ipcBridge');
 describe('paired-browser desktop read dispatch', () => {
   beforeEach(() => {
     nativeInvoke.mockClear();
+    remoteRequest.mockReset();
     remoteReads.paths.length = 0;
     remoteReads.baseUrl = '';
     remoteReads.result = { source: 'paired-desktop' };
@@ -123,6 +125,11 @@ describe('paired-browser desktop read dispatch', () => {
       invoke: (adapter: AdapterModule) => adapter.hth.refreshQuotaSummary.invoke(),
     },
     {
+      operation: 'check-in status',
+      path: '/api/remote/checkin-status',
+      invoke: (adapter: AdapterModule) => adapter.hth.checkinStatus.invoke(),
+    },
+    {
       operation: 'browser MCP',
       path: '/api/remote/browser-mcp',
       invoke: (adapter: AdapterModule) => adapter.application.getBrowserMcpServer.invoke(),
@@ -157,6 +164,26 @@ describe('paired-browser desktop read dispatch', () => {
     hth.refreshQuotaSummary.provider(handler);
 
     expect(nativeProviders.get('hth.refresh-quota-summary')?.provider).toHaveBeenCalledWith(handler);
+  });
+
+  it('submits browser check-in through POST with an empty body and no desktop credentials', async () => {
+    const { hth } = await import('@/common/adapter/ipcBridge');
+    const reward = { quota_awarded: 500000, quota_awarded_display: '$1.00', checkin_date: '2026-12-03' };
+    remoteRequest.mockResolvedValue(reward);
+
+    await expect(hth.checkin.invoke()).resolves.toEqual(reward);
+    expect(remoteRequest).toHaveBeenCalledExactlyOnceWith('POST', '/api/remote/checkin', {});
+    expect(nativeInvoke).not.toHaveBeenCalled();
+  });
+
+  it('keeps desktop check-in on the native IPC provider', async () => {
+    const { hth } = await import('@/common/adapter/ipcBridge');
+    remoteReads.baseUrl = 'http://127.0.0.1:64722';
+    setElectron(true);
+
+    await expect(hth.checkin.invoke()).resolves.toEqual(['/native/path']);
+    expect(nativeInvoke).toHaveBeenCalledOnce();
+    expect(remoteRequest).not.toHaveBeenCalled();
   });
 
   it('propagates a rejected gateway read to its browser caller', async () => {

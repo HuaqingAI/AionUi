@@ -1,4 +1,8 @@
 {
+  "dailyCheckin": "ورود روزانه",
+  "checkinNow": "ثبت ورود",
+  "checkedIn": "ثبت شد",
+  "checkinFailed": "ثبت ورود ناموفق بود. دوباره تلاش کنید.",
   "send": "ارسال",
   "cancel": "لغو",
   "save": "ذخیره",

@@ -1,4 +1,8 @@
 {
+  "dailyCheckin": "每日簽到",
+  "checkinNow": "立即簽到",
+  "checkedIn": "已簽到",
+  "checkinFailed": "簽到失敗，請重試",
   "send": "發送",
   "cancel": "取消",
   "save": "儲存",

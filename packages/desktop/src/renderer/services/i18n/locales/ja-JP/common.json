@@ -1,4 +1,8 @@
 {
+  "dailyCheckin": "毎日チェックイン",
+  "checkinNow": "チェックイン",
+  "checkedIn": "チェックイン済み",
+  "checkinFailed": "チェックインに失敗しました。再試行してください。",
   "send": "送信",
   "cancel": "キャンセル",
   "save": "保存",

@@ -1,4 +1,8 @@
 {
+  "dailyCheckin": "Registro diario",
+  "checkinNow": "Registrar",
+  "checkedIn": "Registrado",
+  "checkinFailed": "No se pudo registrar. Inténtalo de nuevo.",
   "send": "Enviar",
   "cancel": "Cancelar",
   "save": "Guardar",

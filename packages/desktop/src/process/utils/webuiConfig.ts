@@ -32,6 +32,7 @@ const DESKTOP_WEBUI_PORT_KEY = 'webui.desktop.port';
 let identityService: Pick<HTHCoreIdentityService, 'fetch' | 'getRemoteIdentity' | 'createRemoteSession'> | undefined;
 let readDesktopInfo: RemoteAuthControllerOptions['getDesktopInfo'];
 let runAssistantSync: RemoteAuthControllerOptions['syncAssistants'];
+let runCheckin: RemoteAuthControllerOptions['checkin'];
 let tunnelService: RemoteTunnelService | undefined;
 
 /** Attach the authenticated desktop identity before WebUI can be enabled. */
@@ -39,11 +40,13 @@ export function configureDesktopWebUIIdentity(
   service: NonNullable<typeof identityService>,
   getDesktopInfo: NonNullable<RemoteAuthControllerOptions['getDesktopInfo']>,
   syncAssistants?: RemoteAuthControllerOptions['syncAssistants'],
-  getTunnelAccess?: () => Promise<TunnelAccess | null>
+  getTunnelAccess?: () => Promise<TunnelAccess | null>,
+  checkin?: RemoteAuthControllerOptions['checkin']
 ): void {
   identityService = service;
   readDesktopInfo = getDesktopInfo;
   runAssistantSync = syncAssistants;
+  runCheckin = checkin;
   if (getTunnelAccess) {
     tunnelService = new RemoteTunnelService({
       getAccess: getTunnelAccess,
@@ -287,6 +290,7 @@ export function startDesktopWebUI(opts: { port?: number; allowRemote?: boolean }
       },
       createBackendSession: (expected) => service.createRemoteSession(expected),
       syncAssistants: runAssistantSync,
+      checkin: runCheckin,
       getDesktopInfo: (desktopOperation, query) => {
         if (!readDesktopInfo) throw new Error('Remote desktop information is unavailable');
         return readDesktopInfo(desktopOperation, query);

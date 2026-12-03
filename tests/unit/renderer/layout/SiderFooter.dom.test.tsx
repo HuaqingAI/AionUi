@@ -6,6 +6,7 @@
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
+import { Message } from '@arco-design/web-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HTHQuotaSummary } from '@/common/types/hth';
 import SiderFooter from '@renderer/components/layout/Sider/SiderFooter';
@@ -13,13 +14,15 @@ import SiderFooter from '@renderer/components/layout/Sider/SiderFooter';
 const ipcMocks = vi.hoisted(() => ({
   quotaSummaryInvoke: vi.fn(),
   refreshQuotaSummaryInvoke: vi.fn(),
+  checkinStatusInvoke: vi.fn(),
+  checkinInvoke: vi.fn(),
   showQuotaPromptIfSummaryExhausted: vi.fn(),
   turnCompletedHandler: undefined as undefined | (() => void),
   turnCompletedUnsubscribe: vi.fn(),
 }));
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en-US' } }),
 }));
 
 vi.mock('@/common', () => {
@@ -30,6 +33,8 @@ vi.mock('@/common', () => {
     refreshQuotaSummary: {
       invoke: ipcMocks.refreshQuotaSummaryInvoke,
     },
+    checkinStatus: { invoke: ipcMocks.checkinStatusInvoke },
+    checkin: { invoke: ipcMocks.checkinInvoke },
   };
 
   return {
@@ -86,11 +91,13 @@ describe('SiderFooter quota refresh', () => {
     ipcMocks.showQuotaPromptIfSummaryExhausted.mockResolvedValue(false);
     ipcMocks.quotaSummaryInvoke.mockResolvedValue(null);
     ipcMocks.refreshQuotaSummaryInvoke.mockResolvedValue(quotaSummary(100));
+    ipcMocks.checkinStatusInvoke.mockResolvedValue({ enabled: true, checked_in_today: false, quota_awarded: 0 });
   });
 
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   it('displays the refreshed model quota after a conversation turn completes', async () => {
@@ -175,5 +182,144 @@ describe('SiderFooter quota refresh', () => {
     expect(screen.queryByText('common.walletQuota')).not.toBeInTheDocument();
     expect(screen.queryByText('common.enterpriseSubscriptionQuota')).not.toBeInTheDocument();
     expect(screen.queryByText('common.personalSubscriptionQuota')).not.toBeInTheDocument();
+  });
+
+  it('shows the check-in reward and refreshed balance after checking in', async () => {
+    ipcMocks.checkinInvoke.mockResolvedValue({
+      quota_awarded: 3800000,
+      quota_awarded_display: '$7.600000',
+      checkin_date: '2026-12-03',
+    });
+    renderFooter();
+    const button = await screen.findByRole('button', { name: 'common.checkinNow' });
+    ipcMocks.refreshQuotaSummaryInvoke.mockResolvedValueOnce(quotaSummary(107.6));
+
+    fireEvent.click(button);
+
+    expect(await screen.findByRole('button', { name: 'common.checkedIn' })).toBeDisabled();
+    expect(screen.getByText('+$7.6')).toBeInTheDocument();
+    expect(await screen.findByText('107.60')).toBeInTheDocument();
+  });
+
+  it('prevents another check-in when the account already checked in elsewhere', async () => {
+    ipcMocks.checkinStatusInvoke.mockResolvedValue({
+      enabled: true,
+      checked_in_today: true,
+      quota_awarded: 3800000,
+      quota_awarded_display: '$7.600000',
+    });
+    renderFooter();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'common.checkedIn' }));
+
+    expect(screen.getByRole('button', { name: 'common.checkedIn' })).toBeDisabled();
+    expect(screen.getByText('+$7.6')).toBeInTheDocument();
+    expect(ipcMocks.checkinInvoke).not.toHaveBeenCalled();
+  });
+
+  it('updates the check-in state and balance on window focus', async () => {
+    renderFooter();
+    await screen.findByRole('button', { name: 'common.checkinNow' });
+    ipcMocks.checkinStatusInvoke.mockResolvedValueOnce({ enabled: true, checked_in_today: true, quota_awarded: 0 });
+    ipcMocks.refreshQuotaSummaryInvoke.mockResolvedValueOnce(quotaSummary(110));
+
+    fireEvent(window, new Event('focus'));
+
+    expect(await screen.findByRole('button', { name: 'common.checkedIn' })).toBeDisabled();
+    expect(await screen.findByText('110.00')).toBeInTheDocument();
+  });
+
+  it('reconciles a rejected check-in with an award already claimed by another client', async () => {
+    const errorMessage = vi.spyOn(Message, 'error');
+    ipcMocks.checkinInvoke.mockRejectedValue(new Error('Already checked in today'));
+    renderFooter();
+    const button = await screen.findByRole('button', { name: 'common.checkinNow' });
+    ipcMocks.checkinStatusInvoke.mockResolvedValueOnce({
+      enabled: true,
+      checked_in_today: true,
+      quota_awarded: 500000,
+      quota_awarded_display: '$1.000000',
+    });
+
+    fireEvent.click(button);
+
+    expect(await screen.findByRole('button', { name: 'common.checkedIn' })).toBeDisabled();
+    expect(screen.getByText('+$1')).toBeInTheDocument();
+    expect(errorMessage).not.toHaveBeenCalled();
+  });
+
+  it('shows a translated error and allows retrying after check-in fails', async () => {
+    const errorMessage = vi.spyOn(Message, 'error').mockImplementation(() => ({ close: vi.fn() }));
+    ipcMocks.checkinInvoke.mockRejectedValueOnce(new Error('Network unavailable'));
+    renderFooter();
+
+    const button = await screen.findByRole('button', { name: 'common.checkinNow' });
+    await act(async () => fireEvent.click(button));
+
+    expect(errorMessage).toHaveBeenCalledWith('common.checkinFailed');
+    expect(screen.getByRole('button', { name: 'common.checkinNow' })).toBeEnabled();
+  });
+
+  it('hides check-in when the server has disabled it', async () => {
+    ipcMocks.checkinStatusInvoke.mockResolvedValue({ enabled: false, checked_in_today: false, quota_awarded: 0 });
+    renderFooter();
+
+    expect(await screen.findByText('100.00')).toBeInTheDocument();
+    expect(screen.queryByText('common.dailyCheckin')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['$0.010946', '+$0.0109'],
+    ['$0.010950', '+$0.011'],
+    ['$9.999960', '+$10'],
+    ['¥2.500000', '+¥2.5'],
+    ['500000', '+500000'],
+  ])('displays check-in reward %s with at most four decimals as %s', async (display, expected) => {
+    ipcMocks.checkinStatusInvoke.mockResolvedValue({
+      enabled: true,
+      checked_in_today: true,
+      quota_awarded: 500000,
+      quota_awarded_display: display,
+    });
+    renderFooter();
+
+    const reward = await screen.findByText(expected);
+
+    expect(reward).toHaveAttribute('title', expected);
+  });
+
+  it('sends only one check-in request while a claim is pending', async () => {
+    let finishCheckin!: (result: { quota_awarded: number; checkin_date: string }) => void;
+    ipcMocks.checkinInvoke.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishCheckin = resolve;
+      })
+    );
+    renderFooter();
+    const button = await screen.findByRole('button', { name: 'common.checkinNow' });
+
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await act(async () => finishCheckin({ quota_awarded: 0, checkin_date: '2026-12-03' }));
+
+    expect(await screen.findByRole('button', { name: 'common.checkedIn' })).toBeDisabled();
+    expect(ipcMocks.checkinInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('enables the next daily check-in at the reset time returned by the server', async () => {
+    vi.useFakeTimers();
+    ipcMocks.checkinStatusInvoke.mockResolvedValueOnce({
+      enabled: true,
+      checked_in_today: true,
+      quota_awarded: 0,
+      next_checkin_at: Math.floor(Date.now() / 1000) + 1,
+    });
+    renderFooter();
+    await act(async () => {});
+    expect(screen.getByRole('button', { name: 'common.checkedIn' })).toBeDisabled();
+
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+
+    expect(screen.getByRole('button', { name: 'common.checkinNow' })).toBeEnabled();
   });
 });

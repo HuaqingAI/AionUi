@@ -174,6 +174,7 @@ describe('remote browser authorization', () => {
     typeof vi.fn<(operation: RemoteDesktopOperation, query: URLSearchParams) => Promise<unknown>>
   >;
   let syncAssistants: ReturnType<typeof vi.fn<NonNullable<RemoteAuthControllerOptions['syncAssistants']>>>;
+  let checkin: ReturnType<typeof vi.fn<NonNullable<RemoteAuthControllerOptions['checkin']>>>;
 
   beforeEach(() => {
     randomIntMock.mockClear();
@@ -186,12 +187,18 @@ describe('remote browser authorization', () => {
     createBackendSession = vi.fn(async (user) => ({ identity: { ...user }, headers: { ...CORE_HEADERS } }));
     getDesktopInfo = vi.fn(async (operation) => ({ operation, available: true }));
     syncAssistants = vi.fn(async () => ({ success: true, imported: 0, packages: [] }));
+    checkin = vi.fn(async () => ({
+      quota_awarded: 500000,
+      quota_awarded_display: '$1.00',
+      checkin_date: '2026-12-03',
+    }));
     controller = new RemoteAuthController({
       localOrigins: [ORIGIN],
       getIdentity,
       createBackendSession,
       getDesktopInfo,
       syncAssistants,
+      checkin,
     });
   });
 
@@ -678,7 +685,7 @@ describe('remote browser authorization', () => {
     await expect(controller.createPairingCode()).rejects.toThrow('signed-in desktop identity');
   });
 
-  it.each(['account', 'browser-mcp', 'quota-summary?refresh=true', 'filesystem-roots'])(
+  it.each(['account', 'browser-mcp', 'quota-summary?refresh=true', 'checkin-status', 'filesystem-roots'])(
     'rejects the %s desktop read before pairing without invoking the desktop callback',
     async (operation) => {
       const res = await handle(controller, request(`/api/remote/${operation}`));
@@ -730,6 +737,7 @@ describe('remote browser authorization', () => {
     'model-pricing',
     'environment-status',
     'quota-summary',
+    'checkin-status',
     'assistant-updates',
     'filesystem-roots',
   ] as const)('serves the approved %s desktop read to a paired browser', async (operation) => {
@@ -767,6 +775,93 @@ describe('remote browser authorization', () => {
       [200, { success: true, data: { remaining: 120 } }],
       [200, { success: true, data: { remaining: 95 } }],
     ]);
+  });
+
+  it.each(['GET', 'HEAD', 'DELETE'])('does not claim check-in rewards through %s', async (method) => {
+    const paired = await pair(controller);
+    const res = await handle(controller, request('/api/remote/checkin', { method, cookies: paired.cookies }));
+
+    expect([res.statusCode, res.headers.allow]).toEqual([405, 'POST']);
+    expect(checkin).not.toHaveBeenCalled();
+  });
+
+  it.each(['unpaired', 'missing CSRF', 'incorrect CSRF', 'cross-origin', 'missing Origin', 'expired'] as const)(
+    'rejects check-in with %s before running the service',
+    async (condition) => {
+      const paired = await pair(controller);
+      if (condition === 'expired') vi.setSystemTime(new Date('2027-04-01T00:00:00Z'));
+      const res = await handle(
+        controller,
+        request('/api/remote/checkin', {
+          method: 'POST',
+          cookies: condition === 'unpaired' ? undefined : paired.cookies,
+          csrf:
+            condition === 'missing CSRF' ? undefined : condition === 'incorrect CSRF' ? 'x'.repeat(43) : paired.csrf,
+          origin:
+            condition === 'cross-origin' ? 'https://evil.example' : condition === 'missing Origin' ? null : ORIGIN,
+          body: {},
+        })
+      );
+
+      expect(res.statusCode).toBe(condition === 'unpaired' || condition === 'expired' ? 401 : 403);
+      expect(checkin).not.toHaveBeenCalled();
+    }
+  );
+
+  it('claims a reward only for the paired desktop identity and returns its server-formatted value', async () => {
+    const paired = await pair(controller);
+    const res = await handle(
+      controller,
+      request('/api/remote/checkin', { method: 'POST', cookies: paired.cookies, csrf: paired.csrf, body: {} })
+    );
+
+    expect([res.statusCode, JSON.parse(res.body)]).toEqual([
+      200,
+      { success: true, data: { quota_awarded: 500000, quota_awarded_display: '$1.00', checkin_date: '2026-12-03' } },
+    ]);
+    expect(checkin).toHaveBeenCalledExactlyOnceWith(identity);
+    expect(res.body).not.toContain(CORE_HEADERS.Authorization);
+  });
+
+  it.each([null, [], { user_id: 99 }, { quota_awarded: 999999 }])(
+    'rejects client-selected check-in arguments %j',
+    async (body) => {
+      const paired = await pair(controller);
+      const res = await handle(
+        controller,
+        request('/api/remote/checkin', { method: 'POST', cookies: paired.cookies, csrf: paired.csrf, body })
+      );
+
+      expect(res.statusCode).toBe(400);
+      expect(checkin).not.toHaveBeenCalled();
+    }
+  );
+
+  it('hides upstream check-in errors and allows the caller to reload authoritative status', async () => {
+    const paired = await pair(controller);
+    checkin.mockRejectedValueOnce(new Error('Already checked in today'));
+    const res = await handle(
+      controller,
+      request('/api/remote/checkin', { method: 'POST', cookies: paired.cookies, csrf: paired.csrf, body: {} })
+    );
+
+    expect([res.statusCode, JSON.parse(res.body)]).toEqual([502, { success: false, code: 'REMOTE_CHECKIN_FAILED' }]);
+    expect(checkin).toHaveBeenCalledOnce();
+  });
+
+  it('rejects a reward response after the desktop account changes', async () => {
+    const paired = await pair(controller);
+    checkin.mockImplementationOnce(async () => {
+      identity = { id: 'account-b', username: 'Bob' };
+      return { quota_awarded: 500000, quota_awarded_display: '$1.00', checkin_date: '2026-12-03' };
+    });
+    const res = await handle(
+      controller,
+      request('/api/remote/checkin', { method: 'POST', cookies: paired.cookies, csrf: paired.csrf, body: {} })
+    );
+
+    expect(res.statusCode).toBe(401);
+    expect(res.body).not.toContain('quota_awarded');
   });
 
   it.each(['GET', 'HEAD', 'DELETE'])('does not synchronize assistants through %s', async (method) => {

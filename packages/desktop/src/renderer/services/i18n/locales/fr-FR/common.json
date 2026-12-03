@@ -1,4 +1,8 @@
 {
+  "dailyCheckin": "Pointage quotidien",
+  "checkinNow": "Pointer",
+  "checkedIn": "Pointage effectué",
+  "checkinFailed": "Échec du pointage. Veuillez réessayer.",
   "send": "Envoyer",
   "cancel": "Annuler",
   "save": "Enregistrer",

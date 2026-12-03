@@ -6,14 +6,15 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Tooltip } from '@arco-design/web-react';
+import { Button, Message, Tooltip } from '@arco-design/web-react';
 import { ArrowCircleLeft, CloseOne, Moon, Refresh, SettingTwo, SunOne, Wallet } from '@icon-park/react';
 import classNames from 'classnames';
 import { iconColors } from '@renderer/styles/colors';
 import type { SiderTooltipProps } from '@renderer/utils/ui/siderTooltip';
-import type { HTHQuotaSummary } from '@/common/types/hth';
+import type { HTHCheckinStatus, HTHQuotaSummary } from '@/common/types/hth';
 import { ipcBridge } from '@/common';
 import { showQuotaPromptIfSummaryExhausted } from '@renderer/pages/conversation/platforms/quotaErrorPrompt';
+import { formatNumber } from '@renderer/services/i18n/format';
 
 interface SiderFooterProps {
   isMobile: boolean;
@@ -41,6 +42,10 @@ const SiderFooter: React.FC<SiderFooterProps> = ({
   const { t } = useTranslation();
   const [quotaSummary, setQuotaSummary] = useState<HTHQuotaSummary | null>(null);
   const [quotaLoading, setQuotaLoading] = useState(false);
+  const [checkinStatus, setCheckinStatus] = useState<HTHCheckinStatus | null>(null);
+  const [checkinLoading, setCheckinLoading] = useState(false);
+  const checkinRequest = useRef(0);
+  const checkinPending = useRef(false);
   const quotaRefreshRequest = useRef(0);
   const hasFreshQuota = useRef(false);
 
@@ -62,6 +67,45 @@ const SiderFooter: React.FC<SiderFooterProps> = ({
     }
   }, []);
 
+  const refreshCheckin = useCallback(async (): Promise<HTHCheckinStatus | null> => {
+    const requestId = ++checkinRequest.current;
+    try {
+      const status = await ipcBridge.hth.checkinStatus.invoke();
+      if (requestId !== checkinRequest.current) return null;
+      setCheckinStatus(status);
+      return status;
+    } catch (error) {
+      console.warn('[HTHQuota] Failed to read check-in status:', error);
+      return null;
+    }
+  }, []);
+
+  const refreshFooter = useCallback(() => {
+    void refreshQuota();
+    void refreshCheckin();
+  }, [refreshQuota, refreshCheckin]);
+
+  const handleCheckin = async () => {
+    if (checkinPending.current || checkinStatus?.checked_in_today) return;
+    checkinPending.current = true;
+    setCheckinLoading(true);
+    ++checkinRequest.current;
+    try {
+      const result = await ipcBridge.hth.checkin.invoke();
+      ++checkinRequest.current;
+      setCheckinStatus((current) => ({ ...current, enabled: true, checked_in_today: true, ...result }));
+      await refreshQuota();
+    } catch {
+      // Another client may have checked in, or the response may have been lost.
+      const status = await refreshCheckin();
+      if (!status?.checked_in_today) Message.error(t('common.checkinFailed'));
+      await refreshQuota();
+    } finally {
+      checkinPending.current = false;
+      setCheckinLoading(false);
+    }
+  };
+
   useEffect(() => {
     let mounted = true;
     void ipcBridge.hth.quotaSummary
@@ -74,12 +118,22 @@ const SiderFooter: React.FC<SiderFooterProps> = ({
       .catch((error) => {
         console.warn('[HTHQuota] Failed to read cached quota summary:', error);
       });
-    void refreshQuota();
+    refreshFooter();
+    window.addEventListener('focus', refreshFooter);
     return () => {
       mounted = false;
       quotaRefreshRequest.current += 1;
+      checkinRequest.current += 1;
+      window.removeEventListener('focus', refreshFooter);
     };
-  }, [refreshQuota]);
+  }, [refreshFooter]);
+
+  const nextCheckinAt = checkinStatus?.next_checkin_at;
+  useEffect(() => {
+    if (!nextCheckinAt) return;
+    const timer = window.setTimeout(refreshFooter, Math.max(1000, nextCheckinAt * 1000 - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [nextCheckinAt, refreshFooter]);
 
   useEffect(() => {
     return ipcBridge.conversation.turnCompleted.on(() => {
@@ -118,7 +172,10 @@ const SiderFooter: React.FC<SiderFooterProps> = ({
         loading={quotaLoading}
         summary={quotaSummary}
         siderTooltipProps={siderTooltipProps}
-        onRefresh={refreshQuota}
+        onRefresh={refreshFooter}
+        checkinStatus={checkinStatus}
+        checkinLoading={checkinLoading}
+        onCheckin={handleCheckin}
       />
       <div className={classNames('flex', collapsed ? 'flex-col gap-2px' : 'items-center gap-2px')}>
         <Tooltip {...siderTooltipProps} content={isSettings ? t('common.back') : t('common.settings')} position='right'>
@@ -197,6 +254,9 @@ type QuotaSummaryViewProps = {
   summary: HTHQuotaSummary | null;
   siderTooltipProps: SiderTooltipProps;
   onRefresh: () => void;
+  checkinStatus: HTHCheckinStatus | null;
+  checkinLoading: boolean;
+  onCheckin: () => void;
 };
 
 const QuotaSummaryView: React.FC<QuotaSummaryViewProps> = ({
@@ -205,13 +265,19 @@ const QuotaSummaryView: React.FC<QuotaSummaryViewProps> = ({
   summary,
   siderTooltipProps,
   onRefresh,
+  checkinStatus,
+  checkinLoading,
+  onCheckin,
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   if (!summary) {
     return null;
   }
 
   const totalDisplay = summary.total_available_display || formatQuota(summary.total_available);
+  const checkinQuotaDisplay = checkinStatus?.quota_awarded_display?.replace(/\d+\.\d+$/, (amount) =>
+    formatNumber(Number(amount), i18n.language, { maximumFractionDigits: 4, useGrouping: false })
+  );
   const tooltip = `${t('common.modelQuota')}: ${totalDisplay}
 ${t('common.totalAvailableQuota')}: ${totalDisplay}`;
 
@@ -239,6 +305,34 @@ ${t('common.totalAvailableQuota')}: ${totalDisplay}`;
         />
       </div>
       <QuotaLine label={t('common.totalAvailableQuota')} value={totalDisplay} />
+      {checkinStatus?.enabled && (
+        <div className='mt-6px flex items-center justify-between gap-6px'>
+          <span className='min-w-0 truncate'>{t('common.dailyCheckin')}</span>
+          <div className='flex min-w-0 items-center justify-end gap-4px'>
+            {checkinStatus.checked_in_today && checkinQuotaDisplay && (
+              <span className='truncate font-500 text-t-primary' title={`+${checkinQuotaDisplay}`}>
+                +{checkinQuotaDisplay}
+              </span>
+            )}
+            <Button
+              size='mini'
+              type={checkinStatus.checked_in_today ? 'text' : 'primary'}
+              shape='round'
+              className={classNames(
+                'shrink-0',
+                checkinStatus.checked_in_today
+                  ? '![font-size:inherit] !bg-success-light-1 !text-success-6 !rounded-full !px-6px !-mr-6px'
+                  : '!text-11px'
+              )}
+              loading={checkinLoading}
+              disabled={checkinStatus.checked_in_today}
+              onClick={onCheckin}
+            >
+              {checkinStatus.checked_in_today ? t('common.checkedIn') : t('common.checkinNow')}
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

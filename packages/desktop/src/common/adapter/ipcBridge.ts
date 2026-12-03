@@ -55,6 +55,8 @@ import type {
 import type {
   HTHAuthStatus,
   HTHAssistantUpdate,
+  HTHCheckinResult,
+  HTHCheckinStatus,
   HTHExchangeLoginCodeRequest,
   HTHInitialModelCatalog,
   HTHRuntimeModelChoices,
@@ -908,6 +910,8 @@ const nativeAssistantSync = bridge.buildProvider<HTHSyncResult, HTHSyncAgentConf
 const nativeAssistantSyncProgress = bridge.buildEmitter<HTHSyncProgressEvent>('hth.sync-agent-configs.progress');
 const remoteAssistantSyncListeners = new Set<(event: HTHSyncProgressEvent) => void>();
 
+const nativeCheckin = bridge.buildProvider<HTHCheckinResult, void>('hth.checkin');
+
 export const hth = {
   notifications: {
     snapshot: bridge.buildProvider<HTHNotificationResult<HTHNotificationSnapshot>, void>('hth.notifications.snapshot'),
@@ -1011,6 +1015,12 @@ export const hth = {
     'hth.refresh-quota-summary',
     '/api/remote/quota-summary?refresh=true'
   ),
+  checkinStatus: desktopReadableProvider<HTHCheckinStatus>('hth.checkin-status', '/api/remote/checkin-status'),
+  checkin: {
+    ...nativeCheckin,
+    invoke: () =>
+      getBaseUrl() === '' ? httpRequest<HTHCheckinResult>('POST', '/api/remote/checkin', {}) : nativeCheckin.invoke(),
+  },
   uploadClientLogs: bridge.buildProvider<HTHUploadClientLogsResult, HTHUploadClientLogsRequest>(
     'hth.upload-client-logs'
   ),

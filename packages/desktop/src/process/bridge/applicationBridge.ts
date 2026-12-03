@@ -385,6 +385,8 @@ export function initApplicationBridge(): void {
         }
         case 'quota-summary':
           return query.get('refresh') === 'true' ? hthQuotaService.refreshSummary() : hthQuotaService.getSummary();
+        case 'checkin-status':
+          return hthQuotaService.getCheckinStatus();
         case 'assistant-updates':
           return hthConfigSyncService.checkAgentUpdates();
         case 'filesystem-roots': {
@@ -401,7 +403,11 @@ export function initApplicationBridge(): void {
       }
     },
     (request, reportProgress) => syncAssistants({ ...request, force: false, incremental: true }, reportProgress),
-    () => hthAuthService.getTunnelAccess()
+    () => hthAuthService.getTunnelAccess(),
+    (identity) => {
+      if (!identity.email) throw new Error('The paired account has no email identity');
+      return hthQuotaService.checkin(identity.email);
+    }
   );
   let repairLegacyAssistantAvatars = (): void => undefined;
   let hthAuthService: HTHAuthService;
@@ -578,6 +584,8 @@ export function initApplicationBridge(): void {
   });
   ipcBridge.hth.quotaSummary.provider(() => hthQuotaService.getSummary());
   ipcBridge.hth.refreshQuotaSummary.provider(() => hthQuotaService.refreshSummary());
+  ipcBridge.hth.checkinStatus.provider(() => hthQuotaService.getCheckinStatus());
+  ipcBridge.hth.checkin.provider(() => hthQuotaService.checkin());
   ipcBridge.hth.uploadClientLogs.provider((request) => clientLogUploadService.upload(request));
   ipcBridge.hth.notifications.snapshot.provider(() => notificationService.snapshot());
   ipcBridge.hth.notifications.refresh.provider(() => notificationService.refresh());

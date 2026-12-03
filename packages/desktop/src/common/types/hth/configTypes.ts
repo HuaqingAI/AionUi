@@ -186,3 +186,18 @@ export type HTHQuotaSummary = {
   quota_apply_url?: string;
   refreshed_at: number;
 };
+
+export type HTHCheckinResult = {
+  quota_awarded: number;
+  quota_awarded_display?: string;
+  checkin_date: string;
+};
+
+export type HTHCheckinStatus = {
+  enabled: boolean;
+  checked_in_today: boolean;
+  quota_awarded: number;
+  quota_awarded_display?: string;
+  checkin_date?: string;
+  next_checkin_at?: number;
+};

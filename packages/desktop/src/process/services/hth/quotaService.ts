@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { HTHQuotaSummary } from '@/common/types/hth';
+import type { HTHCheckinResult, HTHCheckinStatus, HTHQuotaSummary } from '@/common/types/hth';
 import type { HTHAuthService } from './authService';
 
 type ApiEnvelope<T> = {
@@ -12,6 +12,19 @@ type ApiEnvelope<T> = {
   data?: T;
   error?: string;
   msg?: string;
+  message?: string;
+  message_key?: string;
+};
+
+type CheckinStatusResponse = {
+  enabled: boolean;
+  checkin_date: string;
+  next_checkin_at: number;
+  quota_awarded: number;
+  quota_awarded_display: string;
+  stats: {
+    checked_in_today: boolean;
+  };
 };
 
 export class HTHQuotaService {
@@ -44,5 +57,57 @@ export class HTHQuotaService {
     const summary = 'data' in parsed && parsed.data ? parsed.data : (parsed as HTHQuotaSummary);
     this.cachedSummary = summary;
     return summary;
+  }
+
+  /** Read the shared server check-in state without relying on the client's timezone. */
+  async getCheckinStatus(): Promise<HTHCheckinStatus> {
+    const result = await this.requestCheckin<CheckinStatusResponse>('GET');
+    if (result.success === false && result.message_key === 'Check-in feature is not enabled') {
+      return { enabled: false, checked_in_today: false, quota_awarded: 0 };
+    }
+    if (!result.success || !result.data) {
+      throw new Error(result.message || result.error || result.msg || 'hth check-in request failed');
+    }
+    const status = result.data;
+    return {
+      enabled: status.enabled,
+      checked_in_today: status.stats.checked_in_today,
+      quota_awarded: status.quota_awarded,
+      quota_awarded_display: status.quota_awarded_display,
+      checkin_date: status.checkin_date,
+      next_checkin_at: status.next_checkin_at,
+    };
+  }
+
+  /** Claim today's reward, optionally binding a paired browser to its verified account. */
+  async checkin(expectedEmail?: string): Promise<HTHCheckinResult> {
+    const result = await this.requestCheckin<HTHCheckinResult>('POST', expectedEmail);
+    if (!result.success || !result.data) {
+      throw new Error(result.message || result.error || result.msg || 'hth check-in request failed');
+    }
+    return result.data;
+  }
+
+  private async requestCheckin<T>(method: 'GET' | 'POST', expectedEmail?: string): Promise<ApiEnvelope<T>> {
+    const access = await this.authService.getAccess();
+    if (expectedEmail !== undefined && access.email.trim().toLowerCase() !== expectedEmail.trim().toLowerCase()) {
+      throw new Error('The paired check-in identity is no longer active');
+    }
+    const response = await fetch(new URL('/api/aionui/checkin', access.baseUrl), {
+      method,
+      headers: { Authorization: `Bearer ${access.token}` },
+    });
+    let result: ApiEnvelope<T>;
+    try {
+      result = (await response.json()) as ApiEnvelope<T>;
+    } catch {
+      throw new Error(`hth check-in request failed: ${response.status}`);
+    }
+    if (!response.ok) {
+      throw new Error(
+        result.message || result.error || result.msg || `hth check-in request failed: ${response.status}`
+      );
+    }
+    return result;
   }
 }

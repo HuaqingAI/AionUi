@@ -26,6 +26,7 @@ export type RemoteDesktopOperation =
   | 'model-pricing'
   | 'environment-status'
   | 'quota-summary'
+  | 'checkin-status'
   | 'assistant-updates'
   | 'filesystem-roots';
 
@@ -36,6 +37,7 @@ export type RemoteAuthControllerOptions = {
   getIdentity: () => Promise<RemoteIdentity | null>;
   createBackendSession: (identity: RemoteIdentity) => Promise<RemoteBackendSession>;
   getDesktopInfo?: (operation: RemoteDesktopOperation, query: URLSearchParams) => Promise<unknown>;
+  checkin?: (identity: RemoteIdentity) => Promise<unknown>;
   syncAssistants?: (
     request: RemoteAssistantSyncRequest,
     reportProgress: (progress: unknown) => void
@@ -83,6 +85,7 @@ const DESKTOP_OPERATIONS = new Set<RemoteDesktopOperation>([
   'model-pricing',
   'environment-status',
   'quota-summary',
+  'checkin-status',
   'assistant-updates',
   'filesystem-roots',
 ]);
@@ -430,6 +433,10 @@ export class RemoteAuthController {
       await this.syncAssistants(req, res);
       return true;
     }
+    if (path === '/api/remote/checkin') {
+      await this.checkin(req, res);
+      return true;
+    }
     if (path === '/api/remote' || path.startsWith('/api/remote/')) {
       await this.readDesktopInfo(req, res, path);
       return true;
@@ -677,6 +684,77 @@ export class RemoteAuthController {
       this.identityVersion !== identityVersion ||
       this.sessionsById.get(session.id) !== session ||
       this.findSession(req, currentIdentity) !== session
+    ) {
+      this.respond(res, 401, { success: false, code: 'REMOTE_AUTH_REQUIRED' });
+      return;
+    }
+    this.respond(res, 200, { success: true, data });
+  }
+
+  private async checkin(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (this.stopped) {
+      this.respond(res, 503, { success: false, code: 'REMOTE_WEBUI_STOPPED' });
+      return;
+    }
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST');
+      this.respond(res, 405, { success: false, code: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    const identity = await this.refreshIdentity();
+    const session = this.findSession(req, identity);
+    if (!session) {
+      this.respond(res, 401, { success: false, code: 'REMOTE_AUTH_REQUIRED' });
+      return;
+    }
+    if (!this.hasSameOrigin(req) || !this.hasSessionCsrf(req, session)) {
+      this.respond(res, 403, { success: false, code: 'CSRF_INVALID' });
+      return;
+    }
+    if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+      this.respond(res, 415, { success: false, code: 'JSON_REQUIRED' });
+      return;
+    }
+    if (!this.options.checkin) {
+      this.respond(res, 503, { success: false, code: 'REMOTE_CHECKIN_UNAVAILABLE' });
+      return;
+    }
+    const version = this.identityVersion;
+    let input: unknown;
+    try {
+      input = await this.readJsonBody(req);
+    } catch (error) {
+      this.respond(res, error instanceof RemoteRequestBodyError ? error.status : 400, {
+        success: false,
+        code: 'INVALID_REQUEST',
+      });
+      return;
+    }
+    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length > 0) {
+      this.respond(res, 400, { success: false, code: 'INVALID_REQUEST' });
+      return;
+    }
+    const currentIdentity = await this.refreshIdentity();
+    if (
+      this.identityVersion !== version ||
+      this.sessionsById.get(session.id) !== session ||
+      this.findSession(req, currentIdentity) !== session
+    ) {
+      this.respond(res, 401, { success: false, code: 'REMOTE_AUTH_REQUIRED' });
+      return;
+    }
+    let data: unknown;
+    try {
+      data = await this.options.checkin(session.identity);
+    } catch {
+      this.respond(res, 502, { success: false, code: 'REMOTE_CHECKIN_FAILED' });
+      return;
+    }
+    const finalIdentity = await this.refreshIdentity();
+    if (
+      this.identityVersion !== version ||
+      this.sessionsById.get(session.id) !== session ||
+      this.findSession(req, finalIdentity) !== session
     ) {
       this.respond(res, 401, { success: false, code: 'REMOTE_AUTH_REQUIRED' });
       return;

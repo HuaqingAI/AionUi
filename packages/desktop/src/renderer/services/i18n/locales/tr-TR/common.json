@@ -1,4 +1,8 @@
 {
+  "dailyCheckin": "Günlük yoklama",
+  "checkinNow": "Yoklama yap",
+  "checkedIn": "Tamamlandı",
+  "checkinFailed": "Yoklama başarısız. Lütfen tekrar deneyin.",
   "send": "Gönder",
   "cancel": "İptal",
   "save": "Kaydet",

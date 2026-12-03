@@ -1,4 +1,8 @@
 {
+  "dailyCheckin": "Täglicher Check-in",
+  "checkinNow": "Einchecken",
+  "checkedIn": "Eingecheckt",
+  "checkinFailed": "Check-in fehlgeschlagen. Bitte erneut versuchen.",
   "send": "Senden",
   "cancel": "Abbrechen",
   "save": "Speichern",
