@@ -175,12 +175,12 @@ describe('useTheme persistence', () => {
       backendPortDescriptor = Object.getOwnPropertyDescriptor(window, '__backendPort');
       delete window.__backendPort;
       dom.reconfigure({ url: 'https://remote-settings.example:25809/' });
-      document.cookie = `hqbuddy-remote-csrf=${csrfToken}; Path=/; Secure; SameSite=Strict`;
+      document.cookie = `__Host-hqbuddy-webui-csrf=${csrfToken}; Path=/; Secure; SameSite=Strict`;
       vi.spyOn(console, 'debug').mockImplementation(() => {});
     });
 
     afterEach(() => {
-      document.cookie = 'hqbuddy-remote-csrf=; Path=/; Secure; Max-Age=0';
+      document.cookie = '__Host-hqbuddy-webui-csrf=; Path=/; Secure; Max-Age=0';
       if (backendPortDescriptor) {
         Object.defineProperty(window, '__backendPort', backendPortDescriptor);
       } else {
