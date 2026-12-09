@@ -128,11 +128,20 @@ const SkillDetailPage: React.FC = () => {
     async (assistant: Assistant, attach: boolean) => {
       setSaving(true);
       try {
+        const detail = await ipcBridge.assistants.get.invoke({ id: assistant.id });
+        const currentSkills = detail.capabilities.default_skill_ids ?? [];
+        const enabledSkills = attach
+          ? Array.from(new Set([...currentSkills, decodedName]))
+          : currentSkills.filter((name) => name !== decodedName);
         const update: UpdateAssistantRequest = {
           id: assistant.id,
-          enabled_skills: attach
-            ? Array.from(new Set([...(assistant.enabled_skills ?? []), decodedName]))
-            : (assistant.enabled_skills ?? []).filter((n) => n !== decodedName),
+          enabled_skills: enabledSkills,
+          // AionCore rebuilds user definitions on update, so resend their prompts and defaults.
+          recommended_prompts: detail.prompts.recommended ?? [],
+          defaults: {
+            ...detail.defaults,
+            skills: { mode: 'fixed', value: enabledSkills },
+          },
         };
         await ipcBridge.assistants.update.invoke(update);
         Message.success(t('settings.skillsHub.detailAttachSuccess', { defaultValue: 'Assistants updated' }));
