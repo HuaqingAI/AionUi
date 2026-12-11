@@ -145,6 +145,7 @@ import {
   httpPost,
   httpPut,
   httpRequest,
+  isBackendHttpError,
   stubProvider,
   withResponseMap,
   wsEmitter,
@@ -1882,15 +1883,74 @@ export const notification = {
 };
 
 // ---------------------------------------------------------------------------
-// Task management — stubbed (internal process management)
+// Task management — authoritative conversation state and turn cancellation
 // ---------------------------------------------------------------------------
 
+async function getProcessingConversations(): Promise<TChatConversation[]> {
+  let page = await database.getUserConversations.invoke({ limit: 10000 });
+  if (page.has_more) {
+    if (!Number.isSafeInteger(page.total) || page.total <= 0) {
+      throw new Error('The conversation list is incomplete.');
+    }
+    page = await database.getUserConversations.invoke({ limit: page.total });
+    if (page.has_more) throw new Error('The conversation list is incomplete.');
+  }
+
+  const ids = [...new Set(page.items.map((item) => item.id))];
+  const processing: TChatConversation[] = [];
+  for (let offset = 0; offset < ids.length; offset += 8) {
+    const conversations = await Promise.all(
+      ids.slice(offset, offset + 8).map(async (id) => {
+        try {
+          const detail = await conversation.get.invoke({ id });
+          if (typeof detail?.runtime?.is_processing !== 'boolean') {
+            throw new Error('The conversation runtime state is unavailable.');
+          }
+          return detail.runtime.is_processing ? detail : null;
+        } catch (error) {
+          if (isBackendHttpError(error) && error.status === 404) return null;
+          throw error;
+        }
+      })
+    );
+    for (const detail of conversations) {
+      if (detail) processing.push(detail);
+    }
+  }
+  return processing;
+}
+
 export const task = {
-  stopAll: stubProvider<{ success: boolean; count: number }, void>('task.stopAll', { success: true, count: 0 }),
-  getRunningCount: stubProvider<{ success: boolean; count: number }, void>('task.getRunningCount', {
-    success: true,
-    count: 0,
-  }),
+  stopAll: {
+    provider: () => {},
+    invoke: async (): Promise<{ success: boolean; count: number }> => {
+      const processing = await getProcessingConversations();
+      let count = 0;
+      let success = true;
+      for (let offset = 0; offset < processing.length; offset += 8) {
+        const results = await Promise.allSettled(
+          processing.slice(offset, offset + 8).map(async (detail) => {
+            const turnId = detail.runtime?.turn_id;
+            if (!turnId) throw new Error('The processing conversation has no active turn.');
+            await conversation.stop.invoke({ conversation_id: detail.id, turn_id: turnId });
+          })
+        );
+        for (const result of results) {
+          if (result.status === 'fulfilled') count += 1;
+          else success = false;
+        }
+      }
+      if (!success) console.warn('[task] Some running conversations could not be stopped.', { count });
+      return { success, count };
+    },
+  },
+  getRunningCount: {
+    provider: () => {},
+    invoke: async (): Promise<{ success: boolean; count: number }> => ({
+      success: true,
+      count: (await getProcessingConversations()).length,
+    }),
+  },
 };
 
 // ---------------------------------------------------------------------------

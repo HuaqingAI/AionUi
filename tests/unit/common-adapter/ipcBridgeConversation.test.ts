@@ -15,24 +15,27 @@ type HttpCall = {
 
 const httpBridgeMocks = vi.hoisted(() => {
   const calls: HttpCall[] = [];
+  const request = vi.fn<(call: HttpCall) => Promise<unknown>>().mockResolvedValue(true);
   const provider =
     (method: HttpCall['method']) =>
     <Data, Params = undefined>(path: string | ((params: Params) => string), mapBody?: (params: Params) => unknown) => ({
       provider: vi.fn(),
       invoke: vi.fn(async (params?: Params) => {
         const resolvedPath = typeof path === 'function' ? path(params as Params) : path;
-        calls.push({
+        const call: HttpCall = {
           method,
           path: resolvedPath,
-          body: mapBody && params !== undefined ? mapBody(params as Params) : undefined,
-        });
-        return true as Data;
+          body: typeof mapBody === 'function' && params !== undefined ? mapBody(params as Params) : undefined,
+        };
+        calls.push(call);
+        return (await request(call)) as Data;
       }),
     });
   const emitter = () => ({ on: vi.fn(() => vi.fn()), emit: vi.fn() });
 
   return {
     calls,
+    request,
     httpGet: provider('GET'),
     httpPost: provider('POST'),
     httpPut: provider('PUT'),
@@ -59,7 +62,10 @@ const httpBridgeMocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('@/common/adapter/httpBridge', () => httpBridgeMocks);
+vi.mock('@/common/adapter/httpBridge', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/common/adapter/httpBridge')>()),
+  ...httpBridgeMocks,
+}));
 
 vi.mock('@/common/platform/bridge', () => ({
   bridge: {
@@ -142,6 +148,182 @@ describe('ipcBridge conversation adapter', () => {
     expect(call?.path).toContain('current_conversation_id=conv-here');
     expect(call?.path).toContain('q=auth');
     expect(call?.path).toContain('limit=20');
+  });
+});
+
+describe('running conversation task controls', () => {
+  type FixtureResponse = { data?: unknown; status?: number };
+  const routes = new Map<string, FixtureResponse | ((call: HttpCall) => Promise<FixtureResponse>)>();
+
+  beforeEach(async () => {
+    const actual = await vi.importActual<typeof import('@/common/adapter/httpBridge')>('@/common/adapter/httpBridge');
+    routes.clear();
+    httpBridgeMocks.calls.length = 0;
+    httpBridgeMocks.request.mockImplementation(({ method, path, body }) => actual.httpRequest(method, path, body));
+    vi.stubGlobal('__backendPort', 13400);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(String(input));
+        const call: HttpCall = {
+          method: (init?.method ?? 'GET') as HttpCall['method'],
+          path: url.pathname + url.search,
+          body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+        };
+        const fixture = routes.get(`${call.method} ${call.path}`);
+        if (!fixture) throw new Error(`Unexpected request: ${call.method} ${call.path}`);
+        const response = typeof fixture === 'function' ? await fixture(call) : fixture;
+        const status = response.status ?? 200;
+        return new Response(
+          JSON.stringify(
+            status >= 400
+              ? { success: false, code: status === 404 ? 'NOT_FOUND' : 'TURN_MISMATCH', error: 'Request failed' }
+              : { success: true, data: response.data }
+          ),
+          { status, headers: { 'Content-Type': 'application/json' } }
+        );
+      })
+    );
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    httpBridgeMocks.request.mockReset().mockResolvedValue(true);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('excludes a finished conversation even when the retained-runtime count is one', async () => {
+    const { task } = await import('@/common/adapter/ipcBridge');
+    routes.set('GET /api/conversations/active-count', { data: { count: 1 } });
+    routes.set('GET /api/conversations?limit=10000', {
+      data: { items: [{ id: 'finished' }], total: 1, has_more: false },
+    });
+    routes.set('GET /api/conversations/finished', {
+      data: { id: 'finished', status: 'finished', runtime: { is_processing: false, turn_id: null } },
+    });
+
+    await expect(task.getRunningCount.invoke()).resolves.toEqual({ success: true, count: 0 });
+    expect(httpBridgeMocks.calls.some((call) => call.path === '/api/conversations/active-count')).toBe(false);
+  });
+
+  it('reloads an incomplete list using its total and counts duplicate ids only once', async () => {
+    const { task } = await import('@/common/adapter/ipcBridge');
+    routes.set('GET /api/conversations?limit=10000', {
+      data: { items: [{ id: 'running' }], total: 2, has_more: true },
+    });
+    routes.set('GET /api/conversations?limit=2', {
+      data: { items: [{ id: 'running' }, { id: 'running' }], total: 2, has_more: false },
+    });
+    routes.set('GET /api/conversations/running', {
+      data: { id: 'running', runtime: { is_processing: true, turn_id: 'turn-1' } },
+    });
+
+    await expect(task.getRunningCount.invoke()).resolves.toEqual({ success: true, count: 1 });
+    expect(httpBridgeMocks.calls.filter((call) => call.path === '/api/conversations/running')).toHaveLength(1);
+  });
+
+  it('rejects a list that remains incomplete after reloading its total', async () => {
+    const { task } = await import('@/common/adapter/ipcBridge');
+    const page = { items: [{ id: 'running' }], total: 2, has_more: true };
+    routes.set('GET /api/conversations?limit=10000', { data: page });
+    routes.set('GET /api/conversations?limit=2', { data: page });
+
+    await expect(task.getRunningCount.invoke()).rejects.toThrow('conversation list is incomplete');
+    expect(httpBridgeMocks.calls).toHaveLength(2);
+  });
+
+  it('ignores a conversation deleted between the list and detail requests', async () => {
+    const { task } = await import('@/common/adapter/ipcBridge');
+    routes.set('GET /api/conversations?limit=10000', {
+      data: { items: [{ id: 'deleted' }], total: 1, has_more: false },
+    });
+    routes.set('GET /api/conversations/deleted', { status: 404 });
+
+    await expect(task.getRunningCount.invoke()).resolves.toEqual({ success: true, count: 0 });
+  });
+
+  it.each([
+    { name: 'failed detail request', response: { status: 500 }, error: { name: 'BackendHttpError', status: 500 } },
+    {
+      name: 'missing runtime state',
+      response: { data: { id: 'unknown' } },
+      error: { message: 'The conversation runtime state is unavailable.' },
+    },
+  ])('rejects an unknown count after a $name', async ({ response, error }) => {
+    const { task } = await import('@/common/adapter/ipcBridge');
+    routes.set('GET /api/conversations?limit=10000', {
+      data: { items: [{ id: 'unknown' }], total: 1, has_more: false },
+    });
+    routes.set('GET /api/conversations/unknown', response);
+
+    await expect(task.getRunningCount.invoke()).rejects.toMatchObject(error);
+  });
+
+  it('limits detail queries to eight requests at a time', async () => {
+    const { task } = await import('@/common/adapter/ipcBridge');
+    const ids = Array.from({ length: 9 }, (_, index) => `conversation-${index}`);
+    routes.set('GET /api/conversations?limit=10000', {
+      data: { items: ids.map((id) => ({ id })), total: ids.length, has_more: false },
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    for (const id of ids) {
+      routes.set(`GET /api/conversations/${id}`, async () => {
+        await gate;
+        return { data: { id, runtime: { is_processing: true, turn_id: 'turn-1' } } };
+      });
+    }
+
+    const result = task.getRunningCount.invoke();
+    await vi.waitFor(() => expect(httpBridgeMocks.calls).toHaveLength(9));
+    expect(httpBridgeMocks.calls.some((call) => call.path === '/api/conversations/conversation-8')).toBe(false);
+    release();
+    await expect(result).resolves.toEqual({ success: true, count: 9 });
+  });
+
+  it('stops only processing conversations using their current turn ids', async () => {
+    const { task } = await import('@/common/adapter/ipcBridge');
+    routes.set('GET /api/conversations?limit=10000', {
+      data: { items: [{ id: 'running' }, { id: 'finished' }], total: 2, has_more: false },
+    });
+    routes.set('GET /api/conversations/running', {
+      data: { id: 'running', runtime: { is_processing: true, turn_id: 'turn-current' } },
+    });
+    routes.set('GET /api/conversations/finished', {
+      data: { id: 'finished', runtime: { is_processing: false, turn_id: 'turn-old' } },
+    });
+    routes.set('POST /api/conversations/running/cancel', { data: { runtime: { is_processing: false } } });
+
+    await expect(task.stopAll.invoke()).resolves.toEqual({ success: true, count: 1 });
+    expect(httpBridgeMocks.calls.filter((call) => call.method === 'POST')).toEqual([
+      { method: 'POST', path: '/api/conversations/running/cancel', body: { turn_id: 'turn-current' } },
+    ]);
+  });
+
+  it('reports partial failure when a turn changed or a processing conversation has no turn id', async () => {
+    const { task } = await import('@/common/adapter/ipcBridge');
+    const ids = ['stopped', 'changed', 'missing-turn'];
+    routes.set('GET /api/conversations?limit=10000', {
+      data: { items: ids.map((id) => ({ id })), total: ids.length, has_more: false },
+    });
+    for (const id of ids) {
+      routes.set(`GET /api/conversations/${id}`, {
+        data: { id, runtime: { is_processing: true, turn_id: id === 'missing-turn' ? null : `turn-${id}` } },
+      });
+    }
+    routes.set('POST /api/conversations/stopped/cancel', { data: { runtime: { is_processing: false } } });
+    routes.set('POST /api/conversations/changed/cancel', { status: 409 });
+
+    await expect(task.stopAll.invoke()).resolves.toEqual({ success: false, count: 1 });
+    expect(httpBridgeMocks.calls.filter((call) => call.method === 'POST')).toEqual([
+      { method: 'POST', path: '/api/conversations/stopped/cancel', body: { turn_id: 'turn-stopped' } },
+      { method: 'POST', path: '/api/conversations/changed/cancel', body: { turn_id: 'turn-changed' } },
+    ]);
   });
 });
 

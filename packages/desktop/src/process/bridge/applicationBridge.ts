@@ -7,6 +7,7 @@
 import type { BrowserWindow } from 'electron';
 import { app, powerMonitor, session, shell } from 'electron';
 import { ipcBridge } from '@/common';
+import { setMainProcessHttpFetch } from '@/common/adapter/httpBridge';
 import { getSystemDir, ProcessConfig } from '@process/utils/initStorage';
 import { getZoomFactor, setZoomFactor } from '@process/utils/zoom';
 import { getCdpStatus, updateCdpConfig } from '@process/utils/configureChromium';
@@ -336,6 +337,7 @@ export function initApplicationBridge(): void {
       }
     },
   });
+  setMainProcessHttpFetch((url, init) => coreIdentityService.fetch(url, init));
   const syncAssistants = async (
     request: HTHSyncAgentConfigsRequest,
     reportProgress?: (event: HTHSyncProgressEvent) => void

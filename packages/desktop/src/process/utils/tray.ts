@@ -21,6 +21,8 @@ let closeToTrayEnabled = true;
 let isQuitting = false;
 let mainWindowRef: BrowserWindow | null = null;
 let cachedActiveCount = 0;
+let contextMenuRefreshTray: TrayInstance | null = null;
+let stoppingAllTasks = false;
 
 export const setTrayMainWindow = (win: BrowserWindow): void => {
   mainWindowRef = win;
@@ -141,8 +143,17 @@ const buildTrayContextMenu = async (): Promise<Electron.Menu> => {
   template.push({
     label: i18n.t('common.tray.pauseAll'),
     click: () => {
-      showAndFocus();
-      mainWindowRef?.webContents.send('tray:pause-all-tasks');
+      if (stoppingAllTasks) return;
+      stoppingAllTasks = true;
+      void ipcBridge.task.stopAll
+        .invoke()
+        .then((result) => {
+          if (!result.success) console.warn('[Tray] Some tasks could not be stopped:', { stoppedCount: result.count });
+        })
+        .catch((error) => console.error('[Tray] Failed to stop all tasks:', error))
+        .finally(() => {
+          stoppingAllTasks = false;
+        });
     },
   });
 
@@ -247,7 +258,7 @@ export const createOrUpdateTray = (): void => {
     const icon = getTrayIcon();
     tray = new Tray(icon);
     tray.setToolTip('华青智能助手');
-    void buildTrayContextMenu().then((menu) => tray?.setContextMenu(menu));
+    void refreshTrayMenu();
 
     tray.on('double-click', () => {
       if (mainWindowRef && !mainWindowRef.isDestroyed()) {
@@ -263,51 +274,53 @@ export const createOrUpdateTray = (): void => {
     });
 
     tray.on('right-click', () => {
-      void buildTrayContextMenu().then((menu) => tray?.setContextMenu(menu));
+      void refreshTrayMenu(true);
     });
-
-    void fetchActiveCountAndMaybeRebuild();
   } catch (err) {
     console.error('[Tray] Failed to create tray:', err);
   }
 };
 
 /**
- * Rebuild tray menu with current cached state (synchronous wrapper).
+ * Refresh the tray menu, querying the task count before displaying it.
+ * Windows opens the menu manually so the native menu cannot show stale data first.
  */
-const rebuildTrayMenu = (): void => {
-  if (!tray) return;
-  void buildTrayContextMenu().then((menu) => tray?.setContextMenu(menu));
-};
-
-/**
- * Fetch active count from backend, update cache if changed, and rebuild menu.
- */
-const fetchActiveCountAndMaybeRebuild = async (): Promise<void> => {
+export const refreshTrayMenu = async (showContextMenu = false): Promise<void> => {
+  const currentTray = tray;
+  if (!currentTray || contextMenuRefreshTray === currentTray) return;
+  if (process.platform === 'win32' && !showContextMenu) return;
+  contextMenuRefreshTray = currentTray;
   try {
-    const { count } = await ipcBridge.conversation.activeCount.invoke();
-    if (count !== cachedActiveCount) {
+    try {
+      const { count } = await ipcBridge.task.getRunningCount.invoke();
+      if (tray !== currentTray) return;
       cachedActiveCount = count;
-      rebuildTrayMenu();
+    } catch (error) {
+      // Keep the last cached count when the backend is unavailable.
+      console.warn('[Tray] Failed to read running task count:', error);
     }
-  } catch {
-    // Keep last cached value on error
-  }
-};
+    if (tray !== currentTray) return;
 
-/**
- * Refresh tray context menu labels (called on language change).
- * Immediately rebuilds with current cache, then fetches latest count.
- */
-export const refreshTrayMenu = async (): Promise<void> => {
-  rebuildTrayMenu();
-  await fetchActiveCountAndMaybeRebuild();
+    const menu = await buildTrayContextMenu();
+    if (tray !== currentTray) return;
+    if (process.platform === 'win32') {
+      currentTray.popUpContextMenu(menu);
+    } else {
+      currentTray.setContextMenu(menu);
+    }
+  } catch (err) {
+    console.error('[Tray] Failed to refresh context menu:', err);
+  } finally {
+    if (contextMenuRefreshTray === currentTray) contextMenuRefreshTray = null;
+  }
 };
 
 /**
  * Destroy system tray.
  */
 export const destroyTray = (): void => {
+  contextMenuRefreshTray = null;
+  cachedActiveCount = 0;
   if (tray) {
     tray.destroy();
     tray = null;

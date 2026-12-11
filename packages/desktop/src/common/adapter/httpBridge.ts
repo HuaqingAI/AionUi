@@ -154,6 +154,13 @@ export type HttpRequestOptions = {
   headers?: Record<string, string>;
 };
 
+let mainProcessHttpFetch: ((url: string, init?: RequestInit) => Promise<Response>) | undefined;
+
+/** Use the desktop identity transport for main-process requests without exposing its credentials. */
+export function setMainProcessHttpFetch(fetchBackend?: (url: string, init?: RequestInit) => Promise<Response>): void {
+  mainProcessHttpFetch = fetchBackend;
+}
+
 /** Read the gateway's session-bound CSRF token in a remote browser. */
 export function getRemoteCsrfToken(): string | undefined {
   if (typeof document === 'undefined' || typeof document.cookie !== 'string') return undefined;
@@ -218,7 +225,9 @@ export async function httpRequest<T>(
     body !== undefined ? JSON.stringify(redactForLog(body)).slice(0, 500) : '(no body)'
   );
 
-  const response = await fetch(url, {
+  // Renderer requests use Electron's session interceptor; Node fetch does not.
+  const fetchBackend = (typeof window === 'undefined' && mainProcessHttpFetch) || fetch;
+  const response = await fetchBackend(url, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,

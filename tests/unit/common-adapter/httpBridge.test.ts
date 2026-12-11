@@ -25,7 +25,9 @@ import {
   wsMappedEmitter,
   stubEmitter,
   httpRequest,
+  setMainProcessHttpFetch,
 } from '@/common/adapter/httpBridge';
+import { HTHCoreIdentityService } from '@/process/services/hth/coreIdentityService';
 
 type FakeSocketEventMap = {
   open: () => void;
@@ -93,9 +95,11 @@ describe('httpBridge', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.unstubAllGlobals();
+    setMainProcessHttpFetch();
   });
 
   afterEach(() => {
+    setMainProcessHttpFetch();
     vi.unstubAllGlobals();
   });
 
@@ -163,6 +167,69 @@ describe('httpBridge', () => {
       expect(fetchSpy.mock.calls[0][0]).toContain('/api/foo');
       expect(fetchSpy.mock.calls[0][1]?.method).toBe('GET');
       expect(fetchSpy.mock.calls[0][1]?.body).toBeUndefined();
+    });
+  });
+
+  describe('main-process authenticated transport', () => {
+    it('reads active task counts through the established Core identity instead of an anonymous Node request', async () => {
+      vi.spyOn(console, 'debug').mockImplementation(() => {});
+      const sessionHeaders = new Headers({ 'Content-Type': 'application/json' });
+      sessionHeaders.append('Set-Cookie', 'aionui-session=desktop-core-access; HttpOnly');
+      sessionHeaders.append('Set-Cookie', 'aionui-csrf-token=desktop-core-csrf; SameSite=Strict');
+      const fetchSpy = vi
+        .fn(async (_url: string, init?: RequestInit) => {
+          if (new Headers(init?.headers).get('authorization') !== 'Bearer desktop-core-access') {
+            return Response.json({ success: false, error: 'Not authenticated', code: 'AUTH_MISSING' }, { status: 401 });
+          }
+          return Response.json({ success: true, data: { count: 2 } });
+        })
+        .mockResolvedValueOnce(Response.json({ success: true }))
+        .mockResolvedValueOnce(Response.json({ success: true }, { headers: sessionHeaders }));
+      vi.stubGlobal('fetch', fetchSpy);
+      const service = new HTHCoreIdentityService({
+        getBackendPort: () => 13400,
+        getBootstrapSecret: () => 'fixture-bootstrap-secret',
+        registerRequestHeadersInterceptor: () => {},
+      });
+      await service.establish({
+        baseUrl: 'https://hth.example.test',
+        token: 'fixture-hth-token',
+        email: 'employee@example.test',
+        personalApiKey: 'fixture-personal-key',
+        personalApiKeyName: 'default',
+      });
+      setMainProcessHttpFetch((url, init) => service.fetch(url, init));
+
+      await expect(httpGet<{ count: number }>('/api/conversations/active-count').invoke()).resolves.toEqual({
+        count: 2,
+      });
+    });
+
+    it('propagates a failed authenticated transport without retrying anonymously', async () => {
+      vi.spyOn(console, 'debug').mockImplementation(() => {});
+      const anonymousFetch = vi.fn().mockResolvedValue(Response.json({ data: { count: 0 } }));
+      vi.stubGlobal('fetch', anonymousFetch);
+      const failure = new Error('Core identity changed during request');
+      setMainProcessHttpFetch(() => Promise.reject(failure));
+
+      await expect(httpGet('/api/conversations/active-count').invoke()).rejects.toBe(failure);
+      expect(anonymousFetch).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { mode: 'Electron renderer', window: { __backendPort: 13400 } },
+      { mode: 'WebUI renderer', window: { location: new URL('https://remote.example.test') } },
+    ])('keeps $mode requests on the browser transport', async ({ window }) => {
+      vi.spyOn(console, 'debug').mockImplementation(() => {});
+      vi.stubGlobal('window', window);
+      vi.stubGlobal('document', {});
+      const browserFetch = vi.fn().mockResolvedValue(Response.json({ data: { count: 1 } }));
+      const mainProcessFetch = vi.fn().mockRejectedValue(new Error('Main identity must not enter a renderer'));
+      vi.stubGlobal('fetch', browserFetch);
+      setMainProcessHttpFetch(mainProcessFetch);
+
+      await expect(httpGet('/api/conversations/active-count').invoke()).resolves.toEqual({ count: 1 });
+      expect(mainProcessFetch).not.toHaveBeenCalled();
     });
   });
 
