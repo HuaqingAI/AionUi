@@ -17,6 +17,7 @@ import type { IStartOnBootStatus } from '@/common/adapter/ipcBridge';
 import { restartApplication } from './restartApplication';
 import { HTHAuthService } from '@process/services/hth/authService';
 import { HTHClientHeartbeatService } from '@process/services/hth/client/clientHeartbeatService';
+import { ModelsDevCatalogService } from '@process/services/hth/client/modelsDevCatalogService';
 import { HTHClientLogUploadService } from '@process/services/hth/client/clientLogUploadService';
 import { HTHClientNotificationService } from '@process/services/hth/client/clientNotificationService';
 import { HTHClientNotificationReadStore } from '@process/services/hth/client/clientNotificationReadStore';
@@ -463,12 +464,24 @@ export function initApplicationBridge(): void {
     powerMonitor.on('resume', () => clientHeartbeatService.resume());
     app.once('before-quit', () => clientHeartbeatService.stop());
   }
+  const modelsDevCatalogService = new ModelsDevCatalogService({
+    cacheFile: path.join(app.getPath('userData'), 'hth', 'models-dev', 'api.json'),
+    bundledFile: path.join(
+      app.isPackaged ? process.resourcesPath : path.join(process.cwd(), 'resources'),
+      'models-dev',
+      'api.json.br'
+    ),
+  });
+  void app.whenReady().then(() => modelsDevCatalogService.start());
+  app.once('before-quit', () => modelsDevCatalogService.stop());
   const hthConfigSyncService = new HTHConfigSyncService(
     hthAuthService,
     undefined,
     undefined,
     undefined,
-    coreIdentityService.fetch.bind(coreIdentityService)
+    coreIdentityService.fetch.bind(coreIdentityService),
+    undefined,
+    (modelIds) => modelsDevCatalogService.lookup(modelIds)
   );
   workspacePreparationServer = new HTHWorkspacePreparationServer(
     async (request) => {

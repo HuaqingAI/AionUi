@@ -50,6 +50,7 @@ import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { resolveOpenCodeProviderApiBase } from './baseUrl';
 import codexModelCatalogTemplate from './codexModelCatalogTemplate.json';
 import type { CronRuntimeConfirmation, CronRuntimeOverrides } from './runtime/cronRuntimeOverrides';
+import type { ModelCapabilityResolver, ModelsDevCapabilities } from './client/modelsDevCatalogService';
 import {
   appendModelMultiplier,
   calculateModelPricing,
@@ -250,7 +251,8 @@ export class HTHConfigSyncService {
     private readonly resolveCodexHomeDir = defaultCodexHomeDir,
     private readonly resolveOpenCodeConfigDir = defaultOpenCodeConfigDir,
     private readonly coreFetch: HTHCoreFetch = (url, init) => fetch(url, init),
-    private readonly reasoningFetch: typeof fetch = (url, init) => fetch(url, init)
+    private readonly reasoningFetch: typeof fetch = (url, init) => fetch(url, init),
+    private readonly resolveModelCapabilities: ModelCapabilityResolver = async () => new Map()
   ) {}
 
   /** Discard account-bound policy state and outstanding startup confirmations. */
@@ -1721,7 +1723,8 @@ export class HTHConfigSyncService {
     const pricing = await this.getHTHModelPricing(access);
     const configuredModel = typeof config.model === 'string' ? config.model.replace(/^hth\//, '') : undefined;
     config.model = `hth/${resolveHTHDefaultModel(snapshot.modelIds, configuredModel)}`;
-    hthProvider.models = this.buildOpenCodeModels(snapshot.modelIds, pricing, snapshot.policy);
+    const capabilities = await this.resolveModelCapabilities(snapshot.modelIds);
+    hthProvider.models = this.buildOpenCodeModels(snapshot.modelIds, pricing, snapshot.policy, capabilities);
     await this.assertRuntimeAccess(access);
     await this.writeFileAtomically(configPath, `${JSON.stringify(config, null, 2)}\n`);
     return undefined;
@@ -1980,7 +1983,8 @@ export class HTHConfigSyncService {
   private buildOpenCodeModels(
     modelIds: string[],
     pricing: ModelPricingSnapshot | null,
-    policy: ModelReasoningPolicy
+    policy: ModelReasoningPolicy,
+    capabilities: Map<string, ModelsDevCapabilities>
   ): Record<string, Record<string, unknown>> {
     const models: Record<string, Record<string, unknown>> = Object.create(null) as Record<
       string,
@@ -1988,17 +1992,11 @@ export class HTHConfigSyncService {
     >;
     const pricingByModel = this.calculatePricing(modelIds, pricing);
     for (const id of modelIds) {
-      const isGPT = id.toLowerCase().startsWith('gpt-');
       const reasoning = resolveModelReasoning(id, policy);
+      const capability = capabilities.get(id);
       models[id] = {
-        limit: {
-          context: 200000,
-          input: 200000,
-          output: 32000,
-        },
-        modalities: isGPT
-          ? { input: ['text', 'image'], output: ['text', 'image'] }
-          : { input: ['text'], output: ['text'] },
+        limit: capability?.limit ?? { context: 200000, input: 200000, output: 32000 },
+        modalities: capability?.modalities ?? { input: ['text'], output: ['text'] },
         name: appendModelMultiplier(id.toUpperCase(), pricingByModel.get(id)),
         description: formatModelPricingDescription(pricingByModel.get(id)),
         reasoning: true,

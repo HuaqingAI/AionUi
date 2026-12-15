@@ -114,6 +114,9 @@ extraResources:
     to: bundled-frp
   - from: resources/hub
     to: hub
+  # models.dev snapshot, read until the client has downloaded its own cache
+  - from: resources/models-dev
+    to: models-dev
 win:
   extraResources:
     # Source-built Windows MCP payload, installed into the managed user runtime at startup.

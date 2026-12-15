@@ -2736,7 +2736,24 @@ describe('HTHConfigSyncService auth handling', () => {
     } as unknown as HTHPackageStore;
     const authService = new HTHAuthService(authFile);
     const codexHome = path.join(tempDir, 'aionui', 'runtime', 'codex-home');
-    const syncService = new HTHConfigSyncService(authService, packageStore, () => codexHome);
+    const modelsDevCapabilities = new Map([
+      [
+        'gpt-5.6-terra',
+        {
+          limit: { context: 1_050_000, input: 922_000, output: 128_000 },
+          modalities: { input: ['text', 'image', 'pdf'], output: ['text'] },
+        },
+      ],
+    ]);
+    const syncService = new HTHConfigSyncService(
+      authService,
+      packageStore,
+      () => codexHome,
+      undefined,
+      undefined,
+      undefined,
+      async () => modelsDevCapabilities
+    );
     const fetchMock = vi.fn(async (input: string | URL) => {
       if (String(input).includes('/api/aionui/pricing')) {
         return new Response(
@@ -2788,12 +2805,14 @@ describe('HTHConfigSyncService auth handling', () => {
     expect(models['gpt-5.6-terra']).toMatchObject({
       name: 'GPT-5.6-TERRA x5',
       description: '输入 $20.00 / 百万 Token\n输出 $20.00 / 百万 Token',
-      modalities: { input: ['text', 'image'], output: ['text', 'image'] },
+      modalities: { input: ['text', 'image', 'pdf'], output: ['text'] },
+      limit: { context: 1_050_000, input: 922_000, output: 128_000 },
     });
     expect(models['deepseek-v4-flash']).toMatchObject({
       name: 'DEEPSEEK-V4-FLASH x1',
       description: '输入 $4.00 / 百万 Token\n输出 $4.00 / 百万 Token',
       modalities: { input: ['text'], output: ['text'] },
+      limit: { context: 200000, input: 200000, output: 32000 },
     });
     expect(models['gpt-6.1-sol']).toMatchObject({
       options: { reasoningEffort: 'high' },
