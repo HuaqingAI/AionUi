@@ -62,32 +62,14 @@ vi.mock('@renderer/hooks/agent/useManagedAgents', () => ({
 vi.mock('@/common', () => ({
   ipcBridge: {
     acpConversation: {
-      createCustomAgent: { invoke: vi.fn() },
-      updateCustomAgent: { invoke: vi.fn() },
-      deleteCustomAgent: { invoke: vi.fn() },
-      setAgentEnabled: { invoke: vi.fn() },
       checkManagedAgentHealthById: { invoke: vi.fn() },
     },
     runtime: {
       statusChanged: { on: vi.fn(() => vi.fn()) },
       localStatusChanged: { on: vi.fn(() => vi.fn()) },
     },
-    // Bound-assistant avatar stacks fetch the assistant list via SWR.
-    assistants: {
-      list: { invoke: vi.fn().mockResolvedValue([]) },
-    },
   },
 }));
-
-// Keep the test focused on LocalAgents' own logic - stub heavy children.
-vi.mock('@/renderer/components/base/AionModal', () => ({
-  default: ({ visible, children }: { visible: boolean; children: React.ReactNode }) =>
-    visible ? <div data-testid='aion-modal'>{children}</div> : null,
-}));
-vi.mock('@renderer/pages/settings/AgentSettings/InlineAgentEditor', () => ({
-  default: () => <div data-testid='inline-agent-editor' />,
-}));
-vi.mock('@renderer/pages/settings/AgentSettings/AgentHubModal', () => ({ AgentHubModal: () => null }));
 
 import LocalAgents from '@renderer/pages/settings/AgentSettings/LocalAgents';
 import AgentModalContent from '@renderer/components/settings/SettingsModal/contents/AgentModalContent';
@@ -232,15 +214,13 @@ describe('LocalAgents', () => {
     expect(screen.queryByText('Aion CLI')).toBeNull();
     expect(screen.queryByText('Claude Code')).toBeNull();
     expect(screen.queryByText('Kimi')).toBeNull();
-    expect(screen.getByText('My Agent')).toBeTruthy();
+    expect(screen.queryByText('My Agent')).toBeNull();
     expect(screen.queryByText('OpenClaw Gateway')).toBeNull();
   });
 
   it('shows the empty state when no visible local agents are present', () => {
     useManagedAgents.mockReturnValue({
-      agents: makeAgents().filter(
-        (agent) => agent.backend !== 'codex' && agent.backend !== 'opencode' && agent.agent_source !== 'custom'
-      ),
+      agents: makeAgents().filter((agent) => agent.backend !== 'codex' && agent.backend !== 'opencode'),
       revalidate: vi.fn(),
       refreshCatalog: vi.fn(),
     });
@@ -248,11 +228,11 @@ describe('LocalAgents', () => {
     render(<LocalAgents />);
 
     expect(screen.getByText('settings.agentManagement.localAgentsEmpty')).toBeTruthy();
-    expect(screen.getByText('settings.agentManagement.customAgents')).toBeTruthy();
-    expect(screen.getByText('settings.agentManagement.customEmpty')).toBeTruthy();
+    expect(screen.queryByText('settings.agentManagement.customAgents')).toBeNull();
+    expect(screen.queryByText('settings.agentManagement.customEmpty')).toBeNull();
   });
 
-  it('keeps the custom agent controls while removing setup guidance and unavailable filter controls', () => {
+  it('omits search and custom-agent management controls', () => {
     useManagedAgents.mockReturnValue({
       agents: makeAgents(),
       revalidate: vi.fn(),
@@ -261,13 +241,10 @@ describe('LocalAgents', () => {
 
     render(<LocalAgents />);
 
-    expect(screen.getByText('settings.agentManagement.localAgentsDescription')).toBeTruthy();
-    expect(screen.queryByText('settings.agentManagement.localAgentsSetupLink')).toBeNull();
-    expect(screen.getByTestId('btn-add-custom-agent')).toBeTruthy();
-    expect(screen.getByTestId('agent-management-custom-header')).toBeTruthy();
-    expect(screen.getByTestId('agent-management-custom-section')).toBeTruthy();
-    expect(screen.getByText('My Agent')).toBeTruthy();
-    expect(screen.queryByTestId('settings-tab-unavailable')).toBeNull();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByTestId('btn-add-custom-agent')).toBeNull();
+    expect(screen.queryByTestId('agent-management-custom-header')).toBeNull();
+    expect(screen.queryByTestId('agent-management-custom-section')).toBeNull();
   });
 
   it('shows a lightweight refresh hint while the management view is revalidating', () => {
@@ -371,32 +348,7 @@ describe('LocalAgents', () => {
     expect(screen.queryByText('settings.agentManagement.localAgents')).toBeNull();
   });
 
-  it('surfaces custom-agent toggle failures to the user', async () => {
-    const refreshCatalog = vi.fn().mockResolvedValue(undefined);
-    useManagedAgents.mockReturnValue({
-      agents: makeAgents(),
-      revalidate: vi.fn(),
-      refreshCatalog,
-    });
-    vi.mocked(ipcBridge.acpConversation.setAgentEnabled.invoke).mockRejectedValueOnce({
-      backendMessage: 'permission denied',
-    });
-
-    render(<LocalAgents />);
-
-    fireEvent.click(screen.getByRole('switch'));
-
-    await waitFor(() => {
-      expect(ipcBridge.acpConversation.setAgentEnabled.invoke).toHaveBeenCalledWith({
-        id: 'custom-1',
-        enabled: false,
-      });
-      expect(messageError).toHaveBeenCalledWith('permission denied');
-    });
-    expect(refreshCatalog).not.toHaveBeenCalled();
-  });
-
-  it('renders only all and available tabs, and the available tab excludes hidden online agents', () => {
+  it('opens the visible agent configuration from its edit button', () => {
     useManagedAgents.mockReturnValue({
       agents: makeAgents(),
       revalidate: vi.fn(),
@@ -405,18 +357,22 @@ describe('LocalAgents', () => {
 
     render(<LocalAgents />);
 
-    const allTab = screen.getByTestId('settings-tab-all');
-    const availableTab = screen.getByTestId('settings-tab-available');
-    expect(allTab.tagName).toBe('BUTTON');
-    expect(screen.queryByTestId('settings-tab-unavailable')).toBeNull();
+    fireEvent.click(screen.getByTestId('agent-row-edit-codex'));
 
+    expect(navigate).toHaveBeenCalledWith('/settings/agent/codex/repair');
+  });
+
+  it('renders available and missing agents directly without filter tabs', () => {
+    useManagedAgents.mockReturnValue({
+      agents: makeAgents(),
+      revalidate: vi.fn(),
+      refreshCatalog: vi.fn(),
+    });
+
+    render(<LocalAgents />);
+
+    expect(screen.queryByRole('tablist')).toBeNull();
     expect(screen.getByText('Codex')).toBeInTheDocument();
     expect(screen.getByText('OpenCode')).toBeInTheDocument();
-    expect(screen.queryByText('Aion CLI')).toBeNull();
-
-    fireEvent.click(availableTab);
-    expect(screen.getByText('Codex')).toBeInTheDocument();
-    expect(screen.queryByText('OpenCode')).toBeNull();
-    expect(screen.queryByText('Aion CLI')).toBeNull();
   });
 });

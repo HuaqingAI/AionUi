@@ -8,7 +8,6 @@ import React from 'react';
 import { Avatar, Button, Switch, Tag, Tooltip, Typography } from '@arco-design/web-react';
 import { Delete, EditTwo, Robot } from '@icon-park/react';
 import { useTranslation } from 'react-i18next';
-import type { Assistant } from '@/common/types/agent/assistantTypes';
 import { resolveAgentAvatar, useAgentLogos } from '@/renderer/utils/model/agentLogo';
 import ThemedLogo from '@/renderer/components/agent/ThemedLogo';
 import {
@@ -16,13 +15,11 @@ import {
   type ManagedAgent,
   formatManagedAgentDiagnosticMessage,
 } from '@/renderer/utils/model/agentTypes';
-import { BoundAssistantStack } from './BoundAssistants';
 
 type AgentCardProps =
   | {
       type: 'official';
       agent: ManagedAgent;
-      boundAssistants: Assistant[];
       onTestConnection: () => void;
       onConfigure: () => void;
       isTesting?: boolean;
@@ -30,7 +27,6 @@ type AgentCardProps =
   | {
       type: 'custom';
       agent: ManagedAgent;
-      boundAssistants: Assistant[];
       onTestConnection: () => void;
       onConfigure: () => void;
       isTesting?: boolean;
@@ -104,7 +100,7 @@ const statusLabelKey = (display: DisplayStatus) => {
 const AgentCard: React.FC<AgentCardProps> = (props) => {
   const { t } = useTranslation();
   const logos = useAgentLogos();
-  const { agent, boundAssistants, onTestConnection, onConfigure, isTesting } = props;
+  const { agent, onTestConnection, onConfigure, isTesting } = props;
 
   const isCustom = props.type === 'custom';
   const isDisabled = isCustom && agent.enabled === false;
@@ -167,7 +163,6 @@ const AgentCard: React.FC<AgentCardProps> = (props) => {
       </div>
 
       <div className='ms-12px flex flex-shrink-0 items-center gap-8px' onClick={stop}>
-        <BoundAssistantStack assistants={boundAssistants} />
         <Button
           data-testid={`agent-row-test-${agent.id}`}
           size='small'

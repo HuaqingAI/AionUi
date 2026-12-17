@@ -6,33 +6,15 @@
 
 import { ipcBridge } from '@/common';
 import type { IRuntimeStatusEvent, RuntimeFailureKind } from '@/common/adapter/ipcBridge';
-import { parseError } from '@/common/utils';
-import {
-  formatManagedAgentDiagnosticMessage,
-  managedAgentSearchText,
-  type ManagedAgent,
-} from '@/renderer/utils/model/agentTypes';
-import AionModal from '@/renderer/components/base/AionModal';
-import { AionSearchInput } from '@/renderer/components/base';
-import { useLayoutContext } from '@/renderer/hooks/context/LayoutContext';
+import { formatManagedAgentDiagnosticMessage, type ManagedAgent } from '@/renderer/utils/model/agentTypes';
 import { useManagedAgents } from '@/renderer/hooks/agent/useManagedAgents';
 import { Alert, Message, Typography } from '@arco-design/web-react';
-import TalkToButlerButton from '@/renderer/components/base/TalkToButlerButton';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import AgentCard from './AgentCard';
 import { isDeprecatedRuntimeAgentType } from '@/renderer/utils/model/agentTypeSupportPolicy';
-import InlineAgentEditor, { type CustomAgentDraft } from './InlineAgentEditor';
-import { getBoundAssistants, useAssistantsForAgents } from './BoundAssistants';
 import SettingsPageHeader from '../components/SettingsPageHeader';
 import { useNavigate } from 'react-router-dom';
-import {
-  filterAgentsByAvailability,
-  getAgentAvailabilityFilterStats,
-  type AgentAvailabilityFilter,
-} from './agentFilters';
-
-type VisibleAgentAvailabilityFilter = Extract<AgentAvailabilityFilter, 'all' | 'available'>;
 
 const VISIBLE_AGENT_TOOL_IDS = new Set(['codex', 'opencode']);
 const STARTUP_RUNTIME_TOOL_LABELS: Record<string, string> = {
@@ -95,15 +77,10 @@ function isVisibleLocalAgent(agent: ManagedAgent): boolean {
 }
 
 const LocalAgents: React.FC = () => {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const navigate = useNavigate();
-  const layout = useLayoutContext();
-  const isMobile = layout?.isMobile ?? false;
   const [testingAgentId, setTestingAgentId] = useState<string | null>(null);
-  const [agentFilter, setAgentFilter] = useState<VisibleAgentAvailabilityFilter>('all');
-  const [searchQuery, setSearchQuery] = useState('');
   const [openCodePreparation, setOpenCodePreparation] = useState<OpenCodePreparationBanner | null>(null);
-  const { assistants } = useAssistantsForAgents();
 
   // `refreshCatalog` also refreshes assistant list caches because
   // generated-assistant availability can change after health checks.
@@ -162,72 +139,6 @@ const LocalAgents: React.FC = () => {
   const officialAgents = allAgents.filter(
     (a) => a.agent_source !== 'custom' && isVisibleLocalAgent(a) && !isDeprecatedRuntimeAgentType(a.agent_type)
   );
-  const customAgents: ManagedAgent[] = allAgents.filter((a) => a.agent_source === 'custom');
-
-  const [editorVisible, setEditorVisible] = useState(false);
-  const [editingAgent, setEditingAgent] = useState<ManagedAgent | null>(null);
-
-  const handleSaveCustomAgent = useCallback(
-    async (draft: CustomAgentDraft) => {
-      const body = {
-        name: draft.name,
-        command: draft.command,
-        icon: draft.icon,
-        args: draft.args,
-        env: draft.env,
-        advanced: draft.advanced,
-      };
-      try {
-        if (editingAgent) {
-          await ipcBridge.acpConversation.updateCustomAgent.invoke({ id: editingAgent.id, ...body });
-        } else {
-          await ipcBridge.acpConversation.createCustomAgent.invoke(body);
-        }
-        await refreshCatalog();
-        setEditorVisible(false);
-        setEditingAgent(null);
-      } catch (err) {
-        console.error('save custom agent failed:', err);
-        Message.error(parseError(err));
-      }
-    },
-    [editingAgent, refreshCatalog]
-  );
-
-  const handleDeleteCustomAgent = useCallback(
-    async (agentId: string) => {
-      try {
-        await ipcBridge.acpConversation.deleteCustomAgent.invoke({ id: agentId });
-        await refreshCatalog();
-      } catch (err) {
-        console.error('delete custom agent failed:', err);
-        Message.error(parseError(err));
-      }
-    },
-    [refreshCatalog]
-  );
-
-  const handleToggleCustomAgent = useCallback(
-    async (agentId: string, enabled: boolean) => {
-      try {
-        await ipcBridge.acpConversation.setAgentEnabled.invoke({ id: agentId, enabled });
-        await refreshCatalog();
-      } catch (err) {
-        console.error('toggle custom agent failed:', err);
-        Message.error(parseError(err));
-      }
-    },
-    [refreshCatalog]
-  );
-
-  const normalizedSearchQuery = searchQuery.trim().toLowerCase();
-  const matchesAgentSearch = useCallback(
-    (agent: ManagedAgent) => {
-      if (!normalizedSearchQuery) return true;
-      return managedAgentSearchText(agent, i18n.language).includes(normalizedSearchQuery);
-    },
-    [i18n.language, normalizedSearchQuery]
-  );
 
   const sortedOfficialAgents = useMemo(
     () =>
@@ -236,17 +147,6 @@ const LocalAgents: React.FC = () => {
       }),
     [officialAgents]
   );
-  const officialFilterStats = getAgentAvailabilityFilterStats(sortedOfficialAgents);
-  const visibleOfficialAgents = filterAgentsByAvailability(
-    sortedOfficialAgents.filter(matchesAgentSearch),
-    agentFilter
-  );
-  const visibleCustomAgents = customAgents.filter(matchesAgentSearch);
-
-  const openCustomAgentEditor = useCallback(() => {
-    setEditingAgent(null);
-    setEditorVisible(true);
-  }, []);
 
   const openAgentConfig = useCallback(
     (agentId: string) => {
@@ -301,43 +201,6 @@ const LocalAgents: React.FC = () => {
         data-testid='agent-management-header'
         title={t('settings.agents', { defaultValue: 'Agents' })}
         description={t('settings.agentManagement.localAgentsDescription')}
-        actions={
-          <>
-            {!isMobile && (
-              <AionSearchInput
-                className='shrink-0 w-[200px] hidden md:flex'
-                data-testid='input-search-agents'
-                placeholder={t('settings.agentManagement.searchPlaceholder', { defaultValue: 'Search agents...' })}
-                value={searchQuery}
-                onChange={setSearchQuery}
-              />
-            )}
-            <TalkToButlerButton
-              label={t('settings.agentManagement.addCustomAgent', { defaultValue: 'Add custom Agent' })}
-              chatLabel={t('settings.talkToButler.addViaChat', { defaultValue: 'Add via chat' })}
-              onManual={openCustomAgentEditor}
-              manualLabel={t('settings.talkToButler.addManually', { defaultValue: 'Add manually' })}
-              prompt={t('settings.talkToButler.prompt.addCustomAgent', {
-                defaultValue: 'Help me add a custom Agent.',
-              })}
-              data-testid='btn-add-custom-agent'
-            />
-          </>
-        }
-        tabs={[
-          {
-            key: 'all',
-            label: t('settings.agentManagement.filterAll', { defaultValue: 'All' }),
-            count: officialFilterStats.all,
-          },
-          {
-            key: 'available',
-            label: t('settings.agentManagement.filterAvailable', { defaultValue: 'Available' }),
-            count: officialFilterStats.available,
-          },
-        ]}
-        activeTab={agentFilter}
-        onTabChange={(key) => setAgentFilter(key as VisibleAgentAvailabilityFilter)}
       />
 
       {isRefreshing ? (
@@ -355,96 +218,21 @@ const LocalAgents: React.FC = () => {
       {/* Detected Agents section */}
       <div data-testid='agent-management-official-section'>
         <div className='flex flex-col gap-8px rounded-12px border border-border-2 bg-2 p-8px md:rounded-16px md:p-10px'>
-          {visibleOfficialAgents.map((agent) => (
+          {sortedOfficialAgents.map((agent) => (
             <AgentCard
               key={agent.id}
               type='official'
               agent={agent}
-              boundAssistants={getBoundAssistants(agent, assistants)}
               onTestConnection={() => void handleTestConnection(agent.id)}
               onConfigure={() => openAgentConfig(agent.id)}
               isTesting={testingAgentId === agent.id}
             />
           ))}
-          {visibleOfficialAgents.length === 0 && (
+          {sortedOfficialAgents.length === 0 && (
             <Typography.Text type='secondary' className='block py-16px text-center text-12px'>
-              {normalizedSearchQuery
-                ? t('settings.agentManagement.noSearchResults', { defaultValue: 'No matching agents.' })
-                : t('settings.agentManagement.localAgentsEmpty')}
+              {t('settings.agentManagement.localAgentsEmpty')}
             </Typography.Text>
           )}
-        </div>
-      </div>
-
-      <div data-testid='agent-management-custom-header' className='flex flex-col gap-2px'>
-        <Typography.Text className='text-13px font-medium text-t-secondary block'>
-          {t('settings.agentManagement.customAgents', { defaultValue: 'Custom Agents' })}
-        </Typography.Text>
-        <Typography.Text className='block text-12px text-t-tertiary'>
-          {t('settings.agentManagement.customEmptyDescription')}
-        </Typography.Text>
-      </div>
-
-      <AionModal
-        visible={editorVisible}
-        onCancel={() => {
-          setEditorVisible(false);
-          setEditingAgent(null);
-        }}
-        header={{
-          title: editingAgent
-            ? t('settings.agentManagement.editCustomAgent')
-            : t('settings.agentManagement.detectCustomAgent'),
-          showClose: true,
-        }}
-        footer={null}
-        style={{ maxWidth: '92vw', borderRadius: 16 }}
-        contentStyle={{
-          background: 'var(--dialog-fill-0)',
-          borderRadius: 16,
-          padding: '20px 24px 16px',
-          overflow: 'auto',
-        }}
-      >
-        {editorVisible && (
-          <InlineAgentEditor
-            key={editingAgent?.id ?? 'new'}
-            agent={editingAgent}
-            onSave={(agent) => void handleSaveCustomAgent(agent)}
-            onCancel={() => {
-              setEditorVisible(false);
-              setEditingAgent(null);
-            }}
-          />
-        )}
-      </AionModal>
-
-      <div data-testid='agent-management-custom-section'>
-        <div className='flex flex-col gap-8px rounded-12px border border-border-2 bg-2 p-8px md:rounded-16px md:p-10px'>
-          {visibleCustomAgents?.map((agent) => (
-            <AgentCard
-              key={agent.id}
-              type='custom'
-              agent={agent}
-              boundAssistants={getBoundAssistants(agent, assistants)}
-              onTestConnection={() => void handleTestConnection(agent.id)}
-              onConfigure={() => openAgentConfig(agent.id)}
-              isTesting={testingAgentId === agent.id}
-              onEdit={() => {
-                setEditingAgent(agent);
-                setEditorVisible(true);
-              }}
-              onDelete={() => void handleDeleteCustomAgent(agent.id)}
-              onToggle={(enabled) => void handleToggleCustomAgent(agent.id, enabled)}
-            />
-          ))}
-          {visibleCustomAgents.length === 0 ? (
-            <Typography.Text type='secondary' className='block py-12px text-center text-12px'>
-              {normalizedSearchQuery
-                ? t('settings.agentManagement.noSearchResults', { defaultValue: 'No matching agents.' })
-                : t('settings.agentManagement.customEmpty')}
-            </Typography.Text>
-          ) : null}
         </div>
       </div>
     </div>

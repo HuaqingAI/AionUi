@@ -16,13 +16,12 @@ type ManagedAgent = {
   agent_source: 'internal' | 'builtin' | 'extension' | 'custom';
 };
 
-const DEPRECATED_RUNTIME_AGENT_TYPES = new Set(['nanobot', 'openclaw-gateway', 'remote', 'gemini']);
-
 const LEGACY_TEXT = /Install from Market|从市场安装|Discover More Agents|发现更多 Agent|Start Chat|开始对话/;
 
 function isVisibleManagedAgent(agent: ManagedAgent): boolean {
   return (
-    agent.agent_source === 'custom' || !DEPRECATED_RUNTIME_AGENT_TYPES.has(agent.agent_type ?? agent.backend ?? '')
+    agent.agent_source !== 'custom' &&
+    [agent.backend, agent.agent_type].some((type) => type === 'codex' || type === 'opencode')
   );
 }
 
@@ -35,7 +34,7 @@ test.describe('Agent Management Diagnostics — E2E', () => {
 
     await expect(page.locator('[data-testid="agent-management-page"]')).toBeVisible({ timeout: 8_000 });
     await expect(page.locator('[data-testid="agent-management-official-section"]')).toBeVisible({ timeout: 8_000 });
-    await expect(page.locator('[data-testid="agent-management-custom-section"]')).toBeVisible({ timeout: 8_000 });
+    await expect(page.locator('[data-testid="agent-management-custom-section"]')).toHaveCount(0);
     await expect(page.locator('body')).not.toContainText(LEGACY_TEXT);
 
     for (const agent of managedAgents.slice(0, 4)) {

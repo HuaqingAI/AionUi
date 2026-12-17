@@ -35,7 +35,6 @@ const renderCustom = (
     <AgentCard
       type='custom'
       agent={{ ...baseAgent, enabled, agent_type: 'acp', agent_source: 'custom', installed: true, status: 'online' }}
-      boundAssistants={[]}
       onEdit={vi.fn()}
       onDelete={vi.fn()}
       onToggle={handlers.onToggle ?? vi.fn()}
@@ -91,7 +90,6 @@ const renderOfficial = (
     <AgentCard
       type='official'
       agent={agent as never}
-      boundAssistants={[]}
       onTestConnection={handlers.onTestConnection ?? vi.fn()}
       onConfigure={handlers.onConfigure ?? vi.fn()}
     />
