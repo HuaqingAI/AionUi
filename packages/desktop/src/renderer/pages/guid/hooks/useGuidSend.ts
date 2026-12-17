@@ -65,6 +65,7 @@ export type GuidSendDeps = {
   assistantDefaultSkillIds?: string[];
   assistantDefaultDisabledBuiltinSkillIds?: string[];
   availableMcpServers: IMcpServer[];
+  mcpCatalogLoaded?: boolean;
   selectedMcpServerIds: string[] | undefined;
   assistantDefaultMcpIds?: string[];
   isGoogleAuth: boolean;
@@ -111,6 +112,7 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
     assistantDefaultSkillIds,
     assistantDefaultDisabledBuiltinSkillIds,
     availableMcpServers,
+    mcpCatalogLoaded = true,
     selectedMcpServerIds,
     assistantDefaultMcpIds,
     setMentionOpen,
@@ -150,7 +152,13 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
     const excludeBuiltinSkills = buildGuidSessionExcludedAutoInjectSkills(
       guidDisabledBuiltinSkills ?? assistantDefaultDisabledBuiltinSkillIds
     );
-    const selectedAllMcpServerIds = selectedMcpServerIds ?? [];
+    const availableMcpServerIdSet = new Set(availableMcpServers.map((server) => server.id));
+    const filterAvailableMcpIds = (ids: string[] | undefined): string[] | undefined => {
+      if (ids === undefined) return undefined;
+      if (!mcpCatalogLoaded) return ids;
+      return Array.from(new Set(ids.filter((id) => availableMcpServerIdSet.has(id))));
+    };
+    const selectedAllMcpServerIds = filterAvailableMcpIds(selectedMcpServerIds) ?? [];
     const selectedMcpServerIdSet = new Set(selectedAllMcpServerIds);
     const selectedUserMcpServerIds = availableMcpServers
       .filter((server) => selectedMcpServerIdSet.has(server.id) && server.builtin !== true)
@@ -161,7 +169,7 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
     const selectedSessionMcpServers = availableMcpServers
       .filter((server) => selectedMcpServerIdSet.has(server.id) && server.builtin === true)
       .map((server) => toSessionMcpServer(server));
-    const defaultSelectedMcpServerIds = assistantDefaultMcpIds;
+    const defaultSelectedMcpServerIds = filterAvailableMcpIds(assistantDefaultMcpIds);
     const defaultSelectedUserMcpServerIds = availableMcpServers
       .filter((server) => (defaultSelectedMcpServerIds ?? []).includes(server.id) && server.builtin !== true)
       .map((server) => server.id);
@@ -356,6 +364,7 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
     assistantDefaultSkillIds,
     assistantDefaultDisabledBuiltinSkillIds,
     availableMcpServers,
+    mcpCatalogLoaded,
     selectedMcpServerIds,
     assistantDefaultMcpIds,
     navigate,

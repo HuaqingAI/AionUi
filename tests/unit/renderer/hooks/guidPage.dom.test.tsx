@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LayoutContext } from '@/renderer/hooks/context/LayoutContext';
@@ -21,6 +21,7 @@ const {
   capturedGuidInputCardProps,
   capturedGuidSendDeps,
   listAvailableSkillsInvokeMock,
+  ensureBackendMcpCatalogMock,
   resolveGuidAssistantDefaultsMock,
   sendMock,
   navigateMock,
@@ -121,6 +122,7 @@ const {
   capturedGuidInputCardProps: [] as Array<Record<string, unknown>>,
   capturedGuidSendDeps: [] as Array<Record<string, unknown>>,
   listAvailableSkillsInvokeMock: vi.fn(),
+  ensureBackendMcpCatalogMock: vi.fn(),
   resolveGuidAssistantDefaultsMock: vi.fn(() => ({
     disabledBuiltinSkillIds: [],
     skillIds: [],
@@ -155,7 +157,7 @@ vi.mock('@/common', () => ({
 }));
 
 vi.mock('@/renderer/hooks/mcp/catalog', () => ({
-  ensureBackendMcpCatalog: vi.fn().mockResolvedValue({ allServers: [] }),
+  ensureBackendMcpCatalog: (...args: unknown[]) => ensureBackendMcpCatalogMock(...args),
 }));
 
 vi.mock('@/renderer/hooks/chat/useInputFocusRing', () => ({
@@ -342,6 +344,8 @@ describe('GuidPage', () => {
     swrMock.useSWRMock.mockReturnValue({ data: null });
     listAvailableSkillsInvokeMock.mockReset();
     listAvailableSkillsInvokeMock.mockResolvedValue([]);
+    ensureBackendMcpCatalogMock.mockReset();
+    ensureBackendMcpCatalogMock.mockResolvedValue({ allServers: [] });
     capturedGuidActionRowProps.length = 0;
     capturedAssistantSelectionAreaProps.length = 0;
     capturedGuidInputCardProps.length = 0;
@@ -1022,6 +1026,44 @@ describe('GuidPage', () => {
 
     // Restore shared mock state for later tests.
     sendMock.isButtonDisabled = false;
+  });
+
+  it('filters deleted MCP IDs from assistant preferences once the MCP catalog loads', async () => {
+    ensureBackendMcpCatalogMock.mockResolvedValue({
+      allServers: [{ id: 'cua-driver', name: 'cua-driver', enabled: true }],
+    });
+    swrMock.useSWRMock.mockReturnValue({
+      data: {
+        ...assistantDetailFixture,
+        preferences: {
+          ...assistantDetailFixture.preferences,
+          last_mcp_ids: ['deleted-playwright', 'deleted-open-computer-use', 'cua-driver'],
+        },
+      },
+    });
+    resolveGuidAssistantDefaultsMock.mockReturnValue({
+      disabledBuiltinSkillIds: [],
+      skillIds: [],
+      mcpIds: ['deleted-playwright', 'deleted-open-computer-use', 'cua-driver'],
+    });
+
+    render(<GuidPage />);
+
+    await waitFor(() => {
+      expect(capturedGuidActionRowProps.at(-1)?.selectedMcpServerIds).toEqual(['cua-driver']);
+      expect(capturedGuidSendDeps.at(-1)?.selectedMcpServerIds).toEqual(['cua-driver']);
+      expect(capturedGuidSendDeps.at(-1)?.mcpCatalogLoaded).toBe(true);
+    });
+
+    const onToggleMcpServer = capturedGuidActionRowProps.at(-1)?.onToggleMcpServer as (id: string) => void;
+    act(() => {
+      onToggleMcpServer('cua-driver');
+    });
+
+    await waitFor(() => {
+      expect(capturedGuidActionRowProps.at(-1)?.selectedMcpServerIds).toEqual([]);
+      expect(capturedGuidSendDeps.at(-1)?.selectedMcpServerIds).toEqual([]);
+    });
   });
 });
 

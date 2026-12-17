@@ -71,8 +71,13 @@ const GuidPage: React.FC = () => {
   const [guidDisabledBuiltinSkills, setGuidDisabledBuiltinSkills] = useState<string[] | undefined>(undefined);
   const [guidEnabledSkills, setGuidEnabledSkills] = useState<string[] | undefined>(undefined);
   const [availableMcpServers, setAvailableMcpServers] = useState<IMcpServer[]>([]);
+  const [hasLoadedMcpCatalog, setHasLoadedMcpCatalog] = useState(false);
   const [guidSelectedMcpServerIds, setGuidSelectedMcpServerIds] = useState<string[] | undefined>(undefined);
   const visibleSkills = useMemo(() => filterGuidSessionSkills(allSkills), [allSkills]);
+  const availableMcpServerIdSet = useMemo(
+    () => new Set(availableMcpServers.map((server) => server.id)),
+    [availableMcpServers]
+  );
 
   useEffect(() => {
     ipcBridge.fs.listAvailableSkills
@@ -95,6 +100,7 @@ const GuidPage: React.FC = () => {
     void ensureBackendMcpCatalog()
       .then(({ allServers }) => {
         setAvailableMcpServers(allServers);
+        setHasLoadedMcpCatalog(true);
       })
       .catch((error) => {
         console.error('[GuidPage] Failed to load MCP catalog:', error);
@@ -116,12 +122,17 @@ const GuidPage: React.FC = () => {
     }
   }, []);
 
-  const handleToggleMcpServer = useCallback((serverId: string) => {
-    setGuidSelectedMcpServerIds((prev) => {
-      const current = prev ?? [];
-      return current.includes(serverId) ? current.filter((id) => id !== serverId) : [...current, serverId];
-    });
-  }, []);
+  const handleToggleMcpServer = useCallback(
+    (serverId: string) => {
+      setGuidSelectedMcpServerIds((prev) => {
+        const current = hasLoadedMcpCatalog
+          ? (prev ?? []).filter((id) => availableMcpServerIdSet.has(id))
+          : (prev ?? []);
+        return current.includes(serverId) ? current.filter((id) => id !== serverId) : [...current, serverId];
+      });
+    },
+    [availableMcpServerIdSet, hasLoadedMcpCatalog]
+  );
 
   // --- Hooks ---
   // Only aionrs uses this provider-based model picker now (Gemini runs as a
@@ -166,6 +177,15 @@ const GuidPage: React.FC = () => {
     () => resolveGuidAssistantDefaults(selectedAssistantDetail),
     [selectedAssistantDetail]
   );
+  const effectiveSelectedMcpServerIds = useMemo(() => {
+    if (guidSelectedMcpServerIds === undefined) return undefined;
+    if (!hasLoadedMcpCatalog) return guidSelectedMcpServerIds;
+    return Array.from(new Set(guidSelectedMcpServerIds.filter((id) => availableMcpServerIdSet.has(id))));
+  }, [availableMcpServerIdSet, guidSelectedMcpServerIds, hasLoadedMcpCatalog]);
+  const effectiveAssistantDefaultMcpIds = useMemo(() => {
+    if (!hasLoadedMcpCatalog) return resolvedAssistantDefaults.mcpIds;
+    return Array.from(new Set(resolvedAssistantDefaults.mcpIds.filter((id) => availableMcpServerIdSet.has(id))));
+  }, [availableMcpServerIdSet, hasLoadedMcpCatalog, resolvedAssistantDefaults.mcpIds]);
   const selectedSkillNames = useMemo(() => {
     const disabledBuiltinSkillSet = new Set(
       guidDisabledBuiltinSkills ?? resolvedAssistantDefaults.disabledBuiltinSkillIds
@@ -263,8 +283,9 @@ const GuidPage: React.FC = () => {
     assistantDefaultSkillIds: resolvedAssistantDefaults.skillIds,
     assistantDefaultDisabledBuiltinSkillIds: resolvedAssistantDefaults.disabledBuiltinSkillIds,
     availableMcpServers,
-    selectedMcpServerIds: guidSelectedMcpServerIds,
-    assistantDefaultMcpIds: resolvedAssistantDefaults.mcpIds,
+    mcpCatalogLoaded: hasLoadedMcpCatalog,
+    selectedMcpServerIds: effectiveSelectedMcpServerIds,
+    assistantDefaultMcpIds: effectiveAssistantDefaultMcpIds,
     isGoogleAuth: modelSelection.isGoogleAuth,
 
     // Mention state reset
@@ -640,7 +661,7 @@ const GuidPage: React.FC = () => {
       enabledSkills={guidEnabledSkills ?? []}
       onToggleSkill={handleToggleSkill}
       mcpServers={availableMcpServers}
-      selectedMcpServerIds={guidSelectedMcpServerIds ?? []}
+      selectedMcpServerIds={effectiveSelectedMcpServerIds ?? []}
       onToggleMcpServer={handleToggleMcpServer}
       speechInputNode={
         <SpeechInputButton onLiveTranscript={handleLiveTranscript} onTranscript={handleSpeechTranscript} />

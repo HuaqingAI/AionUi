@@ -46,6 +46,7 @@ vi.mock('@/renderer/components/chat/MobileActionSheet', () => ({
             key={entry.key}
             type='button'
             data-testid={entry.key}
+            data-meta={entry.meta}
             onClick={() => (entry.submenu ? setSubmenuKey(entry.key) : entry.onClick?.())}
           >
             {entry.label}
@@ -353,5 +354,26 @@ describe('GuidActionRow skill/MCP submenu search', () => {
     fireEvent.click(screen.getByText('skill-3').closest('[role="menuitem"]')!);
 
     expect(onToggleSkill).toHaveBeenCalledWith('skill-3', false);
+  });
+
+  it('counts only selected MCP servers present in mcpServers and ignores stale deleted IDs', () => {
+    renderActionRow({
+      allSkills: [],
+      mcpServers: [{ id: 'cua-driver', name: 'cua-driver' } as IMcpServer],
+      selectedMcpServerIds: ['deleted-playwright', 'deleted-open-computer-use', 'cua-driver'],
+    });
+
+    expect(screen.getByTestId('submenu-title')).toHaveTextContent('(1/1)');
+  });
+
+  it('counts only available selected MCP servers in the mobile action sheet meta', () => {
+    environment.isMobile = true;
+    renderActionRow({
+      allSkills: [],
+      mcpServers: [{ id: 'cua-driver', name: 'cua-driver' } as IMcpServer],
+      selectedMcpServerIds: ['deleted-playwright', 'deleted-open-computer-use', 'cua-driver'],
+    });
+
+    expect(screen.getByTestId('mcp')).toHaveAttribute('data-meta', 'Selected 1');
   });
 });

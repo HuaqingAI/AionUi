@@ -368,6 +368,38 @@ describe('useGuidSend', () => {
     expect(payload.extra.selected_session_mcp_servers).toEqual([expect.objectContaining({ id: 'builtin-mcp' })]);
   });
 
+  it('prunes deleted MCP ids from assistant overrides once the MCP catalog has loaded', async () => {
+    const deps = createDeps();
+    deps.availableMcpServers = [{ id: 'mcp-user', name: 'User MCP', enabled: true, builtin: false } as IMcpServer];
+    deps.selectedMcpServerIds = ['deleted-1', 'deleted-2', 'mcp-user'];
+
+    const { result } = renderHook(() => useGuidSend(deps));
+
+    await act(async () => {
+      await result.current.handleSend();
+    });
+
+    const payload = createConversationInvokeMock.mock.calls[0][0];
+    expect(payload.assistant?.conversation_overrides?.mcp_ids).toEqual(['mcp-user']);
+    expect(payload.extra.selected_mcp_server_ids).toEqual(['mcp-user']);
+  });
+
+  it('keeps selected MCP ids in assistant overrides while the MCP catalog has not loaded yet', async () => {
+    const deps = createDeps();
+    deps.availableMcpServers = [];
+    deps.mcpCatalogLoaded = false;
+    deps.selectedMcpServerIds = ['mcp-user'];
+
+    const { result } = renderHook(() => useGuidSend(deps));
+
+    await act(async () => {
+      await result.current.handleSend();
+    });
+
+    const payload = createConversationInvokeMock.mock.calls[0][0];
+    expect(payload.assistant?.conversation_overrides?.mcp_ids).toEqual(['mcp-user']);
+  });
+
   it('does not write legacy preset_assistant_id for preset assistant sends', async () => {
     const deps = createDeps();
 

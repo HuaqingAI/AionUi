@@ -202,7 +202,8 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
     skill.isAuto ? !disabledBuiltinSkills.includes(skill.name) : enabledSkills.includes(skill.name);
 
   const activeSkillCount = allSkills.filter(isSkillChecked).length;
-  const activeMcpCount = selectedMcpServerIds.length;
+  const selectedMcpIdSet = useMemo(() => new Set(selectedMcpServerIds), [selectedMcpServerIds]);
+  const activeMcpCount = mcpServers.filter((server) => selectedMcpIdSet.has(server.id)).length;
 
   const skillKeyword = skillQuery.trim().toLowerCase();
   const filteredSkills = skillKeyword
@@ -396,7 +397,7 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
             key: server.id,
             label: server.name,
             description: server.tools?.length ? `${server.tools.length} ${t('mcp.tools')}` : undefined,
-            active: selectedMcpServerIds.includes(server.id),
+            active: selectedMcpIdSet.has(server.id),
           })),
           onSelect: (id) => onToggleMcpServer(id),
         },
@@ -423,7 +424,7 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
     enabledSkills,
     onToggleSkill,
     mcpServers,
-    selectedMcpServerIds,
+    selectedMcpIdSet,
     onToggleMcpServer,
     activeSkillCount,
     activeMcpCount,
@@ -548,7 +549,7 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
                 }}
               >
                 <Checkbox
-                  checked={selectedMcpServerIds.includes(server.id)}
+                  checked={selectedMcpIdSet.has(server.id)}
                   onClick={(e: React.MouseEvent) => e.stopPropagation()}
                   onChange={() => onToggleMcpServer(server.id)}
                 >
