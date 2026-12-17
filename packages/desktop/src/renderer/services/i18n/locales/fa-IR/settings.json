@@ -837,16 +837,16 @@
     "serverError": "سرویس بارگذاری گزارش‌ها موقتاً در دسترس نیست."
   },
   "runtimeDiagnostics": {
-    "autoCheck": "بررسی خودکار",
-    "autoCheckTooltip": "این CLI را در بررسی محیط هنگام راه‌اندازی و پیش از ارسال پیام قرار می‌دهد. پس از تغییر، هنگام ارسال پیام بعدی، CLIهای فعال دوباره بررسی می‌شوند.",
-    "saveFailed": "ذخیره تنظیمات بررسی خودکار ممکن نشد",
-    "title": "Runtime diagnostics",
-    "description": "Check the local CLI tools and managed runtimes required at startup.",
+    "autoCheck": "بررسی آمادگی",
+    "autoCheckTooltip": "این CLI را در بررسی خودکار آمادگی هنگام راه‌اندازی و پیش از ارسال پیام‌ها قرار می‌دهد. پس از تغییر، CLIهای فعال با ارسال پیام بعدی دوباره بررسی می‌شوند.",
+    "saveFailed": "ذخیره تنظیمات بررسی آمادگی ممکن نشد",
+    "title": "ابزارهای داخلی",
+    "description": "محیط‌های اجرای داخلی و ابزارهای CLI را مدیریت کنید.",
     "summary": "{{total}} components, {{ready}} ready, {{repair}} need repair, {{unsupported}} unsupported.",
     "checkAll": "Check all",
     "upgradeAll": "ارتقای CLIها",
     "upgradeAllTooltip": "ابزارهای CLI دارای به‌روزرسانی را ارتقا می‌دهد. نسخه‌های ثابت حفظ می‌شوند.",
-    "repairUnavailable": "Repair unavailable",
+    "repairUnavailable": "تعمیر گروهی",
     "loadFailed": "Failed to load runtime diagnostics",
     "checkFailed": "Runtime check failed",
     "repairFailed": "Some components could not be repaired",
@@ -854,7 +854,7 @@
     "noPath": "No managed path",
     "columns": {
       "command": "Command",
-      "version": "Version",
+      "version": "نسخه فعلی",
       "path": "Path",
       "lastChecked": "Last checked",
       "latestVersion": "آخرین نسخه",
@@ -869,7 +869,7 @@
       "unknown": "Not checked",
       "checking": "Checking",
       "installing": "Installing",
-      "ready": "Ready",
+      "ready": "در دسترس",
       "missing": "Missing",
       "broken": "Broken",
       "unsupported": "Unsupported",
@@ -877,13 +877,21 @@
       "failed": "Failed"
     },
     "actions": {
-      "check": "Check",
-      "repair": "Install/repair",
-      "installUpgrade": "نصب/ارتقا"
+      "check": "آزمایش اتصال",
+      "repair": "نصب / تعمیر",
+      "installUpgrade": "نصب / ارتقا"
     },
     "latestVersionFailed": "بررسی آخرین نسخه ناموفق بود",
     "latestVersionNotChecked": "بررسی نشده",
-    "updateAvailable": "نسخه {{version}} در دسترس است"
+    "updateAvailable": "نسخه {{version}} در دسترس است",
+    "updateAvailableLabel": "نسخه جدید در دسترس است",
+    "testConnectionFailed": "اتصال به {{name}} ناموفق بود.",
+    "installResult": {
+      "repairSuccess": "نصب یا تعمیر {{name}} با موفقیت انجام شد.",
+      "repairFailed": "نصب یا تعمیر {{name}} ناموفق بود.",
+      "upgradeSuccess": "نصب یا ارتقای {{name}} با موفقیت انجام شد.",
+      "upgradeFailed": "نصب یا ارتقای {{name}} ناموفق بود."
+    }
   },
   "helpDocumentation": "مستندات راهنما",
   "updateLog": "تاریخچه به‌روزرسانی",

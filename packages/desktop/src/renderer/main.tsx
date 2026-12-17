@@ -52,7 +52,7 @@ import { ThemeProvider } from './hooks/context/ThemeContext';
 import { PreviewProvider } from './pages/conversation/Preview/context/PreviewContext';
 
 // Arco Design
-import { Button, ConfigProvider, Modal, Spin, Typography } from '@arco-design/web-react';
+import { Button, ConfigProvider, Modal, Typography } from '@arco-design/web-react';
 // Configure Arco Design to use React 18's createRoot, fixing Message component's CopyReactDOM.render error
 import '@arco-design/web-react/es/_util/react-19-adapter';
 import '@arco-design/web-react/dist/css/arco.css';
@@ -323,16 +323,9 @@ const GlobalStartupRuntimeStatusMessage: React.FC = () => {
     };
   }, [t]);
 
-  if (!status) {
+  if (!status || status.phase !== 'failed') {
     return null;
   }
-
-  const toneClass =
-    status.phase === 'failed'
-      ? 'border-danger-5 bg-danger-light-1 text-danger-7 shadow-[0_12px_36px_rgba(var(--danger-6),0.22)]'
-      : status.phase === 'ready'
-        ? 'border-success-5 bg-success-light-1 text-success-7 shadow-[0_12px_36px_rgba(var(--success-6),0.2)]'
-        : 'border-primary-5 bg-primary-light-1 text-primary-7 shadow-[0_12px_36px_rgba(var(--primary-6),0.22)]';
 
   const retryManagedPython = () => {
     setRetrying(true);
@@ -341,19 +334,13 @@ const GlobalStartupRuntimeStatusMessage: React.FC = () => {
 
   return (
     <div
-      className={`${status.phase === 'failed' && status.retryable ? 'pointer-events-auto' : 'pointer-events-none'} fixed left-50% top-14px z-10002 flex min-h-44px max-w-[calc(100vw-32px)] translate-x--50% items-center gap-10px rounded-12px border border-solid px-16px py-10px text-13px font-500 leading-20px backdrop-blur-sm md:max-w-520px ${toneClass}`}
+      className={`${status.retryable ? 'pointer-events-auto' : 'pointer-events-none'} fixed left-50% top-14px z-10002 flex min-h-44px max-w-[calc(100vw-32px)] translate-x--50% items-center gap-10px rounded-12px border border-solid border-danger-5 bg-danger-light-1 text-danger-7 px-16px py-10px text-13px font-500 leading-20px shadow-[0_12px_36px_rgba(var(--danger-6),0.22)] backdrop-blur-sm md:max-w-520px`}
       role='status'
       aria-live='polite'
       data-testid='startup-runtime-status'
     >
-      {status.phase === 'waiting_for_lock' ||
-      status.phase === 'downloading' ||
-      status.phase === 'extracting' ||
-      status.phase === 'validating' ? (
-        <Spin size={14} />
-      ) : null}
       <span className='min-w-0 truncate'>{status.message}</span>
-      {status.phase === 'failed' && status.retryable ? (
+      {status.retryable ? (
         <Button
           size='mini'
           type='text'

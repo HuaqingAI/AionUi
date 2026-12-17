@@ -837,16 +837,16 @@
     "serverError": "O serviço de envio de logs está temporariamente indisponível."
   },
   "runtimeDiagnostics": {
-    "autoCheck": "Verificações automáticas",
-    "autoCheckTooltip": "Inclui esta CLI nas verificações do ambiente na inicialização e antes do envio de mensagens. Após uma alteração, o próximo envio verifica novamente as CLIs ativadas.",
-    "saveFailed": "Não foi possível salvar as configurações de verificação automática",
-    "title": "Runtime diagnostics",
-    "description": "Check the local CLI tools and managed runtimes required at startup.",
+    "autoCheck": "Verificação de prontidão",
+    "autoCheckTooltip": "Inclui esta CLI nas verificações automáticas de prontidão na inicialização e antes de enviar mensagens. Após uma alteração, a próxima mensagem verifica novamente as CLIs habilitadas.",
+    "saveFailed": "Não foi possível salvar as configurações de verificação de prontidão",
+    "title": "Ferramentas integradas",
+    "description": "Gerencie os ambientes de execução e as ferramentas CLI integrados.",
     "summary": "{{total}} components, {{ready}} ready, {{repair}} need repair, {{unsupported}} unsupported.",
     "checkAll": "Check all",
     "upgradeAll": "Atualizar CLIs",
     "upgradeAllTooltip": "Atualizar ferramentas CLI com atualizações disponíveis. As versões fixadas são mantidas.",
-    "repairUnavailable": "Repair unavailable",
+    "repairUnavailable": "Reparar em lote",
     "loadFailed": "Failed to load runtime diagnostics",
     "checkFailed": "Runtime check failed",
     "repairFailed": "Some components could not be repaired",
@@ -854,7 +854,7 @@
     "noPath": "No managed path",
     "columns": {
       "command": "Command",
-      "version": "Version",
+      "version": "Versão atual",
       "path": "Path",
       "lastChecked": "Last checked",
       "latestVersion": "Versão mais recente",
@@ -869,7 +869,7 @@
       "unknown": "Not checked",
       "checking": "Checking",
       "installing": "Installing",
-      "ready": "Ready",
+      "ready": "Disponível",
       "missing": "Missing",
       "broken": "Broken",
       "unsupported": "Unsupported",
@@ -877,13 +877,21 @@
       "failed": "Failed"
     },
     "actions": {
-      "check": "Check",
-      "repair": "Install/repair",
-      "installUpgrade": "Instalar/atualizar"
+      "check": "Testar conexão",
+      "repair": "Instalar / reparar",
+      "installUpgrade": "Instalar / atualizar"
     },
     "latestVersionFailed": "Não foi possível verificar a versão mais recente",
     "latestVersionNotChecked": "Não verificada",
-    "updateAvailable": "A versão {{version}} está disponível"
+    "updateAvailable": "A versão {{version}} está disponível",
+    "updateAvailableLabel": "Nova versão disponível",
+    "testConnectionFailed": "Não foi possível conectar a {{name}}.",
+    "installResult": {
+      "repairSuccess": "{{name}} foi instalado ou reparado com sucesso.",
+      "repairFailed": "Não foi possível instalar ou reparar {{name}}.",
+      "upgradeSuccess": "{{name}} foi instalado ou atualizado com sucesso.",
+      "upgradeFailed": "Não foi possível instalar ou atualizar {{name}}."
+    }
   },
   "helpDocumentation": "Documentação de Ajuda",
   "updateLog": "Registro de Atualizações",

@@ -825,16 +825,16 @@
     "serverError": "Günlük yükleme hizmeti geçici olarak kullanılamıyor."
   },
   "runtimeDiagnostics": {
-    "autoCheck": "Otomatik denetimler",
-    "autoCheckTooltip": "Bu CLI'yi başlangıçta ve mesaj göndermeden önce yapılan ortam denetimlerine dahil eder. Değişiklikten sonra, bir sonraki mesaj gönderilirken etkin CLI'ler yeniden denetlenir.",
-    "saveFailed": "Otomatik denetim ayarları kaydedilemedi",
-    "title": "Runtime diagnostics",
-    "description": "Check the local CLI tools and managed runtimes required at startup.",
+    "autoCheck": "Hazırlık kontrolü",
+    "autoCheckTooltip": "Bu CLI aracını başlangıçta ve mesaj göndermeden önce otomatik hazırlık kontrollerine dahil eder. Değişiklikten sonra bir sonraki mesajda etkin CLI araçları yeniden kontrol edilir.",
+    "saveFailed": "Hazırlık kontrolü ayarları kaydedilemedi",
+    "title": "Yerleşik araçlar",
+    "description": "Yerleşik çalışma ortamlarını ve CLI araçlarını yönetin.",
     "summary": "{{total}} components, {{ready}} ready, {{repair}} need repair, {{unsupported}} unsupported.",
     "checkAll": "Check all",
     "upgradeAll": "CLI’ları yükselt",
     "upgradeAllTooltip": "Güncellemesi olan CLI araçlarını yükseltir. Sabitlenmiş sürümler korunur.",
-    "repairUnavailable": "Repair unavailable",
+    "repairUnavailable": "Toplu onarım",
     "loadFailed": "Failed to load runtime diagnostics",
     "checkFailed": "Runtime check failed",
     "repairFailed": "Some components could not be repaired",
@@ -842,7 +842,7 @@
     "noPath": "No managed path",
     "columns": {
       "command": "Command",
-      "version": "Version",
+      "version": "Mevcut sürüm",
       "path": "Path",
       "lastChecked": "Last checked",
       "latestVersion": "En son sürüm",
@@ -857,7 +857,7 @@
       "unknown": "Not checked",
       "checking": "Checking",
       "installing": "Installing",
-      "ready": "Ready",
+      "ready": "Kullanılabilir",
       "missing": "Missing",
       "broken": "Broken",
       "unsupported": "Unsupported",
@@ -865,13 +865,21 @@
       "failed": "Failed"
     },
     "actions": {
-      "check": "Check",
-      "repair": "Install/repair",
-      "installUpgrade": "Yükle/yükselt"
+      "check": "Bağlantıyı test et",
+      "repair": "Yükle / onar",
+      "installUpgrade": "Yükle / yükselt"
     },
     "latestVersionFailed": "En son sürüm kontrol edilemedi",
     "latestVersionNotChecked": "Kontrol edilmedi",
-    "updateAvailable": "{{version}} sürümü mevcut"
+    "updateAvailable": "{{version}} sürümü mevcut",
+    "updateAvailableLabel": "Yeni sürüm mevcut",
+    "testConnectionFailed": "{{name}} bağlantısı başarısız oldu.",
+    "installResult": {
+      "repairSuccess": "{{name}} başarıyla yüklendi veya onarıldı.",
+      "repairFailed": "{{name}} yüklenemedi veya onarılamadı.",
+      "upgradeSuccess": "{{name}} başarıyla yüklendi veya yükseltildi.",
+      "upgradeFailed": "{{name}} yüklenemedi veya yükseltilemedi."
+    }
   },
   "helpDocumentation": "Yardım Dokümantasyonu",
   "updateLog": "Güncelleme Günlüğü",

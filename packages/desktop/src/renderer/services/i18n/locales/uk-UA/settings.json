@@ -831,16 +831,16 @@
     "serverError": "Служба завантаження журналів тимчасово недоступна."
   },
   "runtimeDiagnostics": {
-    "autoCheck": "Автоматична перевірка",
-    "autoCheckTooltip": "Додає цей CLI до перевірки середовища під час запуску та перед надсиланням повідомлень. Після зміни під час надсилання наступного повідомлення ввімкнені CLI буде перевірено повторно.",
-    "saveFailed": "Не вдалося зберегти налаштування автоматичної перевірки",
-    "title": "Runtime diagnostics",
-    "description": "Check the local CLI tools and managed runtimes required at startup.",
+    "autoCheck": "Перевірка готовності",
+    "autoCheckTooltip": "Додає цей CLI до автоматичних перевірок готовності під час запуску та перед надсиланням повідомлень. Після зміни ввімкнені CLI буде перевірено повторно під час надсилання наступного повідомлення.",
+    "saveFailed": "Не вдалося зберегти налаштування перевірки готовності",
+    "title": "Вбудовані інструменти",
+    "description": "Керування вбудованими середовищами виконання та інструментами CLI.",
     "summary": "{{total}} components, {{ready}} ready, {{repair}} need repair, {{unsupported}} unsupported.",
     "checkAll": "Check all",
     "upgradeAll": "Оновити CLI",
     "upgradeAllTooltip": "Оновити інструменти CLI, для яких доступні оновлення. Закріплені версії зберігаються.",
-    "repairUnavailable": "Repair unavailable",
+    "repairUnavailable": "Масове відновлення",
     "loadFailed": "Failed to load runtime diagnostics",
     "checkFailed": "Runtime check failed",
     "repairFailed": "Some components could not be repaired",
@@ -848,7 +848,7 @@
     "noPath": "No managed path",
     "columns": {
       "command": "Command",
-      "version": "Version",
+      "version": "Поточна версія",
       "path": "Path",
       "lastChecked": "Last checked",
       "latestVersion": "Найновіша версія",
@@ -863,7 +863,7 @@
       "unknown": "Not checked",
       "checking": "Checking",
       "installing": "Installing",
-      "ready": "Ready",
+      "ready": "Доступний",
       "missing": "Missing",
       "broken": "Broken",
       "unsupported": "Unsupported",
@@ -871,13 +871,21 @@
       "failed": "Failed"
     },
     "actions": {
-      "check": "Check",
-      "repair": "Install/repair",
-      "installUpgrade": "Установити/оновити"
+      "check": "Перевірити з’єднання",
+      "repair": "Установити / відновити",
+      "installUpgrade": "Установити / оновити"
     },
     "latestVersionFailed": "Не вдалося перевірити найновішу версію",
     "latestVersionNotChecked": "Не перевірено",
-    "updateAvailable": "Доступна версія {{version}}"
+    "updateAvailable": "Доступна версія {{version}}",
+    "updateAvailableLabel": "Доступна нова версія",
+    "testConnectionFailed": "Не вдалося підключитися до {{name}}.",
+    "installResult": {
+      "repairSuccess": "Установлення або відновлення {{name}} завершено.",
+      "repairFailed": "Не вдалося встановити або відновити {{name}}.",
+      "upgradeSuccess": "Установлення або оновлення {{name}} завершено.",
+      "upgradeFailed": "Не вдалося встановити або оновити {{name}}."
+    }
   },
   "helpDocumentation": "Довідкова документація",
   "updateLog": "Журнал оновлень",

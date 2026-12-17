@@ -12,6 +12,8 @@ import AionScrollArea from '@/renderer/components/base/AionScrollArea';
 import TalkToButlerButton from '@/renderer/components/base/TalkToButlerButton';
 import AddMcpServerModal from '@/renderer/pages/settings/components/AddMcpServerModal';
 import McpServerItem from '@/renderer/pages/settings/ToolsSettings/McpServerItem';
+import BuiltinTools from '@/renderer/pages/settings/ToolsSettings/BuiltinTools';
+import { isElectronDesktop } from '@/renderer/utils/platform';
 import {
   useMcpServers,
   useMcpConnection,
@@ -283,6 +285,7 @@ const ToolsModalContent: React.FC = () => {
               </AionScrollArea>
             </div>
           </div>
+          {isElectronDesktop() && <BuiltinTools />}
         </div>
       </AionScrollArea>
     </div>

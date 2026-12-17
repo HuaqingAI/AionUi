@@ -827,16 +827,16 @@
     "serverError": "Der Protokoll-Upload-Dienst ist vorübergehend nicht verfügbar."
   },
   "runtimeDiagnostics": {
-    "autoCheck": "Automatische Prüfungen",
-    "autoCheckTooltip": "Diese CLI bei Umgebungsprüfungen zum Start und vor dem Senden einbeziehen. Nach einer Änderung werden die aktivierten CLIs beim Senden der nächsten Nachricht erneut geprüft.",
-    "saveFailed": "Einstellungen für automatische Prüfungen konnten nicht gespeichert werden",
-    "title": "Runtime diagnostics",
-    "description": "Check the local CLI tools and managed runtimes required at startup.",
+    "autoCheck": "Bereitschaftsprüfung",
+    "autoCheckTooltip": "Dieses CLI-Werkzeug bei automatischen Bereitschaftsprüfungen beim Start und vor dem Senden von Nachrichten berücksichtigen. Nach einer Änderung werden aktivierte CLI-Werkzeuge beim Senden der nächsten Nachricht erneut geprüft.",
+    "saveFailed": "Einstellungen der Bereitschaftsprüfung konnten nicht gespeichert werden",
+    "title": "Integrierte Werkzeuge",
+    "description": "Integrierte Laufzeitumgebungen und CLI-Werkzeuge verwalten.",
     "summary": "{{total}} components, {{ready}} ready, {{repair}} need repair, {{unsupported}} unsupported.",
     "checkAll": "Check all",
     "upgradeAll": "CLIs aktualisieren",
     "upgradeAllTooltip": "CLI-Tools mit verfügbaren Updates aktualisieren. Festgelegte Versionen bleiben erhalten.",
-    "repairUnavailable": "Repair unavailable",
+    "repairUnavailable": "Stapelweise reparieren",
     "loadFailed": "Failed to load runtime diagnostics",
     "checkFailed": "Runtime check failed",
     "repairFailed": "Some components could not be repaired",
@@ -844,7 +844,7 @@
     "noPath": "No managed path",
     "columns": {
       "command": "Command",
-      "version": "Version",
+      "version": "Aktuelle Version",
       "path": "Path",
       "lastChecked": "Last checked",
       "latestVersion": "Neueste Version",
@@ -859,7 +859,7 @@
       "unknown": "Not checked",
       "checking": "Checking",
       "installing": "Installing",
-      "ready": "Ready",
+      "ready": "Verfügbar",
       "missing": "Missing",
       "broken": "Broken",
       "unsupported": "Unsupported",
@@ -867,13 +867,21 @@
       "failed": "Failed"
     },
     "actions": {
-      "check": "Check",
-      "repair": "Install/repair",
-      "installUpgrade": "Installieren/aktualisieren"
+      "check": "Verbindung testen",
+      "repair": "Installieren / reparieren",
+      "installUpgrade": "Installieren / aktualisieren"
     },
     "latestVersionFailed": "Die neueste Version konnte nicht geprüft werden",
     "latestVersionNotChecked": "Nicht geprüft",
-    "updateAvailable": "Version {{version}} ist verfügbar"
+    "updateAvailable": "Version {{version}} ist verfügbar",
+    "updateAvailableLabel": "Neue Version verfügbar",
+    "testConnectionFailed": "Verbindung mit {{name}} fehlgeschlagen.",
+    "installResult": {
+      "repairSuccess": "{{name}} wurde erfolgreich installiert oder repariert.",
+      "repairFailed": "{{name}} konnte nicht installiert oder repariert werden.",
+      "upgradeSuccess": "{{name}} wurde erfolgreich installiert oder aktualisiert.",
+      "upgradeFailed": "{{name}} konnte nicht installiert oder aktualisiert werden."
+    }
   },
   "helpDocumentation": "Hilfedokumentation",
   "updateLog": "Update-Protokoll",

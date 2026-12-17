@@ -825,16 +825,16 @@
     "serverError": "El servicio de subida de registros no está disponible temporalmente."
   },
   "runtimeDiagnostics": {
-    "autoCheck": "Comprobaciones automáticas",
-    "autoCheckTooltip": "Incluye esta CLI en las comprobaciones del entorno al iniciar y antes de enviar mensajes. Tras un cambio, el siguiente mensaje vuelve a comprobar las CLI activadas.",
-    "saveFailed": "No se pudieron guardar los ajustes de comprobación automática",
-    "title": "Runtime diagnostics",
-    "description": "Check the local CLI tools and managed runtimes required at startup.",
+    "autoCheck": "Comprobación de disponibilidad",
+    "autoCheckTooltip": "Incluye esta CLI en las comprobaciones automáticas de disponibilidad al iniciar y antes de enviar mensajes. Tras un cambio, el siguiente mensaje vuelve a comprobar las CLI habilitadas.",
+    "saveFailed": "No se pudo guardar la configuración de la comprobación de disponibilidad",
+    "title": "Herramientas integradas",
+    "description": "Gestiona los entornos de ejecución y las herramientas CLI integrados.",
     "summary": "{{total}} components, {{ready}} ready, {{repair}} need repair, {{unsupported}} unsupported.",
     "checkAll": "Check all",
     "upgradeAll": "Actualizar CLI",
     "upgradeAllTooltip": "Actualizar las herramientas CLI con actualizaciones disponibles. Se conservan las versiones fijadas.",
-    "repairUnavailable": "Repair unavailable",
+    "repairUnavailable": "Reparación por lotes",
     "loadFailed": "Failed to load runtime diagnostics",
     "checkFailed": "Runtime check failed",
     "repairFailed": "Some components could not be repaired",
@@ -842,7 +842,7 @@
     "noPath": "No managed path",
     "columns": {
       "command": "Command",
-      "version": "Version",
+      "version": "Versión actual",
       "path": "Path",
       "lastChecked": "Last checked",
       "latestVersion": "Última versión",
@@ -857,7 +857,7 @@
       "unknown": "Not checked",
       "checking": "Checking",
       "installing": "Installing",
-      "ready": "Ready",
+      "ready": "Disponible",
       "missing": "Missing",
       "broken": "Broken",
       "unsupported": "Unsupported",
@@ -865,13 +865,21 @@
       "failed": "Failed"
     },
     "actions": {
-      "check": "Check",
-      "repair": "Install/repair",
-      "installUpgrade": "Instalar/actualizar"
+      "check": "Probar conexión",
+      "repair": "Instalar / reparar",
+      "installUpgrade": "Instalar / actualizar"
     },
     "latestVersionFailed": "No se pudo comprobar la última versión",
     "latestVersionNotChecked": "Sin comprobar",
-    "updateAvailable": "La versión {{version}} está disponible"
+    "updateAvailable": "La versión {{version}} está disponible",
+    "updateAvailableLabel": "Nueva versión disponible",
+    "testConnectionFailed": "No se pudo conectar con {{name}}.",
+    "installResult": {
+      "repairSuccess": "{{name}} se ha instalado o reparado correctamente.",
+      "repairFailed": "No se pudo instalar o reparar {{name}}.",
+      "upgradeSuccess": "{{name}} se ha instalado o actualizado correctamente.",
+      "upgradeFailed": "No se pudo instalar o actualizar {{name}}."
+    }
   },
   "helpDocumentation": "Documentación de ayuda",
   "updateLog": "Registro de actualizaciones",

@@ -837,16 +837,16 @@
     "serverError": "Le service d'envoi des journaux est temporairement indisponible."
   },
   "runtimeDiagnostics": {
-    "autoCheck": "Vérifications automatiques",
-    "autoCheckTooltip": "Inclut cette CLI dans les vérifications de l’environnement au démarrage et avant l’envoi des messages. Après une modification, les CLI activées sont vérifiées à nouveau lors de l’envoi du prochain message.",
-    "saveFailed": "Impossible d’enregistrer les paramètres de vérification automatique",
-    "title": "Runtime diagnostics",
-    "description": "Check the local CLI tools and managed runtimes required at startup.",
+    "autoCheck": "Vérification de disponibilité",
+    "autoCheckTooltip": "Inclut cette CLI dans les vérifications automatiques de disponibilité au démarrage et avant l’envoi des messages. Après une modification, les CLI activées sont vérifiées à nouveau lors du prochain message.",
+    "saveFailed": "Impossible d’enregistrer les paramètres de vérification de disponibilité",
+    "title": "Outils intégrés",
+    "description": "Gérez les environnements d’exécution et les outils CLI intégrés.",
     "summary": "{{total}} components, {{ready}} ready, {{repair}} need repair, {{unsupported}} unsupported.",
     "checkAll": "Check all",
     "upgradeAll": "Mettre à jour les CLI",
     "upgradeAllTooltip": "Mettre à jour les outils CLI pour lesquels une mise à jour est disponible. Les versions épinglées sont conservées.",
-    "repairUnavailable": "Repair unavailable",
+    "repairUnavailable": "Réparer par lot",
     "loadFailed": "Failed to load runtime diagnostics",
     "checkFailed": "Runtime check failed",
     "repairFailed": "Some components could not be repaired",
@@ -854,7 +854,7 @@
     "noPath": "No managed path",
     "columns": {
       "command": "Command",
-      "version": "Version",
+      "version": "Version actuelle",
       "path": "Path",
       "lastChecked": "Last checked",
       "latestVersion": "Dernière version",
@@ -869,7 +869,7 @@
       "unknown": "Not checked",
       "checking": "Checking",
       "installing": "Installing",
-      "ready": "Ready",
+      "ready": "Disponible",
       "missing": "Missing",
       "broken": "Broken",
       "unsupported": "Unsupported",
@@ -877,13 +877,21 @@
       "failed": "Failed"
     },
     "actions": {
-      "check": "Check",
-      "repair": "Install/repair",
-      "installUpgrade": "Installer/mettre à jour"
+      "check": "Tester la connexion",
+      "repair": "Installer / réparer",
+      "installUpgrade": "Installer / mettre à jour"
     },
     "latestVersionFailed": "Impossible de vérifier la dernière version",
     "latestVersionNotChecked": "Non vérifiée",
-    "updateAvailable": "La version {{version}} est disponible"
+    "updateAvailable": "La version {{version}} est disponible",
+    "updateAvailableLabel": "Nouvelle version disponible",
+    "testConnectionFailed": "Impossible de se connecter à {{name}}.",
+    "installResult": {
+      "repairSuccess": "{{name}} a été installé ou réparé avec succès.",
+      "repairFailed": "Impossible d’installer ou de réparer {{name}}.",
+      "upgradeSuccess": "{{name}} a été installé ou mis à jour avec succès.",
+      "upgradeFailed": "Impossible d’installer ou de mettre à jour {{name}}."
+    }
   },
   "helpDocumentation": "Documentation d'aide",
   "updateLog": "Journal des mises à jour",

@@ -837,16 +837,16 @@
     "serverError": "The log upload service is temporarily unavailable."
   },
   "runtimeDiagnostics": {
-    "autoCheck": "Automatic checks",
-    "autoCheckTooltip": "Include this CLI in startup and pre-send environment checks. After a change, the next message rechecks enabled CLIs.",
-    "saveFailed": "Could not save automatic check settings",
-    "title": "Runtime diagnostics",
-    "description": "Check the local CLI tools and managed runtimes required at startup.",
+    "autoCheck": "Readiness check",
+    "autoCheckTooltip": "Include this CLI in automatic readiness checks at startup and before sending messages. After a change, the next message rechecks enabled CLIs.",
+    "saveFailed": "Could not save readiness check settings",
+    "title": "Built-in tools",
+    "description": "Manage built-in runtimes and CLI tools.",
     "summary": "{{total}} components, {{ready}} ready, {{repair}} need repair, {{unsupported}} unsupported.",
     "checkAll": "Check all",
     "upgradeAll": "Upgrade CLIs",
     "upgradeAllTooltip": "Upgrade CLI tools with available updates. Pinned versions are kept.",
-    "repairUnavailable": "Repair unavailable",
+    "repairUnavailable": "Bulk repair",
     "loadFailed": "Failed to load runtime diagnostics",
     "checkFailed": "Runtime check failed",
     "repairFailed": "Some components could not be repaired",
@@ -854,7 +854,7 @@
     "noPath": "No managed path",
     "columns": {
       "command": "Command",
-      "version": "Version",
+      "version": "Current version",
       "path": "Path",
       "lastChecked": "Last checked",
       "latestVersion": "Latest version",
@@ -869,7 +869,7 @@
       "unknown": "Not checked",
       "checking": "Checking",
       "installing": "Installing",
-      "ready": "Ready",
+      "ready": "Available",
       "missing": "Missing",
       "broken": "Broken",
       "unsupported": "Unsupported",
@@ -877,13 +877,21 @@
       "failed": "Failed"
     },
     "actions": {
-      "check": "Check",
-      "repair": "Install/repair",
-      "installUpgrade": "Install/upgrade"
+      "check": "Test connection",
+      "repair": "Install / repair",
+      "installUpgrade": "Install / upgrade"
     },
     "latestVersionFailed": "Could not check the latest version",
     "latestVersionNotChecked": "Not checked",
-    "updateAvailable": "Version {{version}} is available"
+    "updateAvailable": "Version {{version}} is available",
+    "updateAvailableLabel": "Update available",
+    "testConnectionFailed": "Failed to connect to {{name}}.",
+    "installResult": {
+      "repairSuccess": "{{name}} was installed or repaired successfully.",
+      "repairFailed": "Failed to install or repair {{name}}.",
+      "upgradeSuccess": "{{name}} was installed or upgraded successfully.",
+      "upgradeFailed": "Failed to install or upgrade {{name}}."
+    }
   },
   "helpDocumentation": "Help Documentation",
   "updateLog": "Update Log",

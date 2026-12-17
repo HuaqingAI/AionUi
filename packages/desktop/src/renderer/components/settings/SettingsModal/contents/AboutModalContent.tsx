@@ -9,7 +9,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
-import { useSettingsViewMode } from '../../settingsViewContext';
+import { useSettingsViewMode } from '../settingsViewContext';
 import { isElectronDesktop } from '@/renderer/utils/platform';
 import { ipcBridge } from '@/common';
 import { formatByteSize } from '@/renderer/services/i18n/format';
@@ -21,7 +21,6 @@ import {
   subscribeUpdateReadyState,
   type UpdateReadyState,
 } from '@/renderer/components/settings/updateReadyState';
-import CliRuntimeDiagnostics from './CliRuntimeDiagnostics';
 
 // __APP_VERSION__ is injected by electron.vite.config.ts `define:` from the
 // repo-root package.json. The previous `import packageJson from
@@ -194,7 +193,6 @@ const AboutModalContent: React.FC = () => {
                     {t('settings.clientLogUpload.action')}
                   </Button>
                 </div>
-                <CliRuntimeDiagnostics />
               </div>
             )}
           </div>

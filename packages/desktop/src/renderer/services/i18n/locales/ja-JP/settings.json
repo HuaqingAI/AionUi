@@ -825,16 +825,16 @@
     "serverError": "ログアップロードサービスは一時的に利用できません。"
   },
   "runtimeDiagnostics": {
-    "autoCheck": "自動チェック",
-    "autoCheckTooltip": "有効にすると、起動時と送信前の環境チェックにこの CLI を含めます。変更後、次のメッセージ送信時に有効な CLI を再チェックします。",
-    "saveFailed": "自動チェック設定を保存できませんでした",
-    "title": "Runtime diagnostics",
-    "description": "Check the local CLI tools and managed runtimes required at startup.",
+    "autoCheck": "準備状態の確認",
+    "autoCheckTooltip": "この CLI を起動時およびメッセージ送信前の自動準備状態チェックに含めます。変更後は、次のメッセージ送信時に有効な CLI が再確認されます。",
+    "saveFailed": "準備状態の確認設定を保存できませんでした",
+    "title": "内蔵ツール",
+    "description": "内蔵ランタイムと CLI ツールを管理します。",
     "summary": "{{total}} components, {{ready}} ready, {{repair}} need repair, {{unsupported}} unsupported.",
     "checkAll": "Check all",
     "upgradeAll": "CLIを一括更新",
     "upgradeAllTooltip": "更新のあるCLIツールをアップグレードします。固定バージョンは変更しません。",
-    "repairUnavailable": "Repair unavailable",
+    "repairUnavailable": "一括修復",
     "loadFailed": "Failed to load runtime diagnostics",
     "checkFailed": "Runtime check failed",
     "repairFailed": "Some components could not be repaired",
@@ -842,7 +842,7 @@
     "noPath": "No managed path",
     "columns": {
       "command": "Command",
-      "version": "Version",
+      "version": "現在のバージョン",
       "path": "Path",
       "lastChecked": "Last checked",
       "latestVersion": "最新バージョン",
@@ -857,7 +857,7 @@
       "unknown": "Not checked",
       "checking": "Checking",
       "installing": "Installing",
-      "ready": "Ready",
+      "ready": "利用可能",
       "missing": "Missing",
       "broken": "Broken",
       "unsupported": "Unsupported",
@@ -865,13 +865,21 @@
       "failed": "Failed"
     },
     "actions": {
-      "check": "Check",
-      "repair": "Install/repair",
-      "installUpgrade": "インストール/アップグレード"
+      "check": "接続テスト",
+      "repair": "インストール / 修復",
+      "installUpgrade": "インストール / 更新"
     },
     "latestVersionFailed": "最新バージョンを確認できませんでした",
     "latestVersionNotChecked": "未確認",
-    "updateAvailable": "バージョン {{version}} が利用可能です"
+    "updateAvailable": "バージョン {{version}} が利用可能です",
+    "updateAvailableLabel": "新しいバージョンがあります",
+    "testConnectionFailed": "{{name}} に接続できませんでした。",
+    "installResult": {
+      "repairSuccess": "{{name}} のインストールまたは修復が完了しました。",
+      "repairFailed": "{{name}} のインストールまたは修復に失敗しました。",
+      "upgradeSuccess": "{{name}} のインストールまたは更新が完了しました。",
+      "upgradeFailed": "{{name}} のインストールまたは更新に失敗しました。"
+    }
   },
   "helpDocumentation": "ヘルプドキュメント",
   "updateLog": "アップデートログ",

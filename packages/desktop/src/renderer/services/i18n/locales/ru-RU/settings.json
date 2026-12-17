@@ -825,16 +825,16 @@
     "serverError": "Служба загрузки журналов временно недоступна."
   },
   "runtimeDiagnostics": {
-    "autoCheck": "Автоматическая проверка",
-    "autoCheckTooltip": "Включает этот CLI в проверку среды при запуске и перед отправкой сообщений. После изменения при отправке следующего сообщения включённые CLI будут проверены заново.",
-    "saveFailed": "Не удалось сохранить настройки автоматической проверки",
-    "title": "Runtime diagnostics",
-    "description": "Check the local CLI tools and managed runtimes required at startup.",
+    "autoCheck": "Проверка готовности",
+    "autoCheckTooltip": "Включает этот CLI в автоматические проверки готовности при запуске и перед отправкой сообщений. После изменения включённые CLI будут проверены повторно при отправке следующего сообщения.",
+    "saveFailed": "Не удалось сохранить настройки проверки готовности",
+    "title": "Встроенные инструменты",
+    "description": "Управление встроенными средами выполнения и инструментами CLI.",
     "summary": "{{total}} components, {{ready}} ready, {{repair}} need repair, {{unsupported}} unsupported.",
     "checkAll": "Check all",
     "upgradeAll": "Обновить CLI",
     "upgradeAllTooltip": "Обновить инструменты CLI, для которых доступны обновления. Закреплённые версии сохраняются.",
-    "repairUnavailable": "Repair unavailable",
+    "repairUnavailable": "Массовое восстановление",
     "loadFailed": "Failed to load runtime diagnostics",
     "checkFailed": "Runtime check failed",
     "repairFailed": "Some components could not be repaired",
@@ -842,7 +842,7 @@
     "noPath": "No managed path",
     "columns": {
       "command": "Command",
-      "version": "Version",
+      "version": "Текущая версия",
       "path": "Path",
       "lastChecked": "Last checked",
       "latestVersion": "Последняя версия",
@@ -857,7 +857,7 @@
       "unknown": "Not checked",
       "checking": "Checking",
       "installing": "Installing",
-      "ready": "Ready",
+      "ready": "Доступен",
       "missing": "Missing",
       "broken": "Broken",
       "unsupported": "Unsupported",
@@ -865,13 +865,21 @@
       "failed": "Failed"
     },
     "actions": {
-      "check": "Check",
-      "repair": "Install/repair",
-      "installUpgrade": "Установить/обновить"
+      "check": "Проверить подключение",
+      "repair": "Установить / восстановить",
+      "installUpgrade": "Установить / обновить"
     },
     "latestVersionFailed": "Не удалось проверить последнюю версию",
     "latestVersionNotChecked": "Не проверено",
-    "updateAvailable": "Доступна версия {{version}}"
+    "updateAvailable": "Доступна версия {{version}}",
+    "updateAvailableLabel": "Доступна новая версия",
+    "testConnectionFailed": "Не удалось подключиться к {{name}}.",
+    "installResult": {
+      "repairSuccess": "Установка или восстановление {{name}} завершены.",
+      "repairFailed": "Не удалось установить или восстановить {{name}}.",
+      "upgradeSuccess": "Установка или обновление {{name}} завершены.",
+      "upgradeFailed": "Не удалось установить или обновить {{name}}."
+    }
   },
   "helpDocumentation": "Справочная документация",
   "updateLog": "Журнал обновлений",

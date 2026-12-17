@@ -837,16 +837,16 @@
     "serverError": "日志上传服务暂时不可用。"
   },
   "runtimeDiagnostics": {
-    "autoCheck": "自动检测",
-    "autoCheckTooltip": "开启后参与启动和发送前的环境检查。更改后，下次发送会重新检查已开启的 CLI。",
-    "saveFailed": "无法保存自动检测设置",
-    "title": "运行时诊断",
-    "description": "检测启动所需的本地 CLI 工具和托管运行时。",
+    "autoCheck": "就绪检测",
+    "autoCheckTooltip": "开启就绪检测后，此 CLI 将参与启动和发送前的环境检查。更改后，下次发送会重新检查已开启的 CLI。",
+    "saveFailed": "无法保存就绪检测设置",
+    "title": "内置工具",
+    "description": "管理内置运行时和 CLI 工具。",
     "summary": "共 {{total}} 个组件，{{ready}} 个可用，{{repair}} 个需要修复，{{unsupported}} 个不支持。",
     "checkAll": "全部检测",
     "upgradeAll": "批量升级",
     "upgradeAllTooltip": "升级有新版本的 CLI，固定版本保持不变。",
-    "repairUnavailable": "修复不可用项",
+    "repairUnavailable": "批量修复",
     "loadFailed": "加载运行时诊断失败",
     "checkFailed": "运行时检测失败",
     "repairFailed": "部分组件修复失败",
@@ -854,7 +854,7 @@
     "noPath": "暂无托管路径",
     "columns": {
       "command": "命令",
-      "version": "版本",
+      "version": "当前版本",
       "path": "路径",
       "lastChecked": "最近检测",
       "latestVersion": "最新版本",
@@ -869,7 +869,7 @@
       "unknown": "未检测",
       "checking": "检测中",
       "installing": "安装中",
-      "ready": "正常",
+      "ready": "可用",
       "missing": "缺失",
       "broken": "异常",
       "unsupported": "不支持",
@@ -877,13 +877,21 @@
       "failed": "失败"
     },
     "actions": {
-      "check": "检测",
-      "repair": "安装/修复",
-      "installUpgrade": "安装/升级"
+      "check": "测试连接",
+      "repair": "安装修复",
+      "installUpgrade": "安装升级"
     },
     "latestVersionFailed": "查询最新版本失败",
     "latestVersionNotChecked": "尚未查询",
-    "updateAvailable": "有新版本 {{version}} 可用"
+    "updateAvailable": "有新版本 {{version}} 可用",
+    "updateAvailableLabel": "新版本可用",
+    "testConnectionFailed": "“{{name}}”连接失败。",
+    "installResult": {
+      "repairSuccess": "“{{name}}”安装修复成功。",
+      "repairFailed": "“{{name}}”安装修复失败。",
+      "upgradeSuccess": "“{{name}}”安装升级成功。",
+      "upgradeFailed": "“{{name}}”安装升级失败。"
+    }
   },
   "helpDocumentation": "帮助文档",
   "updateLog": "更新日志",

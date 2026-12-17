@@ -837,16 +837,16 @@
     "serverError": "日誌上傳服務暫時無法使用。"
   },
   "runtimeDiagnostics": {
-    "autoCheck": "自動檢查",
-    "autoCheckTooltip": "開啟後會參與啟動及傳送前的環境檢查。變更後，下次傳送訊息時會重新檢查已開啟的 CLI。",
-    "saveFailed": "無法儲存自動檢查設定",
-    "title": "執行階段診斷",
-    "description": "檢測啟動所需的本機 CLI 工具和託管執行階段。",
+    "autoCheck": "就緒檢查",
+    "autoCheckTooltip": "啟用就緒檢查後，此 CLI 將參與啟動和傳送訊息前的環境檢查。變更後，下次傳送會重新檢查已啟用的 CLI。",
+    "saveFailed": "無法儲存就緒檢查設定",
+    "title": "內建工具",
+    "description": "管理內建執行環境和 CLI 工具。",
     "summary": "共 {{total}} 個元件，{{ready}} 個可用，{{repair}} 個需要修復，{{unsupported}} 個不支援。",
     "checkAll": "全部檢測",
     "upgradeAll": "批次升級",
     "upgradeAllTooltip": "升級有新版本的 CLI，固定版本維持不變。",
-    "repairUnavailable": "修復不可用項目",
+    "repairUnavailable": "批次修復",
     "loadFailed": "載入執行階段診斷失敗",
     "checkFailed": "執行階段檢測失敗",
     "repairFailed": "部分元件修復失敗",
@@ -854,7 +854,7 @@
     "noPath": "暫無託管路徑",
     "columns": {
       "command": "命令",
-      "version": "版本",
+      "version": "目前版本",
       "path": "路徑",
       "lastChecked": "最近檢測",
       "latestVersion": "最新版本",
@@ -869,7 +869,7 @@
       "unknown": "未檢測",
       "checking": "檢測中",
       "installing": "安裝中",
-      "ready": "正常",
+      "ready": "可用",
       "missing": "缺失",
       "broken": "異常",
       "unsupported": "不支援",
@@ -877,13 +877,21 @@
       "failed": "失敗"
     },
     "actions": {
-      "check": "檢測",
-      "repair": "安裝/修復",
-      "installUpgrade": "安裝/升級"
+      "check": "測試連線",
+      "repair": "安裝修復",
+      "installUpgrade": "安裝升級"
     },
     "latestVersionFailed": "查詢最新版本失敗",
     "latestVersionNotChecked": "尚未查詢",
-    "updateAvailable": "有新版本 {{version}} 可用"
+    "updateAvailable": "有新版本 {{version}} 可用",
+    "updateAvailableLabel": "有新版本可用",
+    "testConnectionFailed": "「{{name}}」連線失敗。",
+    "installResult": {
+      "repairSuccess": "「{{name}}」安裝修復成功。",
+      "repairFailed": "「{{name}}」安裝修復失敗。",
+      "upgradeSuccess": "「{{name}}」安裝升級成功。",
+      "upgradeFailed": "「{{name}}」安裝升級失敗。"
+    }
   },
   "helpDocumentation": "幫助文檔",
   "updateLog": "更新日誌",

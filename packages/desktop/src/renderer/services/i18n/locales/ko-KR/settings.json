@@ -825,16 +825,16 @@
     "serverError": "로그 업로드 서비스를 일시적으로 사용할 수 없습니다."
   },
   "runtimeDiagnostics": {
-    "autoCheck": "자동 검사",
-    "autoCheckTooltip": "이 CLI를 시작 시 및 메시지 전송 전 환경 검사에 포함합니다. 설정을 변경하면 다음 메시지를 전송할 때 활성화된 CLI를 다시 검사합니다.",
-    "saveFailed": "자동 검사 설정을 저장하지 못했습니다",
-    "title": "Runtime diagnostics",
-    "description": "Check the local CLI tools and managed runtimes required at startup.",
+    "autoCheck": "준비 상태 확인",
+    "autoCheckTooltip": "시작 시 및 메시지 전송 전 자동 준비 상태 확인에 이 CLI를 포함합니다. 변경 후 다음 메시지를 보낼 때 활성화된 CLI를 다시 확인합니다.",
+    "saveFailed": "준비 상태 확인 설정을 저장할 수 없습니다",
+    "title": "내장 도구",
+    "description": "내장 런타임과 CLI 도구를 관리합니다.",
     "summary": "{{total}} components, {{ready}} ready, {{repair}} need repair, {{unsupported}} unsupported.",
     "checkAll": "Check all",
     "upgradeAll": "CLI 일괄 업그레이드",
     "upgradeAllTooltip": "업데이트가 있는 CLI 도구를 업그레이드합니다. 고정 버전은 유지됩니다.",
-    "repairUnavailable": "Repair unavailable",
+    "repairUnavailable": "일괄 복구",
     "loadFailed": "Failed to load runtime diagnostics",
     "checkFailed": "Runtime check failed",
     "repairFailed": "Some components could not be repaired",
@@ -842,7 +842,7 @@
     "noPath": "No managed path",
     "columns": {
       "command": "Command",
-      "version": "Version",
+      "version": "현재 버전",
       "path": "Path",
       "lastChecked": "Last checked",
       "latestVersion": "최신 버전",
@@ -857,7 +857,7 @@
       "unknown": "Not checked",
       "checking": "Checking",
       "installing": "Installing",
-      "ready": "Ready",
+      "ready": "사용 가능",
       "missing": "Missing",
       "broken": "Broken",
       "unsupported": "Unsupported",
@@ -865,13 +865,21 @@
       "failed": "Failed"
     },
     "actions": {
-      "check": "Check",
-      "repair": "Install/repair",
-      "installUpgrade": "설치/업그레이드"
+      "check": "연결 테스트",
+      "repair": "설치 / 복구",
+      "installUpgrade": "설치 / 업그레이드"
     },
     "latestVersionFailed": "최신 버전을 확인하지 못했습니다",
     "latestVersionNotChecked": "확인하지 않음",
-    "updateAvailable": "{{version}} 버전을 사용할 수 있습니다"
+    "updateAvailable": "{{version}} 버전을 사용할 수 있습니다",
+    "updateAvailableLabel": "새 버전 사용 가능",
+    "testConnectionFailed": "{{name}}에 연결하지 못했습니다.",
+    "installResult": {
+      "repairSuccess": "{{name}} 설치 또는 복구가 완료되었습니다.",
+      "repairFailed": "{{name}} 설치 또는 복구에 실패했습니다.",
+      "upgradeSuccess": "{{name}} 설치 또는 업그레이드가 완료되었습니다.",
+      "upgradeFailed": "{{name}} 설치 또는 업그레이드에 실패했습니다."
+    }
   },
   "helpDocumentation": "도움말 문서",
   "updateLog": "업데이트 로그",
