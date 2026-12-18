@@ -649,9 +649,7 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
 
   const renderReadonlySkillCard = (skill: SkillInfo, variant: 'official' | 'extension' | 'auto', testId?: string) => {
     const description = getSkillDisplayDescription(skill, t);
-    const isAuto = variant === 'auto';
     const isExtension = variant === 'extension';
-    const accent = isAuto ? 'success' : 'primary';
     return (
       <div
         key={skill.name}
@@ -663,18 +661,12 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
         className={`flex flex-col sm:flex-row gap-16px p-16px bg-base border hover:border-border-1 hover:bg-fill-1 rd-12px transition-all duration-200 cursor-pointer ${highlightedSkill === skill.name ? 'border-primary-5 bg-primary-1' : 'border-transparent'}`}
       >
         <div className='shrink-0 flex items-start sm:mt-2px'>
-          {isExtension || isAuto ? (
-            <div
-              className={`w-40px h-40px rd-10px bg-[rgba(var(--${accent}-6),0.08)] flex items-center justify-center shadow-sm`}
-            >
-              {isExtension ? (
-                <Puzzle theme='filled' size={20} fill='rgb(var(--primary-6))' />
-              ) : (
-                <Lightning theme='filled' size={20} fill='rgb(var(--success-6))' />
-              )}
+          {isExtension ? (
+            <div className='w-40px h-40px rd-10px bg-[rgba(var(--primary-6),0.08)] flex items-center justify-center shadow-sm'>
+              <Puzzle theme='filled' size={20} fill='rgb(var(--primary-6))' />
             </div>
           ) : (
-            <SkillAvatar name={skill.name} iconUrl={skill.iconUrl} />
+            <SkillAvatar name={skill.name} iconUrl={skill.iconUrl} builtin={skill.source === 'builtin'} />
           )}
         </div>
         <div className='flex-1 min-w-0 flex flex-col justify-center gap-4px'>

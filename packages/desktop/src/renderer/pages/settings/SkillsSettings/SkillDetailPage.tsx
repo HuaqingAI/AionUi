@@ -193,7 +193,7 @@ const SkillDetailPage: React.FC = () => {
               data-testid='skill-detail-info'
             >
               <div className='flex gap-16px'>
-                <SkillAvatar name={skill.name} iconUrl={skill.iconUrl} size={48} />
+                <SkillAvatar name={skill.name} iconUrl={skill.iconUrl} builtin={skill.source === 'builtin'} size={48} />
                 <div className='min-w-0 flex flex-col gap-6px'>
                   <div className='flex items-center gap-8px'>
                     <span className='text-16px font-600 text-t-primary'>{getSkillDisplayName(skill, t)}</span>
