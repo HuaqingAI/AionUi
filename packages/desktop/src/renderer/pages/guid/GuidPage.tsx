@@ -693,6 +693,11 @@ const GuidPage: React.FC = () => {
     <ConfigProvider getPopupContainer={() => guidContainerRef.current || document.body}>
       <div ref={guidContainerRef} className={styles.guidContainer}>
         <div className={styles.guidLayout}>
+          <div className={styles.brandBackdrop} aria-hidden='true'>
+            <div className={styles.brandMotion}>
+              <div className={styles.brandLogo} />
+            </div>
+          </div>
           <div className={styles.heroHeader}>
             <p className='text-2xl font-semibold mb-0 text-t-primary text-center'>{t('conversation.welcome.title')}</p>
           </div>

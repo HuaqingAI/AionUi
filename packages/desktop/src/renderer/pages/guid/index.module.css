@@ -1,9 +1,117 @@
 .guidLayout {
+  position: relative;
+  isolation: isolate;
   width: clamp(var(--app-min-width, 360px), calc(100% - 32px), 800px);
   max-width: 100%;
   padding: 0 16px;
   box-sizing: border-box;
   margin: 0 auto;
+}
+
+.brandBackdrop {
+  position: absolute;
+  z-index: -1;
+  inset-inline: 0;
+  top: -230px;
+  height: 520px;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  color: var(--text-primary);
+  mask-image: linear-gradient(to bottom, transparent, var(--text-primary) 16%, var(--text-primary) 74%, transparent);
+}
+
+.brandMotion {
+  position: relative;
+  width: min(78%, 500px);
+  aspect-ratio: 1;
+  margin: 0 auto;
+  opacity: 0;
+  animation: guid-brand-rise 30s linear infinite;
+}
+
+.brandLogo {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle, currentColor 1.15px, transparent 1.65px) 0 0 / 6px 6px;
+  mask: url('../../assets/logos/huaqing-logo.svg') center / contain no-repeat;
+}
+
+.brandLogo::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 36%, currentColor 50%, transparent 64%);
+  opacity: 0;
+  animation: guid-brand-sweep 30s linear infinite;
+}
+
+/* The first five seconds are visible; the remaining 25 seconds stay quiet. */
+@keyframes guid-brand-rise {
+  0% {
+    opacity: 0;
+    transform: perspective(900px) translate3d(-12px, 90px, 0) rotateX(14deg) rotate(-7deg) scale(0.94);
+  }
+  3% {
+    opacity: 0.035;
+  }
+  6% {
+    opacity: 0.07;
+    transform: perspective(900px) translate3d(-4px, 20px, 0) rotateX(6deg) rotate(-2deg) scale(0.99);
+  }
+  10% {
+    opacity: 0.07;
+    transform: perspective(900px) translate3d(4px, -6px, 0) rotateX(0deg) rotate(1deg) scale(1);
+  }
+  13% {
+    opacity: 0.04;
+  }
+  16.667%,
+  100% {
+    opacity: 0;
+    transform: perspective(900px) translate3d(12px, -60px, 0) rotateX(-5deg) rotate(4deg) scale(1.02);
+  }
+}
+
+@keyframes guid-brand-sweep {
+  0%,
+  3% {
+    opacity: 0;
+    transform: translateX(-110%);
+  }
+  5% {
+    opacity: 0.35;
+  }
+  10% {
+    opacity: 0.35;
+  }
+  13%,
+  100% {
+    opacity: 0;
+    transform: translateX(110%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .brandBackdrop {
+    display: none;
+  }
+
+  .brandMotion,
+  .brandLogo::after {
+    animation: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .brandBackdrop {
+    top: -130px;
+    height: 360px;
+  }
+
+  .brandMotion {
+    width: min(88%, 360px);
+  }
 }
 
 .heroHeader {
