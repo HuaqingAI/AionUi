@@ -175,6 +175,7 @@ describe('remote browser authorization', () => {
   >;
   let syncAssistants: ReturnType<typeof vi.fn<NonNullable<RemoteAuthControllerOptions['syncAssistants']>>>;
   let checkin: ReturnType<typeof vi.fn<NonNullable<RemoteAuthControllerOptions['checkin']>>>;
+  let skillMarket: ReturnType<typeof vi.fn<NonNullable<RemoteAuthControllerOptions['skillMarket']>>>;
 
   beforeEach(() => {
     randomIntMock.mockClear();
@@ -186,6 +187,7 @@ describe('remote browser authorization', () => {
     getIdentity = vi.fn(async () => identity);
     createBackendSession = vi.fn(async (user) => ({ identity: { ...user }, headers: { ...CORE_HEADERS } }));
     getDesktopInfo = vi.fn(async (operation) => ({ operation, available: true }));
+    skillMarket = vi.fn(async (operation) => ({ success: true, data: { operation } }));
     syncAssistants = vi.fn(async () => ({ success: true, imported: 0, packages: [] }));
     checkin = vi.fn(async () => ({
       quota_awarded: 500000,
@@ -199,6 +201,7 @@ describe('remote browser authorization', () => {
       getDesktopInfo,
       syncAssistants,
       checkin,
+      skillMarket,
     });
   });
 
@@ -685,16 +688,20 @@ describe('remote browser authorization', () => {
     await expect(controller.createPairingCode()).rejects.toThrow('signed-in desktop identity');
   });
 
-  it.each(['account', 'browser-mcp', 'quota-summary?refresh=true', 'checkin-status', 'filesystem-roots'])(
-    'rejects the %s desktop read before pairing without invoking the desktop callback',
-    async (operation) => {
-      const res = await handle(controller, request(`/api/remote/${operation}`));
+  it.each([
+    'account',
+    'browser-mcp',
+    'quota-summary?refresh=true',
+    'checkin-status',
+    'filesystem-roots',
+    'skill-display-metadata',
+  ])('rejects the %s desktop read before pairing without invoking the desktop callback', async (operation) => {
+    const res = await handle(controller, request(`/api/remote/${operation}`));
 
-      expect(res.statusCode).toBe(401);
-      expect(JSON.parse(res.body).code).toBe('REMOTE_AUTH_REQUIRED');
-      expect(getDesktopInfo).not.toHaveBeenCalled();
-    }
-  );
+    expect(res.statusCode).toBe(401);
+    expect(JSON.parse(res.body).code).toBe('REMOTE_AUTH_REQUIRED');
+    expect(getDesktopInfo).not.toHaveBeenCalled();
+  });
 
   it.each([
     {
@@ -740,14 +747,23 @@ describe('remote browser authorization', () => {
     'checkin-status',
     'assistant-updates',
     'filesystem-roots',
+    'skill-display-metadata',
   ] as const)('serves the approved %s desktop read to a paired browser', async (operation) => {
     const paired = await pair(controller);
+    const data =
+      operation === 'skill-display-metadata'
+        ? {
+            success: true,
+            data: { 'parenting-expert': { displayName: '育儿专家', iconUrl: 'data:image/png;base64,iVBORw0KGgo=' } },
+          }
+        : { operation, available: true };
+    getDesktopInfo.mockResolvedValueOnce(data);
     const res = await handle(
       controller,
       request(`/api/remote/${operation}?assistant_id=agent%2Fone`, { cookies: paired.cookies, origin: null })
     );
 
-    expect(JSON.parse(res.body)).toEqual({ success: true, data: { operation, available: true } });
+    expect(JSON.parse(res.body)).toEqual({ success: true, data });
     expect(getDesktopInfo).toHaveBeenCalledWith(operation, new URLSearchParams({ assistant_id: 'agent/one' }));
     expect(
       await controller.authorizeRequest(request(`/api/remote/${operation}`, { cookies: paired.cookies }))
@@ -1082,6 +1098,8 @@ describe('remote browser authorization', () => {
     { path: '/api/remote/browser-mcp', method: 'DELETE', status: 405, code: 'METHOD_NOT_ALLOWED' },
     { path: '/api/remote/filesystem-roots', method: 'POST', status: 405, code: 'METHOD_NOT_ALLOWED' },
     { path: '/api/remote/filesystem-roots', method: 'DELETE', status: 405, code: 'METHOD_NOT_ALLOWED' },
+    { path: '/api/remote/skill-display-metadata', method: 'POST', status: 405, code: 'METHOD_NOT_ALLOWED' },
+    { path: '/api/remote/skill-display-metadata', method: 'DELETE', status: 405, code: 'METHOD_NOT_ALLOWED' },
   ])('rejects $method $path without dispatching a desktop operation', async ({ path, method, status, code }) => {
     const paired = await pair(controller);
     const res = await handle(controller, request(path, { method, cookies: paired.cookies, csrf: paired.csrf }));
@@ -1091,7 +1109,7 @@ describe('remote browser authorization', () => {
     expect(getDesktopInfo).not.toHaveBeenCalled();
   });
 
-  it.each(['account', 'browser-mcp', 'filesystem-roots'])(
+  it.each(['account', 'browser-mcp', 'filesystem-roots', 'skill-display-metadata'])(
     'rejects cross-origin %s reads even with a valid browser session',
     async (operation) => {
       const paired = await pair(controller);
@@ -1122,7 +1140,7 @@ describe('remote browser authorization', () => {
     expect(getDesktopInfo).toHaveBeenCalledOnce();
   });
 
-  it.each(['account', 'browser-mcp', 'filesystem-roots'])(
+  it.each(['account', 'browser-mcp', 'filesystem-roots', 'skill-display-metadata'])(
     'does not release %s data if the account changes during the read',
     async (operation) => {
       const paired = await pair(controller);
@@ -1145,27 +1163,38 @@ describe('remote browser authorization', () => {
     }
   );
 
-  it('does not release desktop data after the requesting browser logs out during the read', async () => {
-    const paired = await pair(controller);
-    let completeRead!: (data: unknown) => void;
-    getDesktopInfo.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          completeRead = resolve;
-        })
-    );
-    const pending = handle(controller, request('/api/remote/model-catalog', { cookies: paired.cookies }));
-    await vi.waitFor(() => expect(getDesktopInfo).toHaveBeenCalledOnce());
-    await handle(controller, request('/logout', { method: 'POST', cookies: paired.cookies, csrf: paired.csrf }));
-    completeRead({ privateData: 'account-a-data' });
-    const res = await pending;
+  it.each([
+    { operation: 'model-catalog', invalidation: 'logout' },
+    { operation: 'skill-display-metadata', invalidation: 'logout' },
+    { operation: 'skill-display-metadata', invalidation: 'expiry' },
+  ])(
+    'does not release $operation data after browser session $invalidation during the read',
+    async ({ operation, invalidation }) => {
+      const paired = await pair(controller);
+      let completeRead!: (data: unknown) => void;
+      getDesktopInfo.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            completeRead = resolve;
+          })
+      );
+      const pending = handle(controller, request(`/api/remote/${operation}`, { cookies: paired.cookies }));
+      await vi.waitFor(() => expect(getDesktopInfo).toHaveBeenCalledOnce());
+      if (invalidation === 'logout') {
+        await handle(controller, request('/logout', { method: 'POST', cookies: paired.cookies, csrf: paired.csrf }));
+      } else {
+        vi.setSystemTime(new Date('2027-03-01T00:00:00Z'));
+      }
+      completeRead({ privateData: 'account-a-data' });
+      const res = await pending;
 
-    expect(res.statusCode).toBe(401);
-    expect(JSON.parse(res.body).code).toBe('REMOTE_AUTH_REQUIRED');
-    expect(res.body).not.toContain('account-a-data');
-  });
+      expect(res.statusCode).toBe(401);
+      expect(JSON.parse(res.body).code).toBe('REMOTE_AUTH_REQUIRED');
+      expect(res.body).not.toContain('account-a-data');
+    }
+  );
 
-  it.each(['account', 'quota-summary?refresh=true'])(
+  it.each(['account', 'quota-summary?refresh=true', 'skill-display-metadata'])(
     'reports %s callback failures without returning or logging credential-bearing error data',
     async (operation) => {
       const paired = await pair(controller);
@@ -1179,6 +1208,341 @@ describe('remote browser authorization', () => {
       );
     }
   );
+
+  describe('desktop-hosted skill market', () => {
+    it.each([
+      'capabilities',
+      'categories',
+      'list',
+      'detail',
+      'files',
+      'file',
+      'versions',
+      'evaluation',
+      'status',
+      'active',
+    ] as const)('returns the %s read result without flattening its business envelope', async (operation) => {
+      const paired = await pair(controller);
+      const params = ['capabilities', 'categories', 'active'].includes(operation)
+        ? undefined
+        : { namespace: 'publisher', slug: 'pdf', keyword: '中文 / PDF' };
+      const query = params ? `?params=${encodeURIComponent(JSON.stringify(params))}` : '';
+      const res = await handle(
+        controller,
+        request(`/api/remote/skill-market/${operation}${query}`, { cookies: paired.cookies, origin: null })
+      );
+
+      expect([res.statusCode, JSON.parse(res.body), res.headers['cache-control']]).toEqual([
+        200,
+        { success: true, data: { success: true, data: { operation } } },
+        'no-store',
+      ]);
+      expect(skillMarket).toHaveBeenCalledWith(operation, params, {
+        identity,
+        assertActive: expect.any(Function),
+      });
+      expect(
+        await controller.authorizeRequest(request(`/api/remote/skill-market/${operation}`, { cookies: paired.cookies }))
+      ).toBeNull();
+    });
+
+    it.each(['install', 'recover', 'import-local', 'delete-local'] as const)(
+      'forwards an authenticated %s mutation and its business result',
+      async (operation) => {
+        const paired = await pair(controller);
+        const body = { operationId: 'op-1', requestId: 'request-1' };
+        const result = { success: false, error: { code: 'SKILL_MARKET_NAME_CONFLICT', retryable: false } };
+        skillMarket.mockResolvedValueOnce(result);
+        const res = await handle(
+          controller,
+          request(`/api/remote/skill-market/${operation}`, {
+            method: 'POST',
+            cookies: paired.cookies,
+            csrf: paired.csrf,
+            body,
+          })
+        );
+
+        expect([res.statusCode, JSON.parse(res.body)]).toEqual([200, { success: true, data: result }]);
+        expect(skillMarket).toHaveBeenCalledWith(operation, body, {
+          identity,
+          assertActive: expect.any(Function),
+        });
+      }
+    );
+
+    it.each([
+      { operation: 'list', method: 'GET' },
+      { operation: 'install', method: 'POST' },
+    ])('rejects unpaired $operation calls without invoking the service', async ({ operation, method }) => {
+      const res = await handle(controller, request(`/api/remote/skill-market/${operation}`, { method, body: {} }));
+
+      expect([res.statusCode, JSON.parse(res.body).code]).toEqual([401, 'REMOTE_AUTH_REQUIRED']);
+      expect(skillMarket).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { operation: 'unknown', method: 'GET', status: 404 },
+      { operation: 'constructor', method: 'GET', status: 404 },
+      { operation: '__proto__', method: 'GET', status: 404 },
+      { operation: 'install/extra', method: 'POST', status: 404 },
+      { operation: 'list', method: 'POST', status: 405 },
+      { operation: 'install', method: 'GET', status: 405 },
+      { operation: 'recover', method: 'DELETE', status: 405 },
+    ])('rejects $method $operation outside the operation/method allowlist', async ({ operation, method, status }) => {
+      const paired = await pair(controller);
+      const res = await handle(
+        controller,
+        request(`/api/remote/skill-market/${operation}`, {
+          method,
+          cookies: paired.cookies,
+          csrf: paired.csrf,
+          body: {},
+        })
+      );
+
+      expect(res.statusCode).toBe(status);
+      expect(skillMarket).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { operation: 'list', method: 'GET', origin: 'https://attacker.example', csrf: true, status: 403 },
+      { operation: 'install', method: 'POST', origin: 'https://attacker.example', csrf: true, status: 403 },
+      { operation: 'install', method: 'POST', origin: null, csrf: true, status: 403 },
+      { operation: 'install', method: 'POST', origin: ORIGIN, csrf: false, status: 403 },
+      { operation: 'recover', method: 'POST', origin: ORIGIN, csrf: false, status: 403 },
+    ])('rejects an unsafe $method $operation request from $origin with CSRF=$csrf', async (input) => {
+      const paired = await pair(controller);
+      const res = await handle(
+        controller,
+        request(`/api/remote/skill-market/${input.operation}`, {
+          method: input.method,
+          cookies: paired.cookies,
+          csrf: input.csrf ? paired.csrf : undefined,
+          origin: input.origin,
+          body: {},
+        })
+      );
+
+      expect([res.statusCode, JSON.parse(res.body).code]).toEqual([input.status, 'CSRF_INVALID']);
+      expect(skillMarket).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { operation: 'list', method: 'GET', query: '?unknown=value', rawBody: undefined, status: 400 },
+      { operation: 'list', method: 'GET', query: '?params=%7B%7D&params=%7B%7D', rawBody: undefined, status: 400 },
+      { operation: 'list', method: 'GET', query: '?params=', rawBody: undefined, status: 400 },
+      { operation: 'list', method: 'GET', query: '?params=invalid', rawBody: undefined, status: 400 },
+      { operation: 'list', method: 'GET', query: '?params=null', rawBody: undefined, status: 400 },
+      { operation: 'list', method: 'GET', query: '?params=%5B%5D', rawBody: undefined, status: 400 },
+      { operation: 'list', method: 'GET', query: '?params=1', rawBody: undefined, status: 400 },
+      { operation: 'install', method: 'POST', query: '?params=%7B%7D', rawBody: '{}', status: 400 },
+      { operation: 'install', method: 'POST', query: '', rawBody: 'null', status: 400 },
+      { operation: 'install', method: 'POST', query: '', rawBody: '[]', status: 400 },
+      { operation: 'install', method: 'POST', query: '', rawBody: '"text"', status: 400 },
+      { operation: 'install', method: 'POST', query: '', rawBody: '{', status: 400 },
+      { operation: 'install', method: 'POST', query: '', rawBody: '', status: 400 },
+    ])('rejects malformed $method $operation params $query / $rawBody', async (input) => {
+      const paired = await pair(controller);
+      const res = await handle(
+        controller,
+        request(`/api/remote/skill-market/${input.operation}${input.query}`, {
+          method: input.method,
+          cookies: paired.cookies,
+          csrf: paired.csrf,
+          rawBody: input.rawBody,
+        })
+      );
+
+      expect([res.statusCode, JSON.parse(res.body).code]).toEqual([input.status, 'INVALID_REQUEST']);
+      expect(skillMarket).not.toHaveBeenCalled();
+    });
+
+    it('requires JSON for mutation requests even when the browser is paired', async () => {
+      const paired = await pair(controller);
+      const res = await handle(
+        controller,
+        request('/api/remote/skill-market/install', {
+          method: 'POST',
+          cookies: paired.cookies,
+          csrf: paired.csrf,
+          rawBody: '{}',
+          headers: { 'content-type': 'text/plain' },
+        })
+      );
+
+      expect([res.statusCode, JSON.parse(res.body).code]).toEqual([415, 'JSON_REQUIRED']);
+      expect(skillMarket).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { size: 8192, status: 200 },
+      { size: 8193, status: 414 },
+    ])('bounds read query input at $size bytes with status $status', async ({ size, status }) => {
+      const paired = await pair(controller);
+      const prefix = `params=${encodeURIComponent('{"padding":"')}`;
+      const suffix = encodeURIComponent('"}');
+      const query = prefix + 'x'.repeat(size - prefix.length - suffix.length) + suffix;
+      const res = await handle(
+        controller,
+        request(`/api/remote/skill-market/list?${query}`, { cookies: paired.cookies })
+      );
+
+      expect(res.statusCode).toBe(status);
+      expect(skillMarket).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    });
+
+    it.each([
+      { size: 1024, status: 200 },
+      { size: 1025, status: 413 },
+    ])('bounds mutation body input at $size bytes with status $status', async ({ size, status }) => {
+      const paired = await pair(controller);
+      const rawBody = JSON.stringify({ padding: 'x'.repeat(size - JSON.stringify({ padding: '' }).length) });
+      const res = await handle(
+        controller,
+        request('/api/remote/skill-market/install', {
+          method: 'POST',
+          cookies: paired.cookies,
+          csrf: paired.csrf,
+          rawBody,
+        })
+      );
+
+      expect(res.statusCode).toBe(status);
+      expect(skillMarket).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    });
+
+    it.each(['account change', 'logout', 'expiry', 'revocation'])(
+      'does not start an install after %s while reading the request body',
+      async (invalidation) => {
+        const paired = await pair(controller);
+        const template = request('/api/remote/skill-market/install', {
+          method: 'POST',
+          cookies: paired.cookies,
+          csrf: paired.csrf,
+          body: {},
+        });
+        const req = Object.assign(new Readable({ read() {} }), {
+          url: template.url,
+          method: template.method,
+          headers: template.headers,
+          socket: template.socket,
+        }) as unknown as IncomingMessage;
+        const pending = handle(controller, req);
+        await vi.waitFor(() => expect(req.listenerCount('data')).toBe(1));
+        if (invalidation === 'account change') identity = { id: 'account-b', username: 'Bob' };
+        else if (invalidation === 'logout')
+          await handle(controller, request('/logout', { method: 'POST', cookies: paired.cookies, csrf: paired.csrf }));
+        else if (invalidation === 'expiry') vi.setSystemTime(new Date('2027-03-01T00:00:00Z'));
+        else await controller.revokeSessions();
+        req.push('{}');
+        req.push(null);
+
+        expect((await pending).statusCode).toBe(401);
+        expect(skillMarket).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each(['account change', 'logout', 'expiry', 'revocation', 'stop'])(
+      'prevents a deferred mutation after %s through its active-session guard',
+      async (invalidation) => {
+        const paired = await pair(controller);
+        const ready = deferred<void>();
+        const mutation = vi.fn();
+        skillMarket.mockImplementationOnce(async (_operation, _params, context) => {
+          await ready.promise;
+          await context.assertActive();
+          mutation();
+          return { success: true, data: { operationId: 'private-operation' } };
+        });
+        const pending = handle(
+          controller,
+          request('/api/remote/skill-market/install', {
+            method: 'POST',
+            cookies: paired.cookies,
+            csrf: paired.csrf,
+            body: {},
+          })
+        );
+        await vi.waitFor(() => expect(skillMarket).toHaveBeenCalledOnce());
+        if (invalidation === 'account change') identity = { id: 'account-b', username: 'Bob' };
+        else if (invalidation === 'logout')
+          await handle(controller, request('/logout', { method: 'POST', cookies: paired.cookies, csrf: paired.csrf }));
+        else if (invalidation === 'expiry') vi.setSystemTime(new Date('2027-03-01T00:00:00Z'));
+        else if (invalidation === 'stop') await controller.stop();
+        else await controller.revokeSessions();
+        ready.resolve();
+        const res = await pending;
+
+        expect([res.statusCode, JSON.parse(res.body).code]).toEqual([401, 'REMOTE_AUTH_REQUIRED']);
+        expect(mutation).not.toHaveBeenCalled();
+        expect(res.body).not.toContain('private-operation');
+      }
+    );
+
+    it.each(['account change', 'logout', 'expiry'])(
+      'does not release a completed read after browser %s',
+      async (invalidation) => {
+        const paired = await pair(controller);
+        const completed = deferred<unknown>();
+        skillMarket.mockReturnValueOnce(completed.promise);
+        const pending = handle(controller, request('/api/remote/skill-market/list', { cookies: paired.cookies }));
+        await vi.waitFor(() => expect(skillMarket).toHaveBeenCalledOnce());
+        if (invalidation === 'account change') identity = { id: 'account-b', username: 'Bob' };
+        else if (invalidation === 'logout')
+          await handle(controller, request('/logout', { method: 'POST', cookies: paired.cookies, csrf: paired.csrf }));
+        else vi.setSystemTime(new Date('2027-03-01T00:00:00Z'));
+        completed.resolve({ success: true, data: { privateData: 'account-a-skills' } });
+        const res = await pending;
+
+        expect([res.statusCode, JSON.parse(res.body).code]).toEqual([401, 'REMOTE_AUTH_REQUIRED']);
+        expect(res.body).not.toContain('account-a-skills');
+      }
+    );
+
+    it('keeps a completed install session guard usable and rejects it after later logout', async () => {
+      const paired = await pair(controller);
+      const res = await handle(
+        controller,
+        request('/api/remote/skill-market/install', {
+          method: 'POST',
+          cookies: paired.cookies,
+          csrf: paired.csrf,
+          body: {},
+        })
+      );
+      const context = skillMarket.mock.calls[0][2];
+
+      expect(res.statusCode).toBe(200);
+      await expect(context.assertActive()).resolves.toBeUndefined();
+      await handle(controller, request('/logout', { method: 'POST', cookies: paired.cookies, csrf: paired.csrf }));
+      await expect(context.assertActive()).rejects.toThrow('no longer active');
+    });
+
+    it('returns safe transport errors without exposing callback secrets', async () => {
+      const paired = await pair(controller);
+      skillMarket.mockRejectedValueOnce(new Error('Bearer secret-skill-market-credential'));
+      const res = await handle(controller, request('/api/remote/skill-market/list', { cookies: paired.cookies }));
+
+      expect([res.statusCode, JSON.parse(res.body).code]).toEqual([502, 'REMOTE_SKILL_MARKET_UNAVAILABLE']);
+      expect(JSON.stringify([res.body, vi.mocked(console.warn).mock.calls])).not.toContain(
+        'secret-skill-market-credential'
+      );
+    });
+
+    it('reports unavailable desktop hosting without exposing marketplace capabilities', async () => {
+      await controller.stop();
+      controller = new RemoteAuthController({ localOrigins: [ORIGIN], getIdentity, createBackendSession });
+      const paired = await pair(controller);
+      const res = await handle(
+        controller,
+        request('/api/remote/skill-market/capabilities', { cookies: paired.cookies })
+      );
+
+      expect([res.statusCode, JSON.parse(res.body).code]).toEqual([503, 'REMOTE_SKILL_MARKET_UNAVAILABLE']);
+      expect(skillMarket).not.toHaveBeenCalled();
+    });
+  });
 
   describe('trusted HTTPS tunnel ingress', () => {
     beforeEach(() => controller.setPublicIngress(PUBLIC_INGRESS));

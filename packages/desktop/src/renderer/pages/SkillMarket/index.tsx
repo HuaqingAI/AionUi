@@ -15,7 +15,6 @@ import AionSelect from '@/renderer/components/base/AionSelect';
 import useDebounce from '@/renderer/hooks/ui/useDebounce';
 import SettingsPageHeader from '@/renderer/pages/settings/components/SettingsPageHeader';
 import { formatDateTime, formatNumber } from '@/renderer/services/i18n/format';
-import { isElectronDesktop } from '@/renderer/utils/platform';
 import { Button, Empty, Spin } from '@arco-design/web-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -37,7 +36,6 @@ export default function SkillMarketPage(): React.ReactElement {
   const navigate = useNavigate();
   const location = useLocation();
   const [params, setParams] = useSearchParams();
-  const desktop = isElectronDesktop();
   const pageRef = useRef<HTMLDivElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef<HTMLDivElement>(null);
@@ -62,12 +60,11 @@ export default function SkillMarketPage(): React.ReactElement {
     data: capabilities,
     error: capabilityError,
     mutate: mutateCapabilities,
-  } = useSWR(
-    desktop ? 'skill-market.capabilities' : null,
-    () => ipcBridge.skillMarket.capabilities.invoke().then(unwrapMarketResult),
-    { shouldRetryOnError: false, revalidateOnFocus: false }
-  );
-  const supported = desktop && capabilities?.supported;
+  } = useSWR('skill-market.capabilities', () => ipcBridge.skillMarket.capabilities.invoke().then(unwrapMarketResult), {
+    shouldRetryOnError: false,
+    revalidateOnFocus: false,
+  });
+  const supported = capabilities?.supported === true;
   const { data: categories = [] } = useSWR(
     supported ? 'skill-market.categories' : null,
     () => ipcBridge.skillMarket.categories.invoke().then(unwrapMarketResult),
@@ -186,7 +183,7 @@ export default function SkillMarketPage(): React.ReactElement {
     ])
   );
 
-  if (!desktop || capabilities?.supported === false) return <MarketUnsupported />;
+  if (capabilities?.supported === false) return <MarketUnsupported />;
 
   return (
     <div ref={pageRef} className={`${styles.page} ${styles.marketPage}`} data-testid='skill-market-page'>

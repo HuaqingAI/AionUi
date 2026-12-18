@@ -1646,7 +1646,7 @@
     "noResults": "Aucune compétence ne correspond à votre recherche",
     "clearFilters": "Effacer les filtres",
     "loadFailed": "Impossible de charger les compétences",
-    "unsupported": "Ouvrez l’application de bureau pour parcourir et installer des compétences.",
+    "unsupported": "Cet environnement ne prend pas en charge le catalogue de compétences.",
     "back": "Retour au catalogue",
     "detailTitle": "Détails de la compétence",
     "readme": "Instructions de la compétence",
@@ -1692,7 +1692,7 @@
       "registration_pending": "Vérification nécessaire"
     },
     "errors": {
-      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "Cette fonction est disponible dans l’application de bureau.",
+      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "Cet environnement ne prend pas en charge le catalogue de compétences.",
       "SKILL_MARKET_INVALID_REQUEST": "La requête est invalide. Actualisez la page et réessayez.",
       "SKILL_MARKET_NETWORK_ERROR": "Impossible de joindre SkillHub. Vérifiez votre connexion et réessayez.",
       "SKILL_MARKET_TIMEOUT": "Le délai de la requête est dépassé. Réessayez.",

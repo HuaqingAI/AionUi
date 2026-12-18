@@ -1646,7 +1646,7 @@
     "noResults": "Aramanızla eşleşen beceri yok",
     "clearFilters": "Filtreleri temizle",
     "loadFailed": "Beceriler yüklenemedi",
-    "unsupported": "Becerilere göz atmak ve yüklemek için masaüstü uygulamasını açın.",
+    "unsupported": "Bu ortam Beceri Pazarı'nı desteklemiyor.",
     "back": "Pazara dön",
     "detailTitle": "Beceri ayrıntıları",
     "readme": "Beceri talimatları",
@@ -1692,7 +1692,7 @@
       "registration_pending": "Doğrulama gerekiyor"
     },
     "errors": {
-      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "Bu özellik masaüstü uygulamasında kullanılabilir.",
+      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "Bu ortam Beceri Pazarı'nı desteklemiyor.",
       "SKILL_MARKET_INVALID_REQUEST": "İstek geçersiz. Sayfayı yenileyip tekrar deneyin.",
       "SKILL_MARKET_NETWORK_ERROR": "SkillHub'a ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.",
       "SKILL_MARKET_TIMEOUT": "İstek zaman aşımına uğradı. Lütfen tekrar deneyin.",

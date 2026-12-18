@@ -1646,7 +1646,7 @@
     "noResults": "مهارتی مطابق جست‌وجوی شما پیدا نشد",
     "clearFilters": "پاک‌کردن فیلترها",
     "loadFailed": "بارگیری مهارت‌ها ممکن نشد",
-    "unsupported": "برای مرور و نصب مهارت‌ها، برنامهٔ دسکتاپ را باز کنید.",
+    "unsupported": "این محیط از بازار مهارت‌ها پشتیبانی نمی‌کند.",
     "back": "بازگشت به بازار",
     "detailTitle": "جزئیات مهارت",
     "readme": "راهنمای مهارت",
@@ -1692,7 +1692,7 @@
       "registration_pending": "نیازمند بررسی"
     },
     "errors": {
-      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "این قابلیت در برنامهٔ دسکتاپ در دسترس است.",
+      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "این محیط از بازار مهارت‌ها پشتیبانی نمی‌کند.",
       "SKILL_MARKET_INVALID_REQUEST": "درخواست نامعتبر است. صفحه را تازه‌سازی کنید و دوباره تلاش کنید.",
       "SKILL_MARKET_NETWORK_ERROR": "اتصال به SkillHub ممکن نشد. اتصال خود را بررسی کنید و دوباره تلاش کنید.",
       "SKILL_MARKET_TIMEOUT": "مهلت درخواست تمام شد. دوباره تلاش کنید.",

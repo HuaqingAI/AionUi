@@ -339,7 +339,7 @@ export function initApplicationBridge(): void {
     },
   });
   setMainProcessHttpFetch((url, init) => coreIdentityService.fetch(url, init));
-  initSkillMarketBridge({
+  const skillMarketBridge = initSkillMarketBridge({
     dataDir: path.join(getSystemDir().cacheDir, 'skill-market'),
     captureContext: () => coreIdentityService.captureRequestContext(),
   });
@@ -396,6 +396,8 @@ export function initApplicationBridge(): void {
           return hthQuotaService.getCheckinStatus();
         case 'assistant-updates':
           return hthConfigSyncService.checkAgentUpdates();
+        case 'skill-display-metadata':
+          return skillMarketBridge.localMetadata();
         case 'filesystem-roots': {
           if (process.platform !== 'win32') return { platform: process.platform, paths: ['/'] };
           const paths = Array.from({ length: 26 }, (_, index) => `${String.fromCharCode(65 + index)}:\\`);
@@ -414,7 +416,8 @@ export function initApplicationBridge(): void {
     (identity) => {
       if (!identity.email) throw new Error('The paired account has no email identity');
       return hthQuotaService.checkin(identity.email);
-    }
+    },
+    skillMarketBridge.remoteRequest
   );
   let repairLegacyAssistantAvatars = (): void => undefined;
   let hthAuthService: HTHAuthService;

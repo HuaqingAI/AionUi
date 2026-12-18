@@ -8,4 +8,5 @@ export {
   type PersistedRemoteSession,
   type RemoteDesktopOperation,
   type RemoteIdentity,
+  type RemoteSkillMarketOperation,
 } from './RemoteAuthController.js';

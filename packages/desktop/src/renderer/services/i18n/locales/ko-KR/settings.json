@@ -1648,7 +1648,7 @@
     "noResults": "검색 조건에 맞는 스킬이 없습니다",
     "clearFilters": "필터 초기화",
     "loadFailed": "스킬을 불러올 수 없습니다",
-    "unsupported": "스킬을 탐색하고 설치하려면 데스크톱 앱을 열어 주세요.",
+    "unsupported": "현재 환경에서는 스킬 마켓을 지원하지 않습니다.",
     "back": "마켓으로 돌아가기",
     "detailTitle": "스킬 상세 정보",
     "readme": "스킬 사용 설명",
@@ -1694,7 +1694,7 @@
       "registration_pending": "확인 필요"
     },
     "errors": {
-      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "이 기능은 데스크톱 앱에서 사용할 수 있습니다.",
+      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "현재 환경에서는 스킬 마켓을 지원하지 않습니다.",
       "SKILL_MARKET_INVALID_REQUEST": "잘못된 요청입니다. 페이지를 새로 고친 후 다시 시도하세요.",
       "SKILL_MARKET_NETWORK_ERROR": "SkillHub에 연결할 수 없습니다. 네트워크를 확인한 후 다시 시도하세요.",
       "SKILL_MARKET_TIMEOUT": "요청 시간이 초과되었습니다. 다시 시도하세요.",

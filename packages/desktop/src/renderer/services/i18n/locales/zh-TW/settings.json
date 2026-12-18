@@ -1648,7 +1648,7 @@
     "noResults": "沒有符合搜尋條件的技能",
     "clearFilters": "清除篩選",
     "loadFailed": "無法載入技能",
-    "unsupported": "請在桌面版開啟技能廣場，瀏覽並安裝技能。",
+    "unsupported": "目前環境暫不支援技能廣場。",
     "back": "返回技能廣場",
     "detailTitle": "技能詳細資訊",
     "readme": "技能說明",
@@ -1694,7 +1694,7 @@
       "registration_pending": "待確認"
     },
     "errors": {
-      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "此功能僅在桌面版提供。",
+      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "目前環境暫不支援技能廣場。",
       "SKILL_MARKET_INVALID_REQUEST": "請求無效，請重新整理頁面後再試。",
       "SKILL_MARKET_NETWORK_ERROR": "無法連線至 SkillHub，請檢查網路後再試。",
       "SKILL_MARKET_TIMEOUT": "請求逾時，請再試一次。",

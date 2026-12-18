@@ -1646,7 +1646,7 @@
     "noResults": "No skills match your search",
     "clearFilters": "Clear filters",
     "loadFailed": "Could not load skills",
-    "unsupported": "Open the desktop app to browse and install skills.",
+    "unsupported": "This environment does not support Skills Marketplace.",
     "back": "Back to marketplace",
     "detailTitle": "Skill details",
     "readme": "Skill instructions",
@@ -1692,7 +1692,7 @@
       "registration_pending": "Needs verification"
     },
     "errors": {
-      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "This feature is available in the desktop app.",
+      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "This environment does not support Skills Marketplace.",
       "SKILL_MARKET_INVALID_REQUEST": "The request is invalid. Refresh the page and try again.",
       "SKILL_MARKET_NETWORK_ERROR": "Could not reach SkillHub. Check your connection and try again.",
       "SKILL_MARKET_TIMEOUT": "The request timed out. Please try again.",

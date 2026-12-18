@@ -28,15 +28,37 @@ export type RemoteDesktopOperation =
   | 'quota-summary'
   | 'checkin-status'
   | 'assistant-updates'
+  | 'skill-display-metadata'
   | 'filesystem-roots';
 
 export type RemoteAssistantSyncRequest = { syncId: string; background?: boolean };
+
+export type RemoteSkillMarketOperation =
+  | 'capabilities'
+  | 'categories'
+  | 'list'
+  | 'detail'
+  | 'files'
+  | 'file'
+  | 'versions'
+  | 'evaluation'
+  | 'status'
+  | 'active'
+  | 'install'
+  | 'recover'
+  | 'import-local'
+  | 'delete-local';
 
 export type RemoteAuthControllerOptions = {
   localOrigins?: readonly string[];
   getIdentity: () => Promise<RemoteIdentity | null>;
   createBackendSession: (identity: RemoteIdentity) => Promise<RemoteBackendSession>;
   getDesktopInfo?: (operation: RemoteDesktopOperation, query: URLSearchParams) => Promise<unknown>;
+  skillMarket?: (
+    operation: RemoteSkillMarketOperation,
+    params: Record<string, unknown> | undefined,
+    context: { identity: RemoteIdentity; assertActive: () => Promise<void> }
+  ) => Promise<unknown>;
   checkin?: (identity: RemoteIdentity) => Promise<unknown>;
   syncAssistants?: (
     request: RemoteAssistantSyncRequest,
@@ -77,6 +99,22 @@ const MAX_PAIRING_FAILURES = 5;
 const PAIRING_RATE_WINDOW_MS = 60 * 1000;
 const MAX_REMOTE_BODY_BYTES = 1024;
 const MAX_DESKTOP_QUERY_BYTES = 8192;
+const SKILL_MARKET_METHODS: Record<RemoteSkillMarketOperation, 'GET' | 'POST'> = {
+  capabilities: 'GET',
+  categories: 'GET',
+  list: 'GET',
+  detail: 'GET',
+  files: 'GET',
+  file: 'GET',
+  versions: 'GET',
+  evaluation: 'GET',
+  status: 'GET',
+  active: 'GET',
+  install: 'POST',
+  recover: 'POST',
+  'import-local': 'POST',
+  'delete-local': 'POST',
+};
 const DESKTOP_OPERATIONS = new Set<RemoteDesktopOperation>([
   'account',
   'browser-mcp',
@@ -87,6 +125,7 @@ const DESKTOP_OPERATIONS = new Set<RemoteDesktopOperation>([
   'quota-summary',
   'checkin-status',
   'assistant-updates',
+  'skill-display-metadata',
   'filesystem-roots',
 ]);
 
@@ -437,6 +476,10 @@ export class RemoteAuthController {
       await this.checkin(req, res);
       return true;
     }
+    if (path.startsWith('/api/remote/skill-market/')) {
+      await this.dispatchSkillMarket(req, res, path);
+      return true;
+    }
     if (path === '/api/remote' || path.startsWith('/api/remote/')) {
       await this.readDesktopInfo(req, res, path);
       return true;
@@ -633,6 +676,102 @@ export class RemoteAuthController {
       await this.sessionOperation;
     } catch (error) {
       if (this.storeFailed && !(error instanceof RemoteSessionInactiveError)) throw error;
+    }
+  }
+
+  private async dispatchSkillMarket(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+    if (this.stopped) {
+      this.respond(res, 503, { success: false, code: 'REMOTE_WEBUI_STOPPED' });
+      return;
+    }
+    const operation = path.slice('/api/remote/skill-market/'.length) as RemoteSkillMarketOperation;
+    if (!Object.hasOwn(SKILL_MARKET_METHODS, operation)) {
+      this.respond(res, 404, { success: false, code: 'REMOTE_OPERATION_NOT_FOUND' });
+      return;
+    }
+    const method = SKILL_MARKET_METHODS[operation];
+    if (req.method !== method) {
+      res.setHeader('Allow', method);
+      this.respond(res, 405, { success: false, code: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    const identity = await this.refreshIdentity();
+    const session = this.findSession(req, identity);
+    if (!session) {
+      this.respond(res, 401, { success: false, code: 'REMOTE_AUTH_REQUIRED' });
+      return;
+    }
+    if (method === 'POST' && (!this.hasSameOrigin(req) || !this.hasSessionCsrf(req, session))) {
+      this.respond(res, 403, { success: false, code: 'CSRF_INVALID' });
+      return;
+    }
+    if (method === 'POST' && req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+      this.respond(res, 415, { success: false, code: 'JSON_REQUIRED' });
+      return;
+    }
+    const version = this.identityVersion;
+    const assertActive = async (): Promise<void> => {
+      const currentIdentity = await this.refreshIdentity();
+      if (
+        this.stopped ||
+        this.storeFailed ||
+        this.revoking ||
+        this.identityVersion !== version ||
+        this.sessionsById.get(session.id) !== session ||
+        this.findSession(req, currentIdentity) !== session
+      ) {
+        throw new RemoteSessionInactiveError('Remote skill market session is no longer active');
+      }
+    };
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    if (Buffer.byteLength(url.search.slice(1), 'utf8') > MAX_DESKTOP_QUERY_BYTES) {
+      this.respond(res, 414, { success: false, code: 'REMOTE_QUERY_TOO_LARGE' });
+      return;
+    }
+    if (
+      [...url.searchParams.keys()].some((key) => method === 'POST' || key !== 'params') ||
+      url.searchParams.getAll('params').length > 1
+    ) {
+      this.respond(res, 400, { success: false, code: 'INVALID_REQUEST' });
+      return;
+    }
+    let params: Record<string, unknown> | undefined;
+    try {
+      const encoded = url.searchParams.get('params');
+      let input: unknown;
+      if (method === 'POST') input = await this.readJsonBody(req);
+      else if (encoded !== null) input = JSON.parse(encoded) as unknown;
+      if (input === undefined && method === 'GET') params = undefined;
+      else if (input && typeof input === 'object' && !Array.isArray(input)) params = input as Record<string, unknown>;
+      else throw new RemoteRequestBodyError(400);
+    } catch (error) {
+      this.respond(res, error instanceof RemoteRequestBodyError ? error.status : 400, {
+        success: false,
+        code: 'INVALID_REQUEST',
+      });
+      return;
+    }
+    if (!this.options.skillMarket) {
+      this.respond(res, 503, { success: false, code: 'REMOTE_SKILL_MARKET_UNAVAILABLE' });
+      return;
+    }
+    try {
+      await assertActive();
+      const data = await this.options.skillMarket(operation, params, {
+        identity: { ...session.identity },
+        assertActive,
+      });
+      await assertActive();
+      this.respond(res, 200, { success: true, data });
+    } catch {
+      try {
+        await assertActive();
+      } catch {
+        this.respond(res, 401, { success: false, code: 'REMOTE_AUTH_REQUIRED' });
+        return;
+      }
+      console.warn('[RemoteWebUI] skill market request failed', { operation });
+      this.respond(res, 502, { success: false, code: 'REMOTE_SKILL_MARKET_UNAVAILABLE' });
     }
   }
 

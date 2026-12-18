@@ -1122,47 +1122,86 @@ export const dialog = {
   },
 };
 
-function skillMarketProvider<Data, Params = void>(key: string, browserFallback?: Data) {
-  const native = bridge.buildProvider<SkillMarketResult<Data>, Params>(key);
+function desktopSkillProvider<Data, Params = void>(key: string, operation: string, method: 'GET' | 'POST' = 'GET') {
+  const native = bridge.buildProvider<Data, Params>(key);
   return {
     ...native,
     invoke: ((params?: Params) => {
-      if (typeof window !== 'undefined' && !isElectronRenderer()) {
-        return Promise.resolve<SkillMarketResult<Data>>(
-          browserFallback !== undefined
-            ? { success: true, data: browserFallback }
-            : { success: false, error: { code: 'SKILL_MARKET_UNSUPPORTED_ENVIRONMENT', retryable: false } }
-        );
+      if (typeof window === 'undefined' || isElectronRenderer()) {
+        return (native.invoke as (params?: Params) => Promise<Data>)(params);
       }
-      return (native.invoke as (params?: Params) => Promise<SkillMarketResult<Data>>)(params);
+      const path = `/api/remote/skill-market/${operation}`;
+      if (method === 'POST') return httpRequest<Data>('POST', path, params);
+      const query = params === undefined ? '' : `?params=${encodeURIComponent(JSON.stringify(params))}`;
+      return httpRequest<Data>('GET', `${path}${query}`);
     }) as typeof native.invoke,
   };
 }
 
-/** SkillHub is hosted by the desktop main process, not by AionCore. */
+/** Electron and paired browsers share the desktop's marketplace service and installation queue. */
 export const skillMarket = {
-  capabilities: skillMarketProvider<SkillMarketCapabilities>('skill-market.capabilities', {
-    supported: false,
-    installSupported: false,
-  }),
-  categories: skillMarketProvider<SkillMarketCategory[]>('skill-market.categories'),
-  list: skillMarketProvider<SkillMarketPage, SkillMarketQuery>('skill-market.list'),
-  detail: skillMarketProvider<SkillMarketDetail, SkillMarketDetailRequest>('skill-market.detail'),
-  files: skillMarketProvider<SkillMarketFile[], SkillMarketFilesRequest>('skill-market.files'),
-  file: skillMarketProvider<SkillMarketFileContent, SkillMarketFileRequest>('skill-market.file'),
-  versions: skillMarketProvider<SkillMarketVersion[], SkillMarketRef>('skill-market.versions'),
-  evaluation: skillMarketProvider<SkillMarketEvaluation | null, SkillMarketRef>('skill-market.evaluation'),
-  install: skillMarketProvider<SkillMarketOperation, SkillMarketInstallRequest>('skill-market.install'),
-  status: skillMarketProvider<SkillMarketOperation, SkillMarketOperationRequest>('skill-market.install-status'),
-  active: skillMarketProvider<SkillMarketOperation[]>('skill-market.active-installations'),
-  recover: skillMarketProvider<SkillMarketOperation, SkillMarketOperationRequest>('skill-market.recover-registration'),
-  localMetadata: skillMarketProvider<Record<string, SkillDisplayMetadata>>('skill-market.local-metadata'),
+  capabilities: desktopSkillProvider<SkillMarketResult<SkillMarketCapabilities>>(
+    'skill-market.capabilities',
+    'capabilities'
+  ),
+  categories: desktopSkillProvider<SkillMarketResult<SkillMarketCategory[]>>('skill-market.categories', 'categories'),
+  list: desktopSkillProvider<SkillMarketResult<SkillMarketPage>, SkillMarketQuery>('skill-market.list', 'list'),
+  detail: desktopSkillProvider<SkillMarketResult<SkillMarketDetail>, SkillMarketDetailRequest>(
+    'skill-market.detail',
+    'detail'
+  ),
+  files: desktopSkillProvider<SkillMarketResult<SkillMarketFile[]>, SkillMarketFilesRequest>(
+    'skill-market.files',
+    'files'
+  ),
+  file: desktopSkillProvider<SkillMarketResult<SkillMarketFileContent>, SkillMarketFileRequest>(
+    'skill-market.file',
+    'file'
+  ),
+  versions: desktopSkillProvider<SkillMarketResult<SkillMarketVersion[]>, SkillMarketRef>(
+    'skill-market.versions',
+    'versions'
+  ),
+  evaluation: desktopSkillProvider<SkillMarketResult<SkillMarketEvaluation | null>, SkillMarketRef>(
+    'skill-market.evaluation',
+    'evaluation'
+  ),
+  install: desktopSkillProvider<SkillMarketResult<SkillMarketOperation>, SkillMarketInstallRequest>(
+    'skill-market.install',
+    'install',
+    'POST'
+  ),
+  status: desktopSkillProvider<SkillMarketResult<SkillMarketOperation>, SkillMarketOperationRequest>(
+    'skill-market.install-status',
+    'status'
+  ),
+  active: desktopSkillProvider<SkillMarketResult<SkillMarketOperation[]>>(
+    'skill-market.active-installations',
+    'active'
+  ),
+  recover: desktopSkillProvider<SkillMarketResult<SkillMarketOperation>, SkillMarketOperationRequest>(
+    'skill-market.recover-registration',
+    'recover',
+    'POST'
+  ),
+  localMetadata: desktopReadableProvider<SkillMarketResult<Record<string, SkillDisplayMetadata>>>(
+    'skill-market.local-metadata',
+    '/api/remote/skill-display-metadata'
+  ),
 };
 
 /** Coordinate desktop imports/deletes with market installs while retaining the WebUI HTTP API. */
 export const skillMutations = {
-  import: bridge.buildProvider<SkillMutationResult<SkillImportResult>, { skill_path: string }>('skills.mutate.import'),
-  delete: bridge.buildProvider<SkillMutationResult<void>, { skill_name: string }>('skills.mutate.delete'),
+  import: desktopSkillProvider<SkillMutationResult<SkillImportResult>, { skill_path: string }>(
+    'skills.mutate.import',
+    'import-local',
+    'POST'
+  ),
+  delete: desktopSkillProvider<SkillMutationResult<void>, { skill_name: string }>(
+    'skills.mutate.delete',
+    'delete-local',
+    'POST'
+  ),
 };
 
 async function unwrapSkillMutation<T>(result: SkillMutationResult<T>, method: string, path: string): Promise<T> {
@@ -1179,16 +1218,37 @@ const importSkillHttp = httpPost<SkillImportResult, { skill_path: string }>('/ap
 const importSkillProvider = {
   ...importSkillHttp,
   invoke: async (params: { skill_path: string }): Promise<SkillImportResult> => {
-    if (!isElectronRenderer()) return importSkillHttp.invoke(params);
-    return unwrapSkillMutation(await skillMutations.import.invoke(params), 'POST', '/api/skills/import');
+    try {
+      return await unwrapSkillMutation(await skillMutations.import.invoke(params), 'POST', '/api/skills/import');
+    } catch (error) {
+      if (
+        isElectronRenderer() ||
+        !isBackendHttpError(error) ||
+        error.status !== 404 ||
+        (error.code && error.code !== 'REMOTE_OPERATION_NOT_FOUND')
+      )
+        throw error;
+      // Older or standalone Web hosts retain their existing Core import endpoint.
+      return importSkillHttp.invoke(params);
+    }
   },
 };
 const deleteSkillHttp = httpDelete<void, { skill_name: string }>((p) => `/api/skills/${p.skill_name}`);
 const deleteSkillProvider = {
   ...deleteSkillHttp,
   invoke: async (params: { skill_name: string }): Promise<void> => {
-    if (!isElectronRenderer()) return deleteSkillHttp.invoke(params);
-    return unwrapSkillMutation(await skillMutations.delete.invoke(params), 'DELETE', '/api/skills');
+    try {
+      return await unwrapSkillMutation(await skillMutations.delete.invoke(params), 'DELETE', '/api/skills');
+    } catch (error) {
+      if (
+        isElectronRenderer() ||
+        !isBackendHttpError(error) ||
+        error.status !== 404 ||
+        (error.code && error.code !== 'REMOTE_OPERATION_NOT_FOUND')
+      )
+        throw error;
+      return deleteSkillHttp.invoke(params);
+    }
   },
 };
 
@@ -1197,7 +1257,6 @@ const listAvailableSkillsProvider = {
   ...listAvailableSkillsHttp,
   invoke: async (): Promise<LocalSkillInfo[]> => {
     const skills = await listAvailableSkillsHttp.invoke();
-    if (!isElectronRenderer()) return skills;
     try {
       const result = await skillMarket.localMetadata.invoke();
       if (!result.success) return skills;

@@ -1646,7 +1646,7 @@
     "noResults": "Ninguna habilidad coincide con la búsqueda",
     "clearFilters": "Borrar filtros",
     "loadFailed": "No se pudieron cargar las habilidades",
-    "unsupported": "Abre la aplicación de escritorio para explorar e instalar habilidades.",
+    "unsupported": "Este entorno no admite el catálogo de habilidades.",
     "back": "Volver al catálogo",
     "detailTitle": "Detalles de la habilidad",
     "readme": "Instrucciones de la habilidad",
@@ -1692,7 +1692,7 @@
       "registration_pending": "Verificación necesaria"
     },
     "errors": {
-      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "Esta función está disponible en la aplicación de escritorio.",
+      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "Este entorno no admite el catálogo de habilidades.",
       "SKILL_MARKET_INVALID_REQUEST": "La solicitud no es válida. Actualiza la página e inténtalo de nuevo.",
       "SKILL_MARKET_NETWORK_ERROR": "No se pudo conectar con SkillHub. Comprueba la conexión e inténtalo de nuevo.",
       "SKILL_MARKET_TIMEOUT": "La solicitud agotó el tiempo de espera. Inténtalo de nuevo.",

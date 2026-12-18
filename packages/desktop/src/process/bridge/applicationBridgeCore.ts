@@ -11,42 +11,85 @@
  */
 import os from 'os';
 import path from 'path';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { RemoteAuthControllerOptions } from '@aionui/web-host';
 import { ipcBridge } from '@/common';
 import { createSkillFileService } from '@process/services/skills';
 import { getSystemDir, ProcessEnv } from '@process/utils/initStorage';
 import { copyDirectoryRecursively, getConfigPath, getDataPath, resolveCliSafePath } from '@process/utils';
 import { BackendHttpError, isBackendHttpError } from '@/common/adapter/httpBridge';
-import type { SkillImportResult, SkillMarketResult, SkillMutationResult } from '@/common/types/agent/skillMarket';
+import type {
+  SkillDisplayMetadata,
+  SkillImportResult,
+  SkillMarketDetailRequest,
+  SkillMarketFileRequest,
+  SkillMarketFilesRequest,
+  SkillMarketInstallRequest,
+  SkillMarketOperationRequest,
+  SkillMarketQuery,
+  SkillMarketRef,
+  SkillMarketResult,
+  SkillMutationResult,
+} from '@/common/types/agent/skillMarket';
 import type { CoreRequestContext } from '@process/services/hth/coreIdentityService';
 import { createSkillMarketService, SkillMarketError, toSkillMarketError } from '@process/services/skills/market';
+
+type RemoteSkillMarketHandler = NonNullable<RemoteAuthControllerOptions['skillMarket']>;
+
+const REMOTE_SKILL_MARKET_FIELDS: Record<Parameters<RemoteSkillMarketHandler>[0], readonly string[]> = {
+  capabilities: [],
+  categories: [],
+  list: ['page', 'pageSize', 'keyword', 'category', 'sort'],
+  detail: ['namespace', 'slug', 'language'],
+  files: ['namespace', 'slug', 'version'],
+  file: ['namespace', 'slug', 'version', 'path'],
+  versions: ['namespace', 'slug'],
+  evaluation: ['namespace', 'slug'],
+  install: ['namespace', 'slug', 'expectedVersion', 'requestId'],
+  status: ['operationId'],
+  active: [],
+  recover: ['operationId'],
+  'import-local': ['skill_path'],
+  'delete-local': ['skill_name'],
+};
 
 /** Register desktop marketplace providers against the existing, account-bound Core transport. */
 export function initSkillMarketBridge(options: {
   dataDir: string;
   captureContext: () => Promise<CoreRequestContext>;
-}): void {
+}): {
+  localMetadata: () => Promise<SkillMarketResult<Record<string, SkillDisplayMetadata>>>;
+  remoteRequest: RemoteSkillMarketHandler;
+} {
+  const remoteRequests = new AsyncLocalStorage<Parameters<RemoteSkillMarketHandler>[2]>();
   const service = createSkillMarketService({
     dataDir: options.dataDir,
     captureContext: async () => {
+      const remote = remoteRequests.getStore();
+      await remote?.assertActive();
       let bound: CoreRequestContext;
       try {
         bound = await options.captureContext();
       } catch {
         throw new SkillMarketError('SKILL_MARKET_BACKEND_UNAVAILABLE', undefined, true);
       }
-      const assertCurrent = () => {
+      const assertCurrent = async () => {
         try {
+          bound.assertCurrent();
+          if (remote && bound.scope !== remote.identity.id) throw new Error('Remote account changed');
+          await remote?.assertActive();
           bound.assertCurrent();
         } catch {
           throw new SkillMarketError('SKILL_MARKET_IDENTITY_CHANGED');
         }
       };
+      await assertCurrent();
       return {
         scope: bound.scope,
         generation: bound.generation,
         assertCurrent,
         request: async <T>(method: 'GET' | 'POST' | 'DELETE', apiPath: string, body?: unknown): Promise<T> => {
-          assertCurrent();
+          await assertCurrent();
           let response: Response;
           try {
             response = await bound.fetch(apiPath, {
@@ -56,13 +99,14 @@ export function initSkillMarketBridge(options: {
               signal: AbortSignal.timeout(60_000),
             });
           } catch {
-            assertCurrent();
+            await assertCurrent();
             throw new SkillMarketError('SKILL_MARKET_BACKEND_UNAVAILABLE', undefined, true);
           }
-          assertCurrent();
+          await assertCurrent();
           const raw: unknown = response.headers.get('content-type')?.includes('application/json')
             ? await response.json()
             : undefined;
+          await assertCurrent();
           if (!response.ok || (raw && typeof raw === 'object' && 'success' in raw && raw.success === false)) {
             throw new BackendHttpError({ method, path: apiPath, status: response.status, body: raw });
           }
@@ -92,23 +136,35 @@ export function initSkillMarketBridge(options: {
       };
     }
   };
-  ipcBridge.skillMarket.capabilities.provider(() => ({
-    success: true,
-    data: { supported: true, installSupported: true },
-  }));
-  ipcBridge.skillMarket.categories.provider(() => respond(() => service.categories()));
-  ipcBridge.skillMarket.list.provider((request) => respond(() => service.list(request)));
-  ipcBridge.skillMarket.detail.provider((request) => respond(() => service.detail(request)));
-  ipcBridge.skillMarket.files.provider((request) => respond(() => service.files(request)));
-  ipcBridge.skillMarket.file.provider((request) => respond(() => service.file(request)));
-  ipcBridge.skillMarket.versions.provider((request) => respond(() => service.versions(request)));
-  ipcBridge.skillMarket.evaluation.provider((request) => respond(() => service.evaluation(request)));
-  ipcBridge.skillMarket.install.provider((request) => respond(() => service.install(request)));
-  ipcBridge.skillMarket.status.provider((request) => respond(() => service.status(request)));
-  ipcBridge.skillMarket.active.provider(() => respond(() => service.active()));
-  ipcBridge.skillMarket.recover.provider((request) => respond(() => service.recover(request)));
-  ipcBridge.skillMarket.localMetadata.provider(() => respond(() => service.localMetadata()));
-  ipcBridge.skillMutations.import.provider((request) =>
+  const handlers = {
+    capabilities: () => ({ success: true as const, data: { supported: true, installSupported: true } }),
+    categories: () => respond(() => service.categories()),
+    list: (request: SkillMarketQuery) => respond(() => service.list(request)),
+    detail: (request: SkillMarketDetailRequest) => respond(() => service.detail(request)),
+    files: (request: SkillMarketFilesRequest) => respond(() => service.files(request)),
+    file: (request: SkillMarketFileRequest) => respond(() => service.file(request)),
+    versions: (request: SkillMarketRef) => respond(() => service.versions(request)),
+    evaluation: (request: SkillMarketRef) => respond(() => service.evaluation(request)),
+    install: (request: SkillMarketInstallRequest) => respond(() => service.install(request)),
+    status: (request: SkillMarketOperationRequest) => respond(() => service.status(request)),
+    active: () => respond(() => service.active()),
+    recover: (request: SkillMarketOperationRequest) => respond(() => service.recover(request)),
+    localMetadata: () => respond(() => service.localMetadata()),
+  };
+  ipcBridge.skillMarket.capabilities.provider(handlers.capabilities);
+  ipcBridge.skillMarket.categories.provider(handlers.categories);
+  ipcBridge.skillMarket.list.provider(handlers.list);
+  ipcBridge.skillMarket.detail.provider(handlers.detail);
+  ipcBridge.skillMarket.files.provider(handlers.files);
+  ipcBridge.skillMarket.file.provider(handlers.file);
+  ipcBridge.skillMarket.versions.provider(handlers.versions);
+  ipcBridge.skillMarket.evaluation.provider(handlers.evaluation);
+  ipcBridge.skillMarket.install.provider(handlers.install);
+  ipcBridge.skillMarket.status.provider(handlers.status);
+  ipcBridge.skillMarket.active.provider(handlers.active);
+  ipcBridge.skillMarket.recover.provider(handlers.recover);
+  ipcBridge.skillMarket.localMetadata.provider(handlers.localMetadata);
+  const importLocal = (request: { skill_path: string }) =>
     mutate(() =>
       service.withSkillMutation(async (context) => {
         if (!request || typeof request.skill_path !== 'string' || !path.isAbsolute(request.skill_path)) {
@@ -120,9 +176,9 @@ export function initSkillMarketBridge(options: {
         }
         return result;
       })
-    )
-  );
-  ipcBridge.skillMutations.delete.provider((request) =>
+    );
+  ipcBridge.skillMutations.import.provider(importLocal);
+  const deleteLocal = (request: { skill_name: string }) =>
     mutate(() =>
       service.withSkillMutation(async (context) => {
         if (
@@ -137,8 +193,51 @@ export function initSkillMarketBridge(options: {
         await context.request('DELETE', `/api/skills/${encodeURIComponent(request.skill_name)}`);
         await service.invalidateLocalSkill(request.skill_name, context);
       })
-    )
-  );
+    );
+  ipcBridge.skillMutations.delete.provider(deleteLocal);
+
+  const remoteRequest: RemoteSkillMarketHandler = (operation, params, context) =>
+    remoteRequests.run(context, async () => {
+      await context.assertActive();
+      if (params && Object.keys(params).some((key) => !REMOTE_SKILL_MARKET_FIELDS[operation].includes(key))) {
+        return {
+          success: false,
+          error: { code: 'SKILL_MARKET_INVALID_REQUEST', retryable: false, status: 400 },
+        };
+      }
+      // Marketplace service methods validate untrusted request fields before using them.
+      switch (operation) {
+        case 'capabilities':
+          return handlers.capabilities();
+        case 'categories':
+          return handlers.categories();
+        case 'list':
+          return handlers.list(params as SkillMarketQuery);
+        case 'detail':
+          return handlers.detail(params as SkillMarketDetailRequest);
+        case 'files':
+          return handlers.files(params as SkillMarketFilesRequest);
+        case 'file':
+          return handlers.file(params as SkillMarketFileRequest);
+        case 'versions':
+          return handlers.versions(params as SkillMarketRef);
+        case 'evaluation':
+          return handlers.evaluation(params as SkillMarketRef);
+        case 'install':
+          return handlers.install(params as SkillMarketInstallRequest);
+        case 'status':
+          return handlers.status(params as SkillMarketOperationRequest);
+        case 'active':
+          return handlers.active();
+        case 'recover':
+          return handlers.recover(params as SkillMarketOperationRequest);
+        case 'import-local':
+          return importLocal(params as { skill_path: string });
+        case 'delete-local':
+          return deleteLocal(params as { skill_name: string });
+      }
+    });
+  return { localMetadata: handlers.localMetadata, remoteRequest };
 }
 
 export function initApplicationBridgeCore(): void {

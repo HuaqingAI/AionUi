@@ -30,7 +30,6 @@ const mocks = vi.hoisted(() => ({
   file: vi.fn(),
   versions: vi.fn(),
   evaluation: vi.fn(),
-  desktop: true,
 }));
 
 vi.mock('@/common', () => ({
@@ -53,7 +52,6 @@ vi.mock('@/common', () => ({
     ),
   },
 }));
-vi.mock('@/renderer/utils/platform', () => ({ isElectronDesktop: () => mocks.desktop }));
 vi.mock('@/renderer/hooks/context/ThemeContext', () => ({ useThemeContext: () => ({ fontScale: 1 }) }));
 vi.mock('@/renderer/components/Markdown', () => ({
   default: ({ children, remoteOnly }: { children: string; remoteOnly?: boolean }) => (
@@ -213,12 +211,12 @@ function renderMarket(path: string): void {
   );
 }
 
-describe('Skill marketplace', () => {
+describe('Skill marketplace in WebUI', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     MarketIntersectionObserver.instances = [];
     vi.stubGlobal('IntersectionObserver', MarketIntersectionObserver);
-    mocks.desktop = true;
+    vi.stubGlobal('electronAPI', undefined);
     mocks.capabilities.mockResolvedValue({ success: true, data: { supported: true, installSupported: true } });
     mocks.categories.mockResolvedValue({
       success: true,
@@ -452,6 +450,21 @@ describe('Skill marketplace', () => {
     expect(screen.getByTestId('route')).toHaveTextContent('/settings/skills/detail/nano-pdf');
   });
 
+  it('submits installation over LAN HTTP when only crypto.getRandomValues is available', async () => {
+    vi.stubGlobal('crypto', { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) });
+    renderMarket('/skills-market/steipete/nano-pdf');
+    fireEvent.click(await screen.findByRole('button', { name: 'settings.skillMarket.install' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'settings.skillMarket.confirmInstall' }));
+
+    await screen.findByRole('button', { name: 'settings.skillMarket.attach' });
+    expect(mocks.install).toHaveBeenCalledWith({
+      namespace: 'steipete',
+      slug: 'nano-pdf',
+      expectedVersion: '1.0.0',
+      requestId: expect.stringMatching(/^[a-f0-9]{36}$/),
+    });
+  });
+
   it('keeps a cleared search from being restored by an earlier debounce', async () => {
     renderMarket('/skills-market');
     await screen.findByRole('button', { name: /Nano PDF/ });
@@ -504,12 +517,72 @@ describe('Skill marketplace', () => {
     expect(mocks.list).toHaveBeenCalledTimes(2);
   });
 
-  it('does not invoke native providers in a browser-only environment', async () => {
-    mocks.desktop = false;
-    renderMarket('/skills-market');
-    await screen.findByText('settings.skillMarket.unsupported');
-    expect(mocks.capabilities).not.toHaveBeenCalled();
-    expect(mocks.list).not.toHaveBeenCalled();
+  it.each(['/skills-market', '/skills-market/steipete/nano-pdf'])(
+    'shows unavailable capabilities without requesting market data at %s',
+    async (path) => {
+      mocks.capabilities.mockResolvedValue({ success: true, data: { supported: false, installSupported: false } });
+      renderMarket(path);
+
+      await screen.findByText('settings.skillMarket.unsupported');
+      expect(mocks.capabilities).toHaveBeenCalledOnce();
+      expect([mocks.list, mocks.detail, mocks.active].map((mock) => mock.mock.calls.length)).toEqual([0, 0, 0]);
+    }
+  );
+
+  it.each(['/skills-market', '/skills-market/steipete/nano-pdf'])(
+    'retries capabilities failures before requesting market data at %s',
+    async (path) => {
+      mocks.capabilities.mockRejectedValueOnce(new Error('Service unavailable'));
+      renderMarket(path);
+
+      await screen.findByRole('alert');
+      expect([mocks.list, mocks.detail].map((mock) => mock.mock.calls.length)).toEqual([0, 0]);
+      fireEvent.click(screen.getByRole('button', { name: 'common.retry' }));
+      await screen.findByText(path === '/skills-market' ? 'Nano PDF' : '@steipete/nano-pdf');
+      expect(mocks.capabilities).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it.each(['not_installed', 'registration_pending'] as const)(
+    'retains browsing while blocking %s mutations when installation is unavailable',
+    async (state) => {
+      mocks.capabilities.mockResolvedValue({ success: true, data: { supported: true, installSupported: false } });
+      mocks.detail.mockResolvedValue({ success: true, data: { ...detail, installation: { state } } });
+      if (state === 'registration_pending')
+        mocks.active.mockResolvedValue({ success: true, data: [{ ...operation, phase: 'registration_pending' }] });
+      renderMarket('/skills-market/steipete/nano-pdf');
+
+      const button = await screen.findByRole('button', {
+        name: state === 'not_installed' ? 'settings.skillMarket.install' : 'settings.skillMarket.recover',
+      });
+      expect(screen.getByTestId('remote-markdown')).toHaveTextContent('# Edit PDFs');
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+      expect([mocks.install, mocks.recover].map((mock) => mock.mock.calls.length)).toEqual([0, 0]);
+    }
+  );
+
+  it('continues an active installation through progress polling after opening the Web detail', async () => {
+    let completeActive!: (value: { success: true; data: SkillMarketOperation[] }) => void;
+    mocks.active.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          completeActive = resolve;
+        })
+    );
+    renderMarket('/skills-market/steipete/nano-pdf');
+    await screen.findByTestId('remote-markdown');
+    vi.useFakeTimers();
+    await act(async () =>
+      completeActive({ success: true, data: [{ ...operation, phase: 'downloading', progress: 35 }] })
+    );
+    expect(screen.getByText('35%')).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(mocks.status).toHaveBeenCalledWith({ operationId: operation.operationId });
+    expect(screen.getByRole('button', { name: 'settings.skillMarket.attach' })).toBeInTheDocument();
+    expect(mocks.install).not.toHaveBeenCalled();
   });
 
   it.each([true, false])(

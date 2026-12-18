@@ -6,11 +6,11 @@
 
 import { ipcBridge } from '@/common';
 import type { SkillMarketOperation } from '@/common/types/agent/skillMarket';
+import { uuid } from '@/common/utils/utils';
 import AionModal from '@/renderer/components/base/AionModal';
 import MarkdownView from '@/renderer/components/Markdown';
 import SettingsPageHeader from '@/renderer/pages/settings/components/SettingsPageHeader';
 import { formatDate, formatNumber } from '@/renderer/services/i18n/format';
-import { isElectronDesktop } from '@/renderer/utils/platform';
 import { Button, Empty, Progress, Spin, Tabs, Tag } from '@arco-design/web-react';
 import { ArrowLeft } from '@icon-park/react';
 import React, { useEffect, useRef, useState } from 'react';
@@ -37,7 +37,6 @@ export default function SkillMarketDetailPage(): React.ReactElement {
   const navigate = useNavigate();
   const location = useLocation();
   const { namespace = '', slug = '' } = useParams<{ namespace: string; slug: string }>();
-  const desktop = isElectronDesktop();
   const pageRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const [mobileActionStyle, setMobileActionStyle] = useState<React.CSSProperties | undefined>();
@@ -53,7 +52,17 @@ export default function SkillMarketDetailPage(): React.ReactElement {
   const coordinate = `@${namespace}/${slug}`;
   const currentCoordinate = useRef(coordinate);
   currentCoordinate.current = coordinate;
-  const detailKey = desktop && namespace && slug ? ['skill-market.detail', namespace, slug, i18n.language] : null;
+  const {
+    data: capabilities,
+    error: capabilityError,
+    mutate: mutateCapabilities,
+  } = useSWR('skill-market.capabilities', () => ipcBridge.skillMarket.capabilities.invoke().then(unwrapMarketResult), {
+    shouldRetryOnError: false,
+    revalidateOnFocus: false,
+  });
+  const supported = capabilities?.supported === true;
+  const installSupported = supported && capabilities?.installSupported === true;
+  const detailKey = supported && namespace && slug ? ['skill-market.detail', namespace, slug, i18n.language] : null;
   const {
     data: detail,
     error,
@@ -65,7 +74,7 @@ export default function SkillMarketDetailPage(): React.ReactElement {
     { shouldRetryOnError: false, revalidateOnFocus: false }
   );
   const { data: active } = useSWR(
-    desktop ? ['skill-market.active', namespace, slug] : null,
+    supported ? ['skill-market.active', namespace, slug] : null,
     () => ipcBridge.skillMarket.active.invoke().then(unwrapMarketResult),
     { shouldRetryOnError: false, revalidateOnFocus: false }
   );
@@ -110,7 +119,7 @@ export default function SkillMarketDetailPage(): React.ReactElement {
   const operationId = operation?.operationId;
   const operationPhase = operation?.phase;
   useEffect(() => {
-    if (!operationId || !operationPhase || !isActiveInstallation(operationPhase)) return;
+    if (!supported || !operationId || !operationPhase || !isActiveInstallation(operationPhase)) return;
     let disposed = false;
     let timeout: number | undefined;
     const poll = async () => {
@@ -134,7 +143,7 @@ export default function SkillMarketDetailPage(): React.ReactElement {
       disposed = true;
       if (timeout !== undefined) window.clearTimeout(timeout);
     };
-  }, [operationId, operationPhase, pollGeneration]);
+  }, [supported, operationId, operationPhase, pollGeneration]);
   useEffect(() => {
     if (operation?.phase !== 'succeeded' && operation?.phase !== 'registration_pending') return;
     void mutate();
@@ -154,12 +163,12 @@ export default function SkillMarketDetailPage(): React.ReactElement {
     });
   };
   const install = async () => {
-    if (!detail || submitting) return;
+    if (!installSupported || !detail || submitting) return;
     const requestedCoordinate = coordinate;
     setSubmitting(true);
     setActionError(null);
-    requestRef.current ??= crypto.randomUUID();
     try {
+      requestRef.current ??= uuid(36);
       const next = unwrapMarketResult(
         await ipcBridge.skillMarket.install.invoke({
           namespace: detail.namespace,
@@ -182,7 +191,7 @@ export default function SkillMarketDetailPage(): React.ReactElement {
     }
   };
   const recover = async () => {
-    if (!operationId || submitting) return;
+    if (!installSupported || !operationId || submitting) return;
     const requestedCoordinate = coordinate;
     setSubmitting(true);
     setActionError(null);
@@ -215,7 +224,7 @@ export default function SkillMarketDetailPage(): React.ReactElement {
     }
   };
 
-  if (!desktop) return <MarketUnsupported />;
+  if (capabilities?.supported === false) return <MarketUnsupported />;
 
   const busy = submitting || Boolean(operation && isActiveInstallation(operation.phase));
   const failure = actionError ? getMarketError(actionError) : operation?.error;
@@ -265,15 +274,16 @@ export default function SkillMarketDetailPage(): React.ReactElement {
             }
           />
         </div>
-        {error ? (
+        {capabilityError || error ? (
           <MarketError
-            error={error}
+            error={capabilityError ?? error}
             onRetry={() => {
-              void mutate();
+              if (capabilityError) void mutateCapabilities();
+              else void mutate();
             }}
           />
         ) : null}
-        {isLoading ? (
+        {isLoading || (!capabilities && !capabilityError) ? (
           <div className='flex justify-center p-48px'>
             <Spin />
           </div>
@@ -386,6 +396,7 @@ export default function SkillMarketDetailPage(): React.ReactElement {
                     <Button
                       long
                       loading={submitting}
+                      disabled={!installSupported}
                       onClick={() => {
                         void recover();
                       }}
@@ -406,7 +417,7 @@ export default function SkillMarketDetailPage(): React.ReactElement {
                       type='primary'
                       long
                       loading={busy}
-                      disabled={!detail.readme || !detail.version || busy}
+                      disabled={!installSupported || !detail.readme || !detail.version || busy}
                       onClick={() => {
                         requestRef.current = null;
                         setConfirming(true);
@@ -438,6 +449,7 @@ export default function SkillMarketDetailPage(): React.ReactElement {
                     <Button
                       type='primary'
                       loading={submitting}
+                      disabled={!installSupported}
                       onClick={() => {
                         void install();
                       }}

@@ -1647,7 +1647,7 @@
     "noResults": "没有符合搜索条件的技能",
     "clearFilters": "清空筛选",
     "loadFailed": "无法加载技能",
-    "unsupported": "请在桌面端打开技能广场，浏览并安装技能。",
+    "unsupported": "当前环境暂不支持技能广场。",
     "back": "返回技能广场",
     "detailTitle": "技能详情",
     "readme": "技能说明",
@@ -1693,7 +1693,7 @@
       "registration_pending": "待核实"
     },
     "errors": {
-      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "该功能仅在桌面端提供。",
+      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "当前环境暂不支持技能广场。",
       "SKILL_MARKET_INVALID_REQUEST": "请求无效，请刷新页面后重试。",
       "SKILL_MARKET_NETWORK_ERROR": "无法连接 SkillHub，请检查网络后重试。",
       "SKILL_MARKET_TIMEOUT": "请求超时，请重试。",

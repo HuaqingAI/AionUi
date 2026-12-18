@@ -1648,7 +1648,7 @@
     "noResults": "検索条件に一致するスキルがありません",
     "clearFilters": "絞り込みを解除",
     "loadFailed": "スキルを読み込めませんでした",
-    "unsupported": "スキルの閲覧とインストールにはデスクトップアプリを開いてください。",
+    "unsupported": "この環境ではスキルマーケットを利用できません。",
     "back": "マーケットに戻る",
     "detailTitle": "スキルの詳細",
     "readme": "スキルの説明",
@@ -1694,7 +1694,7 @@
       "registration_pending": "確認が必要です"
     },
     "errors": {
-      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "この機能はデスクトップアプリで利用できます。",
+      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "この環境ではスキルマーケットを利用できません。",
       "SKILL_MARKET_INVALID_REQUEST": "リクエストが無効です。ページを更新して再試行してください。",
       "SKILL_MARKET_NETWORK_ERROR": "SkillHub に接続できませんでした。接続を確認して再試行してください。",
       "SKILL_MARKET_TIMEOUT": "リクエストがタイムアウトしました。再試行してください。",

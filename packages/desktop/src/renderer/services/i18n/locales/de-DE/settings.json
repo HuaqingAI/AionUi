@@ -1646,7 +1646,7 @@
     "noResults": "Keine Skills entsprechen Ihrer Suche",
     "clearFilters": "Filter zurücksetzen",
     "loadFailed": "Skills konnten nicht geladen werden",
-    "unsupported": "Öffnen Sie die Desktop-App, um Skills zu entdecken und zu installieren.",
+    "unsupported": "Diese Umgebung unterstützt den Skill-Marktplatz nicht.",
     "back": "Zurück zum Marktplatz",
     "detailTitle": "Skill-Details",
     "readme": "Skill-Anleitung",
@@ -1692,7 +1692,7 @@
       "registration_pending": "Prüfung erforderlich"
     },
     "errors": {
-      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "Diese Funktion ist in der Desktop-App verfügbar.",
+      "SKILL_MARKET_UNSUPPORTED_ENVIRONMENT": "Diese Umgebung unterstützt den Skill-Marktplatz nicht.",
       "SKILL_MARKET_INVALID_REQUEST": "Die Anfrage ist ungültig. Aktualisieren Sie die Seite und versuchen Sie es erneut.",
       "SKILL_MARKET_NETWORK_ERROR": "SkillHub ist nicht erreichbar. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
       "SKILL_MARKET_TIMEOUT": "Die Anfrage hat das Zeitlimit überschritten. Versuchen Sie es erneut.",
