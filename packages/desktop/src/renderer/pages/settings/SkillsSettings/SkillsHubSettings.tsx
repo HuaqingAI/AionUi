@@ -18,11 +18,18 @@ import TalkToButlerButton from '@/renderer/components/base/TalkToButlerButton';
 import { AionSearchInput } from '@/renderer/components/base';
 import { formatDateTime } from '@/renderer/services/i18n/format';
 import { buildSkillImportNotice, getSkillImportErrorMessage } from './skillImportMessages';
-import { filterVisibleSkills, getSkillDisplayDescription } from '@/renderer/utils/internalResources';
+import {
+  filterVisibleSkills,
+  getSkillDisplayDescription,
+  getSkillDisplayName,
+} from '@/renderer/utils/internalResources';
+import SkillAvatar from './SkillAvatar';
 
 // Skill 淇℃伅绫诲瀷 / Skill info type
 interface SkillInfo {
   name: string;
+  displayName?: string;
+  iconUrl?: string | null;
   description: string;
   location: string;
   /**
@@ -72,23 +79,6 @@ interface SkillImportHistoryGroup {
 // Normalize skill name for data-testid usage
 const normalizeTestId = (name: string): string => {
   return name.replace(/[:/\s<>"'|?*]/g, '-');
-};
-
-const getAvatarColorClass = (name: string) => {
-  if (!name) return 'bg-[#165DFF] text-white';
-  const colors = [
-    'bg-[#165DFF] text-white', // Blue
-    'bg-[#00B42A] text-white', // Green
-    'bg-[#722ED1] text-white', // Purple
-    'bg-[#F5319D] text-white', // Pink
-    'bg-[#F77234] text-white', // Orange
-    'bg-[#14C9C9] text-white', // Cyan
-  ];
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = name.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  return colors[Math.abs(hash) % colors.length];
 };
 
 const formatBytes = (bytes?: number): string | null => {
@@ -193,6 +183,7 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
       return list.filter(
         (s) =>
           s.name.toLowerCase().includes(lowerQuery) ||
+          getSkillDisplayName(s, t).toLowerCase().includes(lowerQuery) ||
           (s.description && s.description.toLowerCase().includes(lowerQuery)) ||
           getSkillDisplayDescription(s, t).toLowerCase().includes(lowerQuery)
       );
@@ -683,15 +674,11 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
               )}
             </div>
           ) : (
-            <div
-              className={`w-40px h-40px rd-10px flex items-center justify-center font-bold text-16px shadow-sm text-transform-uppercase ${getAvatarColorClass(skill.name)}`}
-            >
-              {skill.name.charAt(0).toUpperCase()}
-            </div>
+            <SkillAvatar name={skill.name} iconUrl={skill.iconUrl} />
           )}
         </div>
         <div className='flex-1 min-w-0 flex flex-col justify-center gap-4px'>
-          <h3 className='text-14px font-semibold text-t-primary/90 truncate m-0'>{skill.name}</h3>
+          <h3 className='text-14px font-semibold text-t-primary/90 truncate m-0'>{getSkillDisplayName(skill, t)}</h3>
           {description && (
             <p className='text-13px text-t-secondary leading-relaxed line-clamp-2 m-0' title={description}>
               {description}
@@ -856,15 +843,13 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
                 </div>
               )}
               <div className='shrink-0 flex items-start sm:mt-2px'>
-                <div
-                  className={`w-40px h-40px rd-10px flex items-center justify-center font-bold text-16px shadow-sm text-transform-uppercase ${getAvatarColorClass(skill.name)}`}
-                >
-                  {skill.name.charAt(0).toUpperCase()}
-                </div>
+                <SkillAvatar name={skill.name} iconUrl={skill.iconUrl} />
               </div>
 
               <div className='flex-1 min-w-0 flex flex-col justify-center gap-4px'>
-                <h3 className='text-14px font-semibold text-t-primary/90 truncate m-0'>{skill.name}</h3>
+                <h3 className='text-14px font-semibold text-t-primary/90 truncate m-0'>
+                  {getSkillDisplayName(skill, t)}
+                </h3>
                 {skill.description && (
                   <p className='text-13px text-t-secondary leading-relaxed line-clamp-2 m-0' title={skill.description}>
                     {skill.description}
@@ -886,8 +871,8 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
                           <div>
                             <div>
                               {t('settings.skillsHub.deleteConfirmContent', {
-                                name: skill.name,
-                                defaultValue: `Are you sure you want to delete "${skill.name}"?`,
+                                name: getSkillDisplayName(skill, t),
+                                defaultValue: `Are you sure you want to delete "${getSkillDisplayName(skill, t)}"?`,
                               })}
                             </div>
                             <div className='text-12px text-t-tertiary mt-8px'>

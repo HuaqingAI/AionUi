@@ -14,7 +14,7 @@ import { isElectronDesktop } from '@/renderer/utils/platform';
 import { FileService } from '@/renderer/services/FileService';
 import type { FileMetadata } from '@/renderer/services/FileService';
 import { emitter } from '@/renderer/utils/emitter';
-import { filterVisibleSkills, isAionUiInternalResource } from '@/renderer/utils/internalResources';
+import { filterVisibleSkills, getSkillDisplayName, isAionUiInternalResource } from '@/renderer/utils/internalResources';
 import React, { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -98,7 +98,7 @@ const FileAttachButton: React.FC<FileAttachButtonProps> = ({
   const { data: skillIndex } = useSWR(skillNames.length > 0 ? 'skills-index' : null, () =>
     ipcBridge.fs.listAvailableSkills.invoke().then(filterVisibleSkills)
   );
-  const descriptionByName = new Map((skillIndex ?? []).map((s) => [s.name, s.description]));
+  const skillByName = new Map((skillIndex ?? []).map((skill) => [skill.name, skill]));
 
   const handleSkillClick = useCallback((name: string) => {
     setOpen(false);
@@ -163,7 +163,7 @@ const FileAttachButton: React.FC<FileAttachButtonProps> = ({
         <MenuItem
           key={name}
           icon={<Lightning theme='outline' size={15} strokeWidth={2.5} />}
-          label={name}
+          label={getSkillDisplayName(skillByName.get(name) ?? { name }, t)}
           onClick={() => handleSkillClick(name)}
           className='mx-6px'
         />

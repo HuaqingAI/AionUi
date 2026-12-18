@@ -299,6 +299,41 @@ describe('GuidActionRow skill/MCP submenu search', () => {
     expect(screen.getByTestId('guid-mcp-search')).toBeInTheDocument();
   });
 
+  it.each([false, true])('shows Chinese skill names while selecting internal IDs on mobile=%s', (isMobile) => {
+    environment.isMobile = isMobile;
+    const onToggleSkill = vi.fn();
+    renderActionRow({
+      allSkills: [
+        { name: 'parenting-expert', displayName: '育儿专家', description: '', isAuto: false },
+        { name: 'unknown-skill', displayName: 'English display name', description: '', isAuto: false },
+      ],
+      mcpServers: [],
+      onToggleSkill,
+    });
+    if (isMobile) fireEvent.click(screen.getByTestId('skills'));
+
+    expect(screen.getByText('unknown-skill')).toBeInTheDocument();
+    const skill = screen.getByText('育儿专家');
+    fireEvent.click(isMobile ? skill : skill.closest('[role="menuitem"]')!);
+
+    expect(onToggleSkill).toHaveBeenCalledWith('parenting-expert', false);
+  });
+
+  it.each(['育儿', 'parenting'])('finds the same skill by the display name or internal ID: %s', (query) => {
+    renderActionRow({
+      allSkills: [
+        { name: 'parenting-expert', displayName: '育儿专家', description: '', isAuto: false },
+        ...makeSkills(6),
+      ],
+      mcpServers: [],
+    });
+
+    fireEvent.change(screen.getByTestId('guid-skill-search'), { target: { value: query } });
+
+    expect(screen.getByText('育儿专家')).toBeInTheDocument();
+    expect(screen.queryByText('skill-0')).not.toBeInTheDocument();
+  });
+
   it('hides the search boxes when the lists are at or below the threshold', () => {
     renderActionRow({ allSkills: makeSkills(5), mcpServers: makeMcpServers(5) });
 

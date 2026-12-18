@@ -6,6 +6,8 @@ export type SkillSource = 'builtin' | 'custom' | 'cron' | 'extension';
 
 export type SkillInfo = {
   name: string;
+  displayName?: string;
+  iconUrl?: string | null;
   description: string;
   location: string;
   relative_location?: string;
@@ -32,6 +34,7 @@ export type PendingSkill = {
 // Builtin auto-injected skill info
 export type BuiltinAutoSkill = {
   name: string;
+  displayName?: string;
   description: string;
 };
 

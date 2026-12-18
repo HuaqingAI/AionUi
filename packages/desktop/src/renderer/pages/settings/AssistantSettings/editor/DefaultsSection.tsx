@@ -26,7 +26,13 @@ const filterSelectOption = (inputValue: string, option: React.ReactElement): boo
   const props = option.props as { value?: string; 'data-label'?: string };
   if (props.value === AUTO_SELECT_VALUE) return true;
   const label = props['data-label'] ?? String(props.value ?? '');
-  return label.toLowerCase().includes(inputValue.trim().toLowerCase());
+  const query = inputValue.trim().toLowerCase();
+  return (
+    label.toLowerCase().includes(query) ||
+    String(props.value ?? '')
+      .toLowerCase()
+      .includes(query)
+  );
 };
 
 const renderSummaryTag = ({ label }: { label: React.ReactNode }) => (
@@ -109,6 +115,8 @@ const DefaultsSection: React.FC<DefaultsSectionProps> = ({
   const navigate = useNavigate();
   const canEditDefaultModelAndPermission = !isReadOnlyAssistant || isBuiltin;
   const canEditDefaultSkillsAndMcps = !isReadOnlyAssistant;
+  const skillLabelByValue = new Map(editableSkillOptions.map((option) => [option.value, option.label]));
+  const selectedSkillLabels = selectedSkillValues.map((name) => skillLabelByValue.get(name) ?? name);
   const hasFixedThoughtLevelValue =
     defaultThoughtLevelMode === 'fixed' &&
     defaultThoughtLevelValue &&
@@ -341,7 +349,7 @@ const DefaultsSection: React.FC<DefaultsSectionProps> = ({
                   defaultSkillsMode === 'auto'
                     ? autoDefaultOptionLabel
                     : readonlySelectionSummary(
-                        selectedSkillValues,
+                        selectedSkillLabels,
                         t('settings.assistantNoDefaultSkillsSelected', { defaultValue: 'No default skills selected' })
                       )
                 }
@@ -371,7 +379,7 @@ const DefaultsSection: React.FC<DefaultsSectionProps> = ({
                   defaultSkillsMode === 'auto'
                     ? autoDefaultOptionLabel
                     : readonlySelectionSummary(
-                        selectedSkillValues,
+                        selectedSkillLabels,
                         t('settings.assistantNoDefaultSkillsSelected', { defaultValue: 'No default skills selected' })
                       )
                 }

@@ -17,6 +17,29 @@ import type { RemoteTunnelStatus } from '@/common/types/remoteTunnel';
 import type { AcpSlashCommandApiItem } from '@/common/chat/slash/types';
 import type { BrowserOpenFailure, BrowserOpenRequest, BrowserWebContentsReport } from '../types/platform/browser';
 import { bridge } from '@/common/platform/bridge';
+import type {
+  LocalSkillInfo,
+  SkillDisplayMetadata,
+  SkillImportResult,
+  SkillMarketCapabilities,
+  SkillMarketCategory,
+  SkillMarketDetail,
+  SkillMarketDetailRequest,
+  SkillMarketEvaluation,
+  SkillMarketFile,
+  SkillMarketFileContent,
+  SkillMarketFileRequest,
+  SkillMarketFilesRequest,
+  SkillMarketInstallRequest,
+  SkillMarketOperation,
+  SkillMarketOperationRequest,
+  SkillMarketPage,
+  SkillMarketQuery,
+  SkillMarketRef,
+  SkillMarketResult,
+  SkillMarketVersion,
+  SkillMutationResult,
+} from '../types/agent/skillMarket';
 import { uuid } from '@/common/utils/utils';
 import { buildListTasksPath } from './teamTaskPath';
 import type { OpenDialogOptions } from 'electron';
@@ -137,6 +160,7 @@ import {
   toApiModelOptional,
 } from './apiModelMapper';
 import {
+  BackendHttpError,
   getBaseUrl,
   getRemoteCsrfToken,
   httpDelete,
@@ -1098,6 +1122,96 @@ export const dialog = {
   },
 };
 
+function skillMarketProvider<Data, Params = void>(key: string, browserFallback?: Data) {
+  const native = bridge.buildProvider<SkillMarketResult<Data>, Params>(key);
+  return {
+    ...native,
+    invoke: ((params?: Params) => {
+      if (typeof window !== 'undefined' && !isElectronRenderer()) {
+        return Promise.resolve<SkillMarketResult<Data>>(
+          browserFallback !== undefined
+            ? { success: true, data: browserFallback }
+            : { success: false, error: { code: 'SKILL_MARKET_UNSUPPORTED_ENVIRONMENT', retryable: false } }
+        );
+      }
+      return (native.invoke as (params?: Params) => Promise<SkillMarketResult<Data>>)(params);
+    }) as typeof native.invoke,
+  };
+}
+
+/** SkillHub is hosted by the desktop main process, not by AionCore. */
+export const skillMarket = {
+  capabilities: skillMarketProvider<SkillMarketCapabilities>('skill-market.capabilities', {
+    supported: false,
+    installSupported: false,
+  }),
+  categories: skillMarketProvider<SkillMarketCategory[]>('skill-market.categories'),
+  list: skillMarketProvider<SkillMarketPage, SkillMarketQuery>('skill-market.list'),
+  detail: skillMarketProvider<SkillMarketDetail, SkillMarketDetailRequest>('skill-market.detail'),
+  files: skillMarketProvider<SkillMarketFile[], SkillMarketFilesRequest>('skill-market.files'),
+  file: skillMarketProvider<SkillMarketFileContent, SkillMarketFileRequest>('skill-market.file'),
+  versions: skillMarketProvider<SkillMarketVersion[], SkillMarketRef>('skill-market.versions'),
+  evaluation: skillMarketProvider<SkillMarketEvaluation | null, SkillMarketRef>('skill-market.evaluation'),
+  install: skillMarketProvider<SkillMarketOperation, SkillMarketInstallRequest>('skill-market.install'),
+  status: skillMarketProvider<SkillMarketOperation, SkillMarketOperationRequest>('skill-market.install-status'),
+  active: skillMarketProvider<SkillMarketOperation[]>('skill-market.active-installations'),
+  recover: skillMarketProvider<SkillMarketOperation, SkillMarketOperationRequest>('skill-market.recover-registration'),
+  localMetadata: skillMarketProvider<Record<string, SkillDisplayMetadata>>('skill-market.local-metadata'),
+};
+
+/** Coordinate desktop imports/deletes with market installs while retaining the WebUI HTTP API. */
+export const skillMutations = {
+  import: bridge.buildProvider<SkillMutationResult<SkillImportResult>, { skill_path: string }>('skills.mutate.import'),
+  delete: bridge.buildProvider<SkillMutationResult<void>, { skill_name: string }>('skills.mutate.delete'),
+};
+
+async function unwrapSkillMutation<T>(result: SkillMutationResult<T>, method: string, path: string): Promise<T> {
+  if (result.success === true) return result.data;
+  throw new BackendHttpError({
+    method,
+    path,
+    status: result.error.status,
+    body: { success: false, code: result.error.code, error: result.error.code, details: result.error.details },
+  });
+}
+
+const importSkillHttp = httpPost<SkillImportResult, { skill_path: string }>('/api/skills/import');
+const importSkillProvider = {
+  ...importSkillHttp,
+  invoke: async (params: { skill_path: string }): Promise<SkillImportResult> => {
+    if (!isElectronRenderer()) return importSkillHttp.invoke(params);
+    return unwrapSkillMutation(await skillMutations.import.invoke(params), 'POST', '/api/skills/import');
+  },
+};
+const deleteSkillHttp = httpDelete<void, { skill_name: string }>((p) => `/api/skills/${p.skill_name}`);
+const deleteSkillProvider = {
+  ...deleteSkillHttp,
+  invoke: async (params: { skill_name: string }): Promise<void> => {
+    if (!isElectronRenderer()) return deleteSkillHttp.invoke(params);
+    return unwrapSkillMutation(await skillMutations.delete.invoke(params), 'DELETE', '/api/skills');
+  },
+};
+
+const listAvailableSkillsHttp = httpGet<LocalSkillInfo[], void>('/api/skills');
+const listAvailableSkillsProvider = {
+  ...listAvailableSkillsHttp,
+  invoke: async (): Promise<LocalSkillInfo[]> => {
+    const skills = await listAvailableSkillsHttp.invoke();
+    if (!isElectronRenderer()) return skills;
+    try {
+      const result = await skillMarket.localMetadata.invoke();
+      if (!result.success) return skills;
+      return skills.map((skill) => {
+        if (!Object.hasOwn(result.data, skill.name)) return skill;
+        const metadata = result.data[skill.name];
+        return { ...skill, displayName: metadata.displayName, iconUrl: metadata.iconUrl };
+      });
+    } catch {
+      return skills;
+    }
+  },
+};
+
 // ---------------------------------------------------------------------------
 // File System — routed to /api/fs/* and /api/skills/*
 // ---------------------------------------------------------------------------
@@ -1205,39 +1319,13 @@ export const fs = {
   deleteAssistantRule: httpDelete<boolean, { assistant_id: string }>(
     (p) => `/api/skills/assistant-rule/${p.assistant_id}`
   ),
-  listAvailableSkills: httpGet<
-    Array<{
-      name: string;
-      description: string;
-      location: string;
-      relative_location?: string;
-      is_auto_inject: boolean;
-      is_custom: boolean;
-      source: 'builtin' | 'custom' | 'cron' | 'extension';
-    }>,
-    void
-  >('/api/skills'),
+  listAvailableSkills: listAvailableSkillsProvider,
   materializeSkillsForAgent: httpPost<
     { skills: Array<{ name: string; source_path: string }> },
     { conversation_id: string; skills: string[] }
   >('/api/skills/materialize-for-agent'),
   readSkillInfo: httpPost<{ name: string; description: string }, { skill_path: string }>('/api/skills/info'),
-  importSkill: httpPost<
-    {
-      skill_name: string;
-      skill_names?: string[];
-      failed?: Array<{
-        source_name: string;
-        code: string;
-        error_path?: string;
-        actual_bytes?: number;
-        limit_bytes?: number;
-        line?: number;
-        column?: number;
-      }>;
-    },
-    { skill_path: string }
-  >('/api/skills/import'),
+  importSkill: importSkillProvider,
   scanForSkills: httpPost<Array<{ name: string; description: string; path: string }>, { folder_path: string }>(
     '/api/skills/scan'
   ),
@@ -1251,22 +1339,7 @@ export const fs = {
     }>,
     void
   >('/api/skills/detect-external'),
-  importSkills: httpPost<
-    {
-      skill_name: string;
-      skill_names?: string[];
-      failed?: Array<{
-        source_name: string;
-        code: string;
-        error_path?: string;
-        actual_bytes?: number;
-        limit_bytes?: number;
-        line?: number;
-        column?: number;
-      }>;
-    },
-    { skill_path: string }
-  >('/api/skills/import'),
+  importSkills: importSkillProvider,
   listSkillImportHistory: httpGet<
     Array<{
       id: string;
@@ -1288,7 +1361,7 @@ export const fs = {
     void
   >('/api/skills/import-history'),
   getSkillImportLimits: httpGet<{ max_file_bytes: number; max_total_bytes: number }, void>('/api/skills/import-limits'),
-  deleteSkill: httpDelete<void, { skill_name: string }>((p) => `/api/skills/${p.skill_name}`),
+  deleteSkill: deleteSkillProvider,
   getSkillPaths: httpGet<{ user_skills_dir: string; builtin_skills_dir: string }, void>('/api/skills/paths'),
   getCustomExternalPaths: httpGet<Array<{ name: string; path: string }>, void>('/api/skills/external-paths'),
   addCustomExternalPath: httpPost<void, { name: string; path: string }>('/api/skills/external-paths'),

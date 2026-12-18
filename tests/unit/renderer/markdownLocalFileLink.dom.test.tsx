@@ -31,7 +31,9 @@ vi.mock('@/renderer/components/Markdown/ShadowView', () => ({
 
 vi.mock('@/renderer/components/Markdown/CodeBlock', () => ({
   __esModule: true,
-  default: ({ children }: { children?: React.ReactNode }) => <code>{children}</code>,
+  default: ({ children, className }: { children?: React.ReactNode; className?: string }) => (
+    <code className={className}>{children}</code>
+  ),
 }));
 
 vi.mock('@/renderer/utils/chat/latexDelimiters', () => ({
@@ -87,6 +89,52 @@ vi.mock('react-i18next', () => ({
 describe('MarkdownView local file links', () => {
   beforeEach(() => {
     copyTextMock.mockClear();
+  });
+
+  it('keeps remote skill instructions from reading local files or rendering HTML even when HTML is requested', () => {
+    getImageBase64Mock.mockClear();
+    const onLocalFileLink = vi.fn();
+    const { container } = render(
+      <MarkdownView remoteOnly allowHtml onLocalFileLink={onLocalFileLink}>
+        {
+          '[private](file:///C:/private.txt) [relative](scripts/run.py)\n\n![private image](C:/secret.png)\n\n<iframe src="https://example.test"></iframe><script>alert(1)</script>'
+        }
+      </MarkdownView>
+    );
+
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(container.querySelector('iframe, script, img')).toBeNull();
+    expect(getImageBase64Mock).not.toHaveBeenCalled();
+    expect(onLocalFileLink).not.toHaveBeenCalled();
+  });
+
+  it('allows only ordinary HTTP links in remote skill instructions', async () => {
+    openExternalUrlMock.mockClear();
+    render(
+      <MarkdownView remoteOnly>
+        {'[website](https://example.test/skill) [command](vscode://file/private) [unsafe](javascript:alert(1))'}
+      </MarkdownView>
+    );
+
+    const links = screen.getAllByRole('link');
+    expect(links).toHaveLength(1);
+    fireEvent.click(links[0]);
+    await waitFor(() => expect(openExternalUrlMock).toHaveBeenCalledWith('https://example.test/skill'));
+  });
+
+  it('never routes uppercase HTTPS images through the local file loader in remote mode', () => {
+    getImageBase64Mock.mockClear();
+    render(<MarkdownView remoteOnly>{'![public diagram](HTTPS://example.test/diagram.png)'}</MarkdownView>);
+
+    expect(screen.getByRole('img', { name: 'public diagram' })).toBeInTheDocument();
+    expect(getImageBase64Mock).not.toHaveBeenCalled();
+  });
+
+  it('keeps remote diagram code as text instead of entering rich previews', () => {
+    const { container } = render(<MarkdownView remoteOnly>{'```mermaid\ngraph LR\nA-->B\n```'}</MarkdownView>);
+
+    expect(container.querySelector('code')).toHaveClass('language-text');
+    expect(container.querySelector('code')).toHaveTextContent('A-->B');
   });
 
   it('renders local file links as app controls instead of browser anchors', () => {

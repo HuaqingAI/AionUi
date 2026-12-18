@@ -31,33 +31,23 @@ import {
   getAssistantsUsingSkill,
   SKILL_VISIBLE_ASSISTANTS_SWR_KEY,
 } from './SkillUsedByStack';
-import { filterVisibleSkills, getSkillDisplayDescription } from '@/renderer/utils/internalResources';
+import {
+  filterVisibleSkills,
+  getSkillDisplayDescription,
+  getSkillDisplayName,
+} from '@/renderer/utils/internalResources';
+import SkillAvatar from './SkillAvatar';
 
 interface SkillInfo {
   name: string;
+  displayName?: string;
+  iconUrl?: string | null;
   description: string;
   location: string;
   is_auto_inject: boolean;
   is_custom: boolean;
   source?: 'builtin' | 'custom' | 'cron' | 'extension';
 }
-
-const getAvatarColorClass = (name: string) => {
-  if (!name) return 'bg-[#165DFF] text-white';
-  const colors = [
-    'bg-[#165DFF] text-white', // Blue
-    'bg-[#00B42A] text-white', // Green
-    'bg-[#722ED1] text-white', // Purple
-    'bg-[#F5319D] text-white', // Pink
-    'bg-[#F77234] text-white', // Orange
-    'bg-[#14C9C9] text-white', // Cyan
-  ];
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = name.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  return colors[Math.abs(hash) % colors.length];
-};
 
 const SectionCard: React.FC<{
   title: React.ReactNode;
@@ -178,7 +168,9 @@ const SkillDetailPage: React.FC = () => {
             {t('settings.skillsHub.detailBackToList', { defaultValue: 'All skills' })}
           </Button>
           <div className='truncate text-14px font-600 text-t-primary'>
-            {decodedName || t('settings.skillsHub.detailTitle', { defaultValue: 'Skill Details' })}
+            {skill
+              ? getSkillDisplayName(skill, t)
+              : decodedName || t('settings.skillsHub.detailTitle', { defaultValue: 'Skill Details' })}
           </div>
         </div>
 
@@ -201,14 +193,10 @@ const SkillDetailPage: React.FC = () => {
               data-testid='skill-detail-info'
             >
               <div className='flex gap-16px'>
-                <div
-                  className={`h-48px w-48px shrink-0 rounded-12px flex items-center justify-center text-18px font-bold shadow-sm text-transform-uppercase ${getAvatarColorClass(skill.name)}`}
-                >
-                  {skill.name.charAt(0).toUpperCase()}
-                </div>
+                <SkillAvatar name={skill.name} iconUrl={skill.iconUrl} size={48} />
                 <div className='min-w-0 flex flex-col gap-6px'>
                   <div className='flex items-center gap-8px'>
-                    <span className='text-16px font-600 text-t-primary'>{skill.name}</span>
+                    <span className='text-16px font-600 text-t-primary'>{getSkillDisplayName(skill, t)}</span>
                     <span className='rounded-4px border border-border-2 bg-fill-1 px-6px py-1px text-11px text-t-secondary'>
                       {sourceLabel(skill)}
                     </span>
@@ -305,6 +293,19 @@ const SkillDetailPage: React.FC = () => {
                   ))}
                 </div>
               )}
+              <div className='mt-12px flex flex-wrap items-center justify-between gap-8px text-12px text-t-tertiary'>
+                <span>{t('settings.skillMarket.startsNewConversation')}</span>
+                {addableAssistants.length === 0 && (
+                  <Button
+                    size='mini'
+                    type='text'
+                    data-testid='btn-open-assistants'
+                    onClick={() => void navigate('/assistants')}
+                  >
+                    {t('settings.skillMarket.openAssistants')}
+                  </Button>
+                )}
+              </div>
             </SectionCard>
           </div>
         )}

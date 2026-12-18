@@ -12,7 +12,7 @@ import { getSystemDir, ProcessConfig } from '@process/utils/initStorage';
 import { getZoomFactor, setZoomFactor } from '@process/utils/zoom';
 import { getCdpStatus, updateCdpConfig } from '@process/utils/configureChromium';
 import { getGpuStatus, setGpuUserOverride } from '@process/utils/gpuRecovery';
-import { initApplicationBridgeCore } from './applicationBridgeCore';
+import { initApplicationBridgeCore, initSkillMarketBridge } from './applicationBridgeCore';
 import type { IStartOnBootStatus } from '@/common/adapter/ipcBridge';
 import { restartApplication } from './restartApplication';
 import { HTHAuthService } from '@process/services/hth/authService';
@@ -339,6 +339,10 @@ export function initApplicationBridge(): void {
     },
   });
   setMainProcessHttpFetch((url, init) => coreIdentityService.fetch(url, init));
+  initSkillMarketBridge({
+    dataDir: path.join(getSystemDir().cacheDir, 'skill-market'),
+    captureContext: () => coreIdentityService.captureRequestContext(),
+  });
   const syncAssistants = async (
     request: HTHSyncAgentConfigsRequest,
     reportProgress?: (event: HTHSyncProgressEvent) => void

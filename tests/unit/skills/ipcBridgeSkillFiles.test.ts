@@ -3,7 +3,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fs } from '@/common/adapter/ipcBridge';
+import { fs, skillMarket, skillMutations } from '@/common/adapter/ipcBridge';
 import { fromBackendSkillFileNodes, resolveWebSkillFile } from '@/common/adapter/workspaceMapper';
 
 // Keep these spies available when Vitest runs the hoisted module factories before imports.
@@ -12,6 +12,10 @@ const mocks = vi.hoisted(() => ({
   nativeReadSkillFile: vi.fn(async () => 'native content'),
   webListSkillFiles: vi.fn(),
   webReadSkillFile: vi.fn(),
+  webImportSkill: vi.fn(),
+  webDeleteSkill: vi.fn(),
+  webListSkills: vi.fn(),
+  nativeSkillMetadata: vi.fn(),
 }));
 
 // The adapter creates native providers during module evaluation, so expose
@@ -24,7 +28,9 @@ vi.mock('@/common/platform/bridge', () => ({
           ? mocks.nativeListSkillFiles
           : channel === 'skills.files.read'
             ? mocks.nativeReadSkillFile
-            : vi.fn();
+            : channel === 'skill-market.local-metadata'
+              ? mocks.nativeSkillMetadata
+              : vi.fn();
       return { provider: vi.fn(), invoke };
     }),
     buildEmitter: vi.fn(() => ({
@@ -36,19 +42,24 @@ vi.mock('@/common/platform/bridge', () => ({
 
 // WebUI falls back to the generic filesystem endpoints; unrelated HTTP
 // providers stay inert so importing the shared adapter has no side effects.
-vi.mock('@/common/adapter/httpBridge', () => {
+vi.mock('@/common/adapter/httpBridge', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/common/adapter/httpBridge')>();
   const provider = () => ({ provider: vi.fn(), invoke: vi.fn() });
   const emitter = () => ({ on: vi.fn(() => vi.fn()), emit: vi.fn() });
   return {
-    httpGet: vi.fn(provider),
+    BackendHttpError: actual.BackendHttpError,
+    httpGet: vi.fn((path: string) =>
+      path === '/api/skills' ? { provider: vi.fn(), invoke: mocks.webListSkills } : provider()
+    ),
     httpPost: vi.fn((path: string) => {
       if (path === '/api/fs/dir') return { provider: vi.fn(), invoke: mocks.webListSkillFiles };
       if (path === '/api/fs/read') return { provider: vi.fn(), invoke: mocks.webReadSkillFile };
+      if (path === '/api/skills/import') return { provider: vi.fn(), invoke: mocks.webImportSkill };
       return provider();
     }),
     httpPut: vi.fn(provider),
     httpPatch: vi.fn(provider),
-    httpDelete: vi.fn(provider),
+    httpDelete: vi.fn(() => ({ provider: vi.fn(), invoke: mocks.webDeleteSkill })),
     httpRequest: vi.fn(),
     getBaseUrl: vi.fn(() => ''),
     stubProvider: vi.fn(() => ({ provider: vi.fn(), invoke: vi.fn() })),
@@ -79,6 +90,86 @@ describe('ipcBridge skill file platform dispatch', () => {
     // Do not leak the simulated renderer platform into other Node-environment tests.
     const win = globalThis as unknown as { window?: WindowWithElectron };
     delete win.window;
+  });
+
+  it('rejects market calls immediately in WebUI without forwarding unsupported native operations', async () => {
+    await expect(skillMarket.capabilities.invoke()).resolves.toEqual({
+      success: true,
+      data: { supported: false, installSupported: false },
+    });
+    await expect(skillMarket.list.invoke({ page: 1, pageSize: 24 })).resolves.toEqual({
+      success: false,
+      error: { code: 'SKILL_MARKET_UNSUPPORTED_ENVIRONMENT', retryable: false },
+    });
+  });
+
+  it('joins desktop display metadata without changing internal skill identifiers or paths', async () => {
+    setElectron(true);
+    const skills = [
+      { name: 'parenting-expert', location: '/skills/parenting-expert/SKILL.md', source: 'custom' },
+      { name: 'unknown-skill', location: '/skills/unknown-skill/SKILL.md', source: 'custom' },
+    ];
+    mocks.webListSkills.mockResolvedValue(skills);
+    mocks.nativeSkillMetadata.mockResolvedValue({
+      success: true,
+      data: { 'parenting-expert': { displayName: '育儿专家', iconUrl: 'https://example.com/icon.png' } },
+    });
+
+    const result = await fs.listAvailableSkills.invoke();
+
+    expect(result).toEqual([
+      { ...skills[0], displayName: '育儿专家', iconUrl: 'https://example.com/icon.png' },
+      skills[1],
+    ]);
+    expect(skills[0]).not.toHaveProperty('displayName');
+  });
+
+  it.each(['unavailable', 'rejected'])('keeps the skill list usable when display metadata is %s', async (failure) => {
+    setElectron(true);
+    const skills = [{ name: 'parenting-expert', location: '/skills/parenting-expert/SKILL.md', source: 'custom' }];
+    mocks.webListSkills.mockResolvedValue(skills);
+    if (failure === 'rejected') mocks.nativeSkillMetadata.mockRejectedValueOnce(new Error('IPC unavailable'));
+    else
+      mocks.nativeSkillMetadata.mockResolvedValueOnce({
+        success: false,
+        error: { code: 'SKILL_MARKET_BACKEND_UNAVAILABLE', retryable: true },
+      });
+
+    await expect(fs.listAvailableSkills.invoke()).resolves.toEqual(skills);
+  });
+
+  it('retains the HTTP skill catalog in WebUI without requesting desktop metadata', async () => {
+    const skills = [{ name: 'parenting-expert', location: '/skills/parenting-expert/SKILL.md', source: 'custom' }];
+    mocks.webListSkills.mockResolvedValue(skills);
+
+    await expect(fs.listAvailableSkills.invoke()).resolves.toEqual(skills);
+    expect(mocks.nativeSkillMetadata).not.toHaveBeenCalled();
+  });
+
+  it('routes desktop skill mutations through the coordinator while retaining WebUI HTTP imports', async () => {
+    const request = { skill_path: 'C:\\skills\\example.zip' };
+    const imported = { skill_name: 'example' };
+    mocks.webImportSkill.mockResolvedValue(imported);
+    await expect(fs.importSkills.invoke(request)).resolves.toEqual(imported);
+    expect(mocks.webImportSkill).toHaveBeenCalledWith(request);
+    setElectron(true);
+    vi.mocked(skillMutations.import.invoke).mockResolvedValue({ success: true, data: imported });
+    await expect(fs.importSkill.invoke(request)).resolves.toEqual(imported);
+    expect(skillMutations.import.invoke).toHaveBeenCalledWith(request);
+    expect(mocks.webImportSkill).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves structured Core import failures across the native coordinator', async () => {
+    setElectron(true);
+    vi.mocked(skillMutations.import.invoke).mockResolvedValue({
+      success: false,
+      error: { code: 'SKILL_IMPORT_FILE_TOO_LARGE', status: 422, details: { limit_bytes: 1024 } },
+    });
+    await expect(fs.importSkills.invoke({ skill_path: 'C:\\skills\\example.zip' })).rejects.toMatchObject({
+      code: 'SKILL_IMPORT_FILE_TOO_LARGE',
+      status: 422,
+      details: { limit_bytes: 1024 },
+    });
   });
 
   it('maps and sorts the recursive WebUI response with normalized paths', async () => {

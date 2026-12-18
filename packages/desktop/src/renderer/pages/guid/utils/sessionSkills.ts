@@ -8,6 +8,7 @@ export const GUID_SESSION_EXCLUDED_AUTO_INJECT_SKILL_IDS = ['aionui-config'] as 
 
 export type GuidSessionSkill = {
   name: string;
+  displayName?: string;
   description: string;
   source?: string;
   isAuto: boolean;

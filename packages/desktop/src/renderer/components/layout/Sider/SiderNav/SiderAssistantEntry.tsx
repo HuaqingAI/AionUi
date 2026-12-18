@@ -6,18 +6,20 @@
 
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Tooltip } from '@arco-design/web-react';
+import { Button, Tooltip } from '@arco-design/web-react';
 import { Ghost } from '@icon-park/react';
 import classNames from 'classnames';
 import type { SiderTooltipProps } from '@renderer/utils/ui/siderTooltip';
 
-interface SiderAssistantEntryProps {
+type SiderAssistantEntryProps = {
   isMobile: boolean;
   isActive: boolean;
   collapsed: boolean;
   siderTooltipProps: SiderTooltipProps;
   onClick: () => void;
-}
+  label?: string;
+  icon?: React.ReactNode;
+};
 
 const SiderAssistantEntry: React.FC<SiderAssistantEntryProps> = ({
   isMobile,
@@ -25,54 +27,33 @@ const SiderAssistantEntry: React.FC<SiderAssistantEntryProps> = ({
   collapsed,
   siderTooltipProps,
   onClick,
+  label,
+  icon,
 }) => {
   const { t } = useTranslation();
-
-  if (collapsed) {
-    return (
-      <Tooltip {...siderTooltipProps} content={t('settings.assistants')} position='right'>
-        <div
-          className={classNames(
-            'w-full h-34px flex items-center justify-center cursor-pointer transition-colors rd-8px text-t-primary',
-            isActive ? 'bg-fill-3' : 'hover:bg-fill-3 active:bg-fill-4'
-          )}
-          onClick={onClick}
-        >
-          <Ghost
-            theme='outline'
-            size='20'
-            fill='currentColor'
-            className='block leading-none shrink-0'
-            style={{ lineHeight: 0 }}
-          />
-        </div>
-      </Tooltip>
-    );
-  }
+  const title = label ?? t('settings.assistants');
 
   return (
-    <Tooltip {...siderTooltipProps} content={t('settings.assistants')} position='right'>
-      <div
+    <Tooltip {...siderTooltipProps} content={title} position='right'>
+      <Button
+        type='text'
+        aria-label={title}
+        aria-current={isActive ? 'page' : undefined}
         className={classNames(
-          'box-border group h-34px w-full flex items-center justify-start gap-8px ps-10px pe-8px rd-0.5rem cursor-pointer shrink-0 transition-all text-t-primary',
+          '!box-border !h-34px !w-full !flex !items-center !gap-8px !rd-8px !border-0 !text-t-primary shrink-0 transition-colors',
+          collapsed ? '!justify-center !p-0' : '!justify-start !ps-10px !pe-8px',
           isMobile && 'sider-action-btn-mobile',
-          isActive ? 'bg-fill-3' : 'hover:bg-fill-3 active:bg-fill-4'
+          isActive ? '!bg-fill-3' : '!bg-transparent hover:!bg-fill-3 active:!bg-fill-4'
         )}
         onClick={onClick}
       >
         <span className='size-22px flex items-center justify-center shrink-0 text-t-primary'>
-          <Ghost
-            theme='outline'
-            size='16'
-            fill='currentColor'
-            className='block leading-none'
-            style={{ lineHeight: 0 }}
-          />
+          {icon ?? (
+            <Ghost theme='outline' size={collapsed ? 20 : 16} fill='currentColor' className='block leading-none' />
+          )}
         </span>
-        <span className='collapsed-hidden text-t-primary text-14px font-[500] leading-24px'>
-          {t('settings.assistants')}
-        </span>
-      </div>
+        {!collapsed && <span className='text-t-primary text-14px font-[500] leading-24px'>{title}</span>}
+      </Button>
     </Tooltip>
   );
 };

@@ -59,6 +59,7 @@ const isAutoInjectedBuiltinSkill = (skill: SkillInfo): boolean => skill.source =
 const deriveBuiltinAutoSkills = (skills: SkillInfo[]): BuiltinAutoSkill[] =>
   skills.filter(isAutoInjectedBuiltinSkill).map((skill) => ({
     name: skill.name,
+    displayName: skill.displayName,
     description: skill.description,
   }));
 

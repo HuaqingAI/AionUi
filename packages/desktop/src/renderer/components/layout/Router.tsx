@@ -22,6 +22,7 @@ import { checkOpenCodeAndCodexManagedAgentHealthAfterAuth } from '@renderer/hook
 import { useDeepLink } from '@renderer/hooks/system/useDeepLink';
 import { TEAM_MODE_ENABLED } from '@/common/config/constants';
 import { isElectronDesktop } from '@/renderer/utils/platform';
+import { SWRConfig } from 'swr';
 const Conversation = React.lazy(() => import('@renderer/pages/conversation'));
 const Guid = React.lazy(() => import('@renderer/pages/guid'));
 const AgentSettings = React.lazy(() => import('@renderer/pages/settings/AgentSettings'));
@@ -29,6 +30,10 @@ const AgentRepairPage = React.lazy(() => import('@renderer/pages/settings/AgentS
 const AssistantSettings = React.lazy(() => import('@renderer/pages/settings/AssistantSettings'));
 const SkillsSettings = React.lazy(() => import('@renderer/pages/settings/SkillsSettings/SkillsHubSettings'));
 const SkillDetailPage = React.lazy(() => import('@renderer/pages/settings/SkillsSettings/SkillDetailPage'));
+const SkillMarketPage = React.lazy(() => import('@renderer/pages/SkillMarket'));
+const SkillMarketDetailPage = React.lazy(() =>
+  import('@renderer/pages/SkillMarket').then((module) => ({ default: module.SkillMarketDetailPage }))
+);
 const ToolsSettings = React.lazy(() => import('@renderer/pages/settings/ToolsSettings'));
 const AppearanceSettings = React.lazy(() => import('@renderer/pages/settings/AppearanceSettings'));
 const WebuiSettings = React.lazy(() => import('@renderer/pages/settings/WebuiSettings'));
@@ -44,9 +49,15 @@ const ScheduledTasksPage = React.lazy(() => import('@renderer/pages/cron/Schedul
 const TaskDetailPage = React.lazy(() => import('@renderer/pages/cron/ScheduledTasksPage/TaskDetailPage'));
 const TeamIndex = React.lazy(() => import('@renderer/pages/team'));
 
-const withRouteFallback = (Component: React.LazyExoticComponent<React.ComponentType>) => (
+const withRouteFallback = (Component: React.LazyExoticComponent<React.ComponentType>, isolateCache = false) => (
   <Suspense fallback={<AppLoader />}>
-    <Component />
+    {isolateCache ? (
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <Component />
+      </SWRConfig>
+    ) : (
+      <Component />
+    )}
   </Suspense>
 );
 
@@ -236,6 +247,8 @@ const PanelRoute: React.FC<{ layout: React.ReactElement }> = ({ layout }) => {
           />
           <Route path='/settings/model' element={withRouteFallback(ModeSettings)} />
           <Route path='/assistants' element={withRouteFallback(AssistantSettings)} />
+          <Route path='/skills-market' element={withRouteFallback(SkillMarketPage, true)} />
+          <Route path='/skills-market/:namespace/:slug' element={withRouteFallback(SkillMarketDetailPage, true)} />
           {/* Assistants moved out of Settings to a top-level entry; keep a redirect
               so old deep links / back-nav still land on the new page. */}
           <Route path='/settings/assistants' element={<Navigate to='/assistants' replace />} />

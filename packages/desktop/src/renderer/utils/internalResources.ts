@@ -6,6 +6,19 @@
 
 import type { TFunction } from 'i18next';
 
+/** Prefer a Chinese display name while keeping the internal skill name as the fallback. */
+export const getSkillDisplayName = (
+  skill: { name: string; displayName?: string; source?: string },
+  t: TFunction
+): string => {
+  const displayName = skill.displayName?.trim();
+  if (displayName && /\p{Script=Han}/u.test(displayName)) return displayName;
+  if (skill.source !== 'builtin') return skill.name;
+
+  const builtinName = t(`settings.skillsHub.builtinNames.${skill.name}`, { defaultValue: skill.name });
+  return /\p{Script=Han}/u.test(builtinName) ? builtinName : skill.name;
+};
+
 /** Localize built-in skill descriptions for display without changing the skill metadata. */
 export const getSkillDisplayDescription = (
   skill: { name: string; description?: string; source?: string },

@@ -100,6 +100,17 @@ vi.mock('react-i18next', () => ({
 
 import SkillsHubSettings from '@/renderer/pages/settings/SkillsSettings/SkillsHubSettings';
 
+const marketplaceSkill = {
+  name: 'parenting-expert',
+  displayName: '育儿专家',
+  iconUrl: 'https://example.com/parenting.png',
+  description: 'Family support.',
+  location: '/tmp/user-skills/parenting-expert',
+  is_auto_inject: false,
+  is_custom: true,
+  source: 'custom',
+};
+
 describe('SkillsHubSettings', () => {
   // The import action is now a TalkToButlerButton: open the menu, then click
   // "Import Skills" (the manual item) to run the manual import.
@@ -139,6 +150,47 @@ describe('SkillsHubSettings', () => {
   it('can be instantiated as JSX element (shallow)', () => {
     const element = <SkillsHubSettings />;
     expect(element.type).toBe(SkillsHubSettings);
+  });
+
+  it('shows marketplace Chinese names and icons while opening the original skill identifier', async () => {
+    mocks.listAvailableSkills.mockResolvedValue([marketplaceSkill]);
+    render(<SkillsHubSettings withWrapper={false} />);
+
+    const card = await screen.findByTestId('my-skill-card-parenting-expert');
+    expect(within(card).getByRole('heading', { name: '育儿专家' })).toBeInTheDocument();
+    expect(card.querySelector('img')).toHaveAttribute('src', marketplaceSkill.iconUrl);
+
+    fireEvent.click(card);
+    expect(searchParamsMock.navigate).toHaveBeenCalledWith('/settings/skills/detail/parenting-expert', {
+      state: { skillsTab: 'custom' },
+    });
+  });
+
+  it('falls back to the internal identifier and initial when Chinese metadata or an icon is unavailable', async () => {
+    mocks.listAvailableSkills.mockResolvedValue([{ ...marketplaceSkill, displayName: 'Parenting Expert' }]);
+    render(<SkillsHubSettings withWrapper={false} />);
+
+    const card = await screen.findByTestId('my-skill-card-parenting-expert');
+    expect(within(card).getByRole('heading', { name: 'parenting-expert' })).toBeInTheDocument();
+    fireEvent.error(card.querySelector('img') as HTMLImageElement);
+
+    expect(card.querySelector('img')).not.toBeInTheDocument();
+    expect(within(card).getByText('P')).toBeInTheDocument();
+  });
+
+  it('finds skills by Chinese display name and deletes them using the internal identifier', async () => {
+    mocks.listAvailableSkills.mockResolvedValue([marketplaceSkill]);
+    mocks.deleteSkill.mockResolvedValue(undefined);
+    render(<SkillsHubSettings withWrapper={false} />);
+    await screen.findByTestId('my-skill-card-parenting-expert');
+
+    fireEvent.change(screen.getByTestId('input-search-my-skills'), { target: { value: '育儿' } });
+    expect(screen.getByRole('heading', { name: '育儿专家' })).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('btn-delete-parenting-expert'));
+    const confirmation = mocks.modalConfirm.mock.calls.at(-1)?.[0] as { onOk: () => void };
+    confirmation.onOk();
+
+    await waitFor(() => expect(mocks.deleteSkill).toHaveBeenCalledWith({ skill_name: 'parenting-expert' }));
   });
 
   it('shows backend import failure detail for manual imports', async () => {

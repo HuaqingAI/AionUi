@@ -10,6 +10,9 @@ import { useThemeContext } from '@renderer/hooks/context/ThemeContext';
 import { SiderToolbar, SiderSearchEntry, SiderScheduledEntry, SiderAssistantEntry } from './SiderNav';
 import SiderFooter from './SiderFooter';
 import siderStyles from './Sider.module.css';
+import { AllApplication } from '@icon-park/react';
+import { useTranslation } from 'react-i18next';
+import { isElectronDesktop } from '@/renderer/utils/platform';
 
 const WorkspaceGroupedHistory = React.lazy(() => import('@renderer/pages/conversation/GroupedHistory'));
 const SettingsSider = React.lazy(() => import('@renderer/pages/settings/components/SettingsSider'));
@@ -20,6 +23,7 @@ interface SiderProps {
 }
 
 const Sider: React.FC<SiderProps> = ({ onSessionClick, collapsed = false }) => {
+  const { t } = useTranslation();
   const layout = useLayoutContext();
   const isMobile = layout?.isMobile ?? false;
   const location = useLocation();
@@ -106,6 +110,15 @@ const Sider: React.FC<SiderProps> = ({ onSessionClick, collapsed = false }) => {
     if (onSessionClick) {
       onSessionClick();
     }
+  };
+
+  const handleSkillMarketClick = () => {
+    cleanupSiderTooltips();
+    blurActiveElement();
+    closePreview();
+    setIsBatchMode(false);
+    void navigate('/skills-market');
+    onSessionClick?.();
   };
 
   const handleQuickThemeToggle = () => {
@@ -207,6 +220,17 @@ const Sider: React.FC<SiderProps> = ({ onSessionClick, collapsed = false }) => {
               siderTooltipProps={siderTooltipProps}
               onClick={handleAssistantClick}
             />
+            {isElectronDesktop() && (
+              <SiderAssistantEntry
+                isMobile={isMobile}
+                isActive={pathname.startsWith('/skills-market')}
+                collapsed={collapsed}
+                siderTooltipProps={siderTooltipProps}
+                onClick={handleSkillMarketClick}
+                label={t('settings.skillMarket.title')}
+                icon={<AllApplication theme='outline' size={collapsed ? 20 : 16} fill='currentColor' />}
+              />
+            )}
             {/* Scheduled tasks nav entry - fixed above scroll */}
             <SiderScheduledEntry
               isMobile={isMobile}

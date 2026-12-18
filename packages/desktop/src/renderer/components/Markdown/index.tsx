@@ -18,7 +18,7 @@ import { useOptionalPreviewContext } from '@/renderer/pages/conversation/Preview
 import { useConversationContextSafe } from '@/renderer/hooks/context/ConversationContext';
 import { downloadFileFromPath } from '@/renderer/utils/file/download';
 import classNames from 'classnames';
-import { Button, Image, Message } from '@arco-design/web-react';
+import { Button, Image, Link, Message } from '@arco-design/web-react';
 import React, { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { convertLatexDelimiters } from '@renderer/utils/chat/latexDelimiters';
@@ -45,13 +45,25 @@ type MarkdownViewProps = {
   onLocalFileLink?: (path: string, reference?: LocalFileLinkReference) => void | Promise<void>;
   /** Enable raw HTML rendering in markdown content. Use with caution — only for trusted sources. */
   allowHtml?: boolean;
+  /** Untrusted remote documents cannot access workspace files or render raw HTML. */
+  remoteOnly?: boolean;
 };
 
 const MarkdownView: React.FC<MarkdownViewProps> = React.memo(
-  ({ hiddenCodeCopyButton, codeStyle, className, onRef, onLocalFileLink, allowHtml, children: childrenProp }) => {
+  ({
+    hiddenCodeCopyButton,
+    codeStyle,
+    className,
+    onRef,
+    onLocalFileLink,
+    allowHtml,
+    remoteOnly = false,
+    children: childrenProp,
+  }) => {
     const { t } = useTranslation();
     const preview = useOptionalPreviewContext();
-    const workspace = useConversationContextSafe()?.workspace;
+    const conversation = useConversationContextSafe();
+    const workspace = remoteOnly ? undefined : conversation?.workspace;
     const [imagePreview, setImagePreview] = useState<{ src: string; alt: string } | null>(null);
 
     const handleImagePreview = useCallback((e: Event) => {
@@ -65,12 +77,12 @@ const MarkdownView: React.FC<MarkdownViewProps> = React.memo(
 
     const normalizedChildren = useMemo(() => {
       if (typeof childrenProp === 'string') {
-        let text = childrenProp.replace(/file:\/\//g, '');
+        let text = remoteOnly ? childrenProp : childrenProp.replace(/file:\/\//g, '');
         text = convertLatexDelimiters(text);
         return text;
       }
       return childrenProp;
-    }, [childrenProp]);
+    }, [childrenProp, remoteOnly]);
 
     const handleLinkClick = useCallback(
       (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -80,7 +92,8 @@ const MarkdownView: React.FC<MarkdownViewProps> = React.memo(
         if (!href) return;
         // Electron can use the built-in browser; WebUI opens a new browser tab.
         const httpUrl = parseHttpUrl(href);
-        if (httpUrl && preview && isElectronDesktop()) {
+        if (remoteOnly && !httpUrl) return;
+        if (!remoteOnly && httpUrl && preview && isElectronDesktop()) {
           preview.openBrowserTab(httpUrl);
           return;
         }
@@ -88,7 +101,7 @@ const MarkdownView: React.FC<MarkdownViewProps> = React.memo(
           console.error(t('messages.openLinkFailed'), error);
         });
       },
-      [t, preview]
+      [t, preview, remoteOnly]
     );
 
     const handleWorkspaceFileDownload = useCallback(
@@ -115,6 +128,7 @@ const MarkdownView: React.FC<MarkdownViewProps> = React.memo(
         code: (props: Record<string, unknown>) => (
           <CodeBlock
             {...(props as Parameters<typeof CodeBlock>[0])}
+            className={remoteOnly ? 'language-text' : (props.className as string | undefined)}
             codeStyle={codeStyle}
             hiddenCodeCopyButton={hiddenCodeCopyButton}
             diagramPanZoom
@@ -123,6 +137,15 @@ const MarkdownView: React.FC<MarkdownViewProps> = React.memo(
         a: ({ node: _node, ...rest }: Record<string, unknown>) => {
           const anchorProps = rest as React.AnchorHTMLAttributes<HTMLAnchorElement>;
           const rawHref = typeof anchorProps.href === 'string' ? anchorProps.href : '';
+          if (remoteOnly) {
+            const httpUrl = /^https?:\/\//i.test(rawHref) ? parseHttpUrl(rawHref) : null;
+            if (!httpUrl) return <span>{anchorProps.children}</span>;
+            return (
+              <Link href={httpUrl} target='_blank' rel='noopener noreferrer' onClick={handleLinkClick}>
+                {anchorProps.children}
+              </Link>
+            );
+          }
           const workspaceFilePath = resolveWorkspaceFileLinkPath(rawHref, workspace);
           if (workspaceFilePath) {
             return (
@@ -150,13 +173,14 @@ const MarkdownView: React.FC<MarkdownViewProps> = React.memo(
         td: MarkdownTd,
         img: ({ node: _node, ...rest }: Record<string, unknown>) => {
           const imgProps = rest as React.ImgHTMLAttributes<HTMLImageElement>;
+          if (remoteOnly && !/^https:\/\//i.test(imgProps.src || '')) return <span>{imgProps.alt || ''}</span>;
           return (
             <Button
               className='markdown-image-preview'
               aria-label={imgProps.alt || t('preview.preview')}
               onClick={handleImagePreview}
             >
-              {isLocalFilePath(imgProps.src || '') ? (
+              {!remoteOnly && isLocalFilePath(imgProps.src || '') ? (
                 <LocalImageView
                   src={decodeURIComponent(imgProps.src || '')}
                   alt={imgProps.alt || ''}
@@ -178,10 +202,14 @@ const MarkdownView: React.FC<MarkdownViewProps> = React.memo(
         onLocalFileLink,
         t,
         workspace,
+        remoteOnly,
       ]
     );
 
-    const rehypePlugins = useMemo(() => (allowHtml ? [rehypeRaw, rehypeKatex] : [rehypeKatex]), [allowHtml]);
+    const rehypePlugins = useMemo(
+      () => (allowHtml && !remoteOnly ? [rehypeRaw, rehypeKatex] : [rehypeKatex]),
+      [allowHtml, remoteOnly]
+    );
 
     return (
       <div className={classNames('relative w-full', className)}>
@@ -191,7 +219,11 @@ const MarkdownView: React.FC<MarkdownViewProps> = React.memo(
               remarkPlugins={MARKDOWN_REMARK_PLUGINS}
               rehypePlugins={rehypePlugins}
               components={components}
-              urlTransform={(url) => (resolveLocalFileLinkPath(url) ? url : defaultUrlTransform(url))}
+              skipHtml={remoteOnly}
+              urlTransform={(url) => {
+                if (remoteOnly) return /^https?:\/\//i.test(url) && parseHttpUrl(url) ? defaultUrlTransform(url) : '';
+                return resolveLocalFileLinkPath(url) ? url : defaultUrlTransform(url);
+              }}
             >
               {normalizedChildren}
             </ReactMarkdown>

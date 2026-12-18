@@ -87,6 +87,7 @@ const GuidPage: React.FC = () => {
         setAllSkills(
           visibleAvailableSkills.map((s) => ({
             name: s.name,
+            displayName: s.displayName,
             description: s.description,
             source: s.source,
             isAuto: s.source === 'builtin' && s.is_auto_inject,

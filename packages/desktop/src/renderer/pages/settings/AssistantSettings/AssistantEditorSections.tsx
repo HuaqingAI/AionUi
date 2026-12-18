@@ -12,6 +12,7 @@ import { useAgentLogos, resolveAgentAvatar } from '@/renderer/utils/model/agentL
 import ThemedLogo from '@/renderer/components/agent/ThemedLogo';
 import type { AvailableBackend } from './types';
 import { filterAssistantEditorBackends } from './assistantUtils';
+import { getSkillDisplayName } from '@/renderer/utils/internalResources';
 import { AionInlineSearchInput } from '@/renderer/components/base';
 import { DROPDOWN_SEARCH_THRESHOLD } from '@/renderer/components/agent/runtimeSelectorOptions';
 import { Avatar, Select, Tag } from '@arco-design/web-react';
@@ -242,20 +243,20 @@ const AssistantEditorSections: React.FC<AssistantEditorSectionsProps> = ({ edito
     const optionMap = new Map<string, { value: string; label: string; isAuto?: boolean; disabled?: boolean }>();
 
     pendingSkills.forEach((skill) => {
-      optionMap.set(skill.name, { value: skill.name, label: skill.name });
+      optionMap.set(skill.name, { value: skill.name, label: getSkillDisplayName(skill, t) });
     });
 
     availableSkills.forEach((skill) => {
       optionMap.set(skill.name, {
         value: skill.name,
-        label: skill.name,
+        label: getSkillDisplayName(skill, t),
       });
     });
 
     builtinAutoSkills.forEach((skill) => {
       optionMap.set(skill.name, {
         value: skill.name,
-        label: skill.name,
+        label: getSkillDisplayName({ ...skill, source: 'builtin' }, t),
         isAuto: true,
       });
     });

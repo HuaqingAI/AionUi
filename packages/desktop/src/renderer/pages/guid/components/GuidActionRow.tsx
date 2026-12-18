@@ -20,7 +20,7 @@ import { useLayoutContext } from '@/renderer/hooks/context/LayoutContext';
 import { getCleanFileNames, FileService } from '@/renderer/services/FileService';
 import { iconColors } from '@/renderer/styles/colors';
 import { isElectronDesktop } from '@/renderer/utils/platform';
-import { getSkillDisplayDescription } from '@/renderer/utils/internalResources';
+import { getSkillDisplayDescription, getSkillDisplayName } from '@/renderer/utils/internalResources';
 import type { AcpModelInfo } from '../types';
 import type { GuidSessionSkill } from '../utils/sessionSkills';
 import { getAvailableModels } from '../utils/modelUtils';
@@ -207,7 +207,11 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
 
   const skillKeyword = skillQuery.trim().toLowerCase();
   const filteredSkills = skillKeyword
-    ? allSkills.filter((skill) => skill.name.toLowerCase().includes(skillKeyword))
+    ? allSkills.filter(
+        (skill) =>
+          skill.name.toLowerCase().includes(skillKeyword) ||
+          getSkillDisplayName(skill, t).toLowerCase().includes(skillKeyword)
+      )
     : allSkills;
   const mcpKeyword = mcpQuery.trim().toLowerCase();
   const filteredMcpServers = mcpKeyword
@@ -367,7 +371,7 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
           multiSelect: true,
           options: allSkills.map((skill) => ({
             key: skill.name,
-            label: skill.name,
+            label: getSkillDisplayName(skill, t),
             description: getSkillDisplayDescription(skill, t) || undefined,
             active: isSkillChecked(skill),
           })),
@@ -511,7 +515,7 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
                   onClick={(e: React.MouseEvent) => e.stopPropagation()}
                   onChange={() => onToggleSkill(skill.name, skill.isAuto)}
                 >
-                  <span className='text-13px'>{skill.name}</span>
+                  <span className='text-13px'>{getSkillDisplayName(skill, t)}</span>
                 </Checkbox>
               </Menu.Item>
             ))}

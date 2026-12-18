@@ -745,6 +745,59 @@ describe('HTHCoreIdentityService', () => {
   });
 });
 
+describe('account-bound Core requests', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps the original account authorization and CSRF protection for a captured write', async () => {
+    const { service, fetchMock } = await remoteIdentityFixture();
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ user: REMOTE_IDENTITY })));
+    const context = await service.captureRequestContext();
+    fetchMock.mockResolvedValueOnce(new Response('{}', { headers: { 'Content-Type': 'application/json' } }));
+
+    await context.fetch('/api/skills/import', { method: 'POST', body: '{}' });
+
+    expect(context.scope).toBe(REMOTE_IDENTITY.id);
+    const [url, request] = fetchMock.mock.calls.at(-1)!;
+    expect(url).toBe('http://127.0.0.1:64722/api/skills/import');
+    const headers = new Headers(request.headers);
+    expect(headers.get('authorization')).toBe('Bearer desktop-core-access');
+    expect(headers.get('x-csrf-token')).toBe('desktop-core-csrf');
+  });
+
+  it('rejects a captured operation after logout and even after the same account logs back in', async () => {
+    const { service, fetchMock } = await remoteIdentityFixture();
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ user: REMOTE_IDENTITY })));
+    const context = await service.captureRequestContext();
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 200 }));
+    await service.clear();
+    const callsAfterLogout = fetchMock.mock.calls.length;
+    await expect(context.fetch('/api/skills/import', { method: 'POST' })).rejects.toThrow('identity changed');
+    expect(fetchMock).toHaveBeenCalledTimes(callsAfterLogout);
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(sessionResponse('new-access', 'new-csrf'));
+    await service.establish(HTH_ACCESS);
+    const callsAfterLogin = fetchMock.mock.calls.length;
+    await expect(context.fetch('/api/skills/import', { method: 'POST' })).rejects.toThrow('identity changed');
+    expect(fetchMock).toHaveBeenCalledTimes(callsAfterLogin);
+  });
+
+  it('cannot capture an unauthenticated context or forward its credentials to another origin', async () => {
+    const { service, fetchMock } = identityServiceFixture();
+    await expect(service.captureRequestContext()).rejects.toThrow('unavailable');
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(sessionResponse('desktop-access', 'desktop-csrf'))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ user: REMOTE_IDENTITY })));
+    await service.establish(HTH_ACCESS);
+    const context = await service.captureRequestContext();
+    const callsBefore = fetchMock.mock.calls.length;
+    await expect(context.fetch('https://api.skillhub.cn/api/skills')).rejects.toThrow('Core API path');
+    expect(fetchMock).toHaveBeenCalledTimes(callsBefore);
+  });
+});
+
 describe('addCoreAuthorization', () => {
   it('does not replace authorization for another server', () => {
     const headers = { Authorization: 'Bearer another-service' };

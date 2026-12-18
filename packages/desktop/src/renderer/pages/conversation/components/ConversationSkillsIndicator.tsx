@@ -7,7 +7,7 @@
 import { ipcBridge } from '@/common';
 import type { TChatConversation } from '@/common/config/storage';
 import { iconColors } from '@/renderer/styles/colors';
-import { filterVisibleSkills, isAionUiInternalResource } from '@/renderer/utils/internalResources';
+import { filterVisibleSkills, getSkillDisplayName, isAionUiInternalResource } from '@/renderer/utils/internalResources';
 import { Popover } from '@arco-design/web-react';
 import { Lightning } from '@icon-park/react';
 import React from 'react';
@@ -39,6 +39,7 @@ const ConversationSkillsIndicator: React.FC<ConversationSkillsIndicatorProps> = 
   if (names.length === 0) return null;
 
   const descriptionByName = new Map((skillIndex ?? []).map((s) => [s.name, s.description]));
+  const skillByName = new Map((skillIndex ?? []).map((skill) => [skill.name, skill]));
 
   const handleSkillClick = (skillName: string) => {
     navigate(`/settings/skills?highlight=${encodeURIComponent(skillName)}`);
@@ -57,7 +58,7 @@ const ConversationSkillsIndicator: React.FC<ConversationSkillsIndicatorProps> = 
             onClick={() => handleSkillClick(name)}
             title={descriptionByName.get(name) ?? ''}
           >
-            {name}
+            {getSkillDisplayName(skillByName.get(name) ?? { name }, t)}
           </div>
         ))}
       </div>

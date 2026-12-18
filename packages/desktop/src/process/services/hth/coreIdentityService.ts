@@ -29,6 +29,13 @@ export type CoreRemoteIdentity = { id: string; username: string; email?: string 
 
 export type CoreRemoteSession = { identity: CoreRemoteIdentity; headers: Record<string, string>; expiresAt?: number };
 
+export type CoreRequestContext = {
+  scope: string;
+  generation: string;
+  assertCurrent: () => void;
+  fetch: (pathname: string, init?: RequestInit) => Promise<Response>;
+};
+
 type CoreIdentityContext = { email: string; source: string; port: number; bootstrapSecret: string };
 
 type RemoteIdentityRead = {
@@ -316,9 +323,12 @@ export class HTHCoreIdentityService {
     this.remoteIdentityCache = undefined;
   }
 
-  async fetch(url: string, init?: RequestInit): Promise<Response> {
-    const context = this.identityContext;
-    const generation = this.identityGeneration;
+  private async fetchWithIdentity(
+    url: string,
+    init: RequestInit | undefined,
+    context: CoreIdentityContext | undefined,
+    generation: number
+  ): Promise<Response> {
     if (context && isBackendUrl(url, context.port) && this.isCurrentContext(context, generation)) {
       await this.ensureCoreSession(context, generation);
       if (!this.isCurrentContext(context, generation)) throw new Error('AionCore identity changed during request');
@@ -339,6 +349,45 @@ export class HTHCoreIdentityService {
       ...init,
       headers: fetchHeaders,
     });
+  }
+
+  async fetch(url: string, init?: RequestInit): Promise<Response> {
+    return this.fetchWithIdentity(url, init, this.identityContext, this.identityGeneration);
+  }
+
+  /** Bind a long-running desktop operation to its original account and Core instance. */
+  async captureRequestContext(): Promise<CoreRequestContext> {
+    const context = this.identityContext;
+    const generation = this.identityGeneration;
+    if (!context || !this.isCurrentContext(context, generation)) {
+      throw new Error('The desktop identity is unavailable');
+    }
+    const identity = await this.getRemoteIdentity();
+    if (!identity || !this.isCurrentContext(context, generation)) {
+      throw new Error('The desktop identity changed during context capture');
+    }
+    const assertCurrent = () => {
+      if (!this.isCurrentContext(context, generation)) throw new Error('The desktop identity changed');
+    };
+    return {
+      scope: identity.id,
+      generation: `${generation}:${context.port}`,
+      assertCurrent,
+      fetch: async (pathname, init) => {
+        assertCurrent();
+        if (!pathname.startsWith('/api/') || pathname.startsWith('//') || /[\\?#]/.test(pathname)) {
+          throw new Error('An absolute Core API path is required');
+        }
+        const response = await this.fetchWithIdentity(
+          `http://127.0.0.1:${context.port}${pathname}`,
+          init,
+          context,
+          generation
+        );
+        assertCurrent();
+        return response;
+      },
+    };
   }
 
   /** Read the active desktop identity without exposing its credentials. */
