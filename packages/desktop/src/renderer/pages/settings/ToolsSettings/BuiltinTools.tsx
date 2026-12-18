@@ -10,6 +10,17 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next';
 import type { IRuntimeStatusEvent, RuntimeDiagnosticItem, RuntimeDiagnosticStatus } from '@/common/adapter/ipcBridge';
 import { ipcBridge } from '@/common';
+import ThemedLogo from '@/renderer/components/agent/ThemedLogo';
+import DingTalkLogo from '@/renderer/assets/channel-logos/dingtalk.svg';
+import BeisenLogo from '@/renderer/assets/logos/tools/beisen.svg';
+import GoogleWorkspaceLogo from '@/renderer/assets/logos/tools/google-workspace.svg';
+import NoxinfluencerLogo from '@/renderer/assets/logos/tools/noxinfluencer.svg';
+import OfficeLogo from '@/renderer/assets/logos/tools/office.svg';
+import PythonLogo from '@/renderer/assets/logos/tools/python.svg';
+import ShopifyLogo from '@/renderer/assets/logos/tools/shopify.svg';
+import UvLogo from '@/renderer/assets/logos/tools/uv.svg';
+import ZiniaoLogo from '@/renderer/assets/logos/tools/ziniao.svg';
+import { resolveAgentLogo, useAgentLogos } from '@/renderer/utils/model/agentLogo';
 import styles from './BuiltinTools.module.css';
 
 const UNAVAILABLE_STATUSES = new Set<RuntimeDiagnosticStatus>(['missing', 'broken', 'failed']);
@@ -29,6 +40,17 @@ const TOOL_DISPLAY_NAMES: Record<string, string> = {
   'beisen-cli': 'Beisen CLI',
 };
 const TOOL_DISPLAY_ORDER = new Map(Object.keys(TOOL_DISPLAY_NAMES).map((id, index) => [id, index]));
+const TOOL_LOGOS: Record<string, { src: string; tintable: boolean }> = {
+  uv: { src: UvLogo, tintable: true },
+  python: { src: PythonLogo, tintable: true },
+  'shopify-cli': { src: ShopifyLogo, tintable: true },
+  'ziniao-open': { src: ZiniaoLogo, tintable: false },
+  dws: { src: DingTalkLogo, tintable: false },
+  'googleworkspace-cli': { src: GoogleWorkspaceLogo, tintable: false },
+  'noxinfluencer-cli': { src: NoxinfluencerLogo, tintable: false },
+  officecli: { src: OfficeLogo, tintable: true },
+  'beisen-cli': { src: BeisenLogo, tintable: false },
+};
 
 type BuiltinToolItem = RuntimeDiagnosticItem & { availabilityStatus: RuntimeDiagnosticStatus };
 
@@ -69,6 +91,7 @@ function runtimeStatusItemId(event: IRuntimeStatusEvent): string | null {
 
 const BuiltinTools: React.FC = () => {
   const { t } = useTranslation();
+  const agentLogos = useAgentLogos();
   const tRef = useRef(t);
   const [items, setItems] = useState<BuiltinToolItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -395,6 +418,8 @@ const BuiltinTools: React.FC = () => {
             savingIds.has(item.id);
           const isCli = item.kind === 'managed-node-tool';
           const label = TOOL_DISPLAY_NAMES[item.id] ?? item.label;
+          const bundledLogo = TOOL_LOGOS[item.id];
+          const logo = bundledLogo?.src ?? resolveAgentLogo(agentLogos, { backend: item.id });
           // Package metadata is authoritative for CLIs; runtime commands include
           // names, build details and sometimes extra output around the version.
           const version = (item.installedVersion || item.versionOutput)?.match(
@@ -416,8 +441,14 @@ const BuiltinTools: React.FC = () => {
               className={`${styles.row} grid grid-cols-1 items-center gap-x-16px gap-y-10px rounded-12px border border-solid border-transparent bg-base px-14px py-10px transition-all duration-180 hover:border-border-1`}
             >
               <div className={`flex min-w-0 items-center gap-12px ${isCli ? '' : styles.runtimeIdentity}`}>
-                <span className='flex h-32px w-32px shrink-0 items-center justify-center rounded-8px bg-fill-2 text-t-primary'>
-                  {isCli ? <CodeComputer size={22} /> : <Tool size={22} />}
+                <span className='flex h-32px w-32px shrink-0 items-center justify-center rounded-8px bg-fill-2 text-t-primary grayscale'>
+                  <ThemedLogo
+                    src={logo}
+                    tintable={bundledLogo?.tintable}
+                    alt=''
+                    className='block h-22px w-22px object-contain'
+                    fallback={isCli ? <CodeComputer size={22} /> : <Tool size={22} />}
+                  />
                 </span>
                 <div className='flex min-w-0 flex-wrap items-center gap-8px'>
                   <Typography.Text className='text-14px font-medium text-t-primary'>{label}</Typography.Text>

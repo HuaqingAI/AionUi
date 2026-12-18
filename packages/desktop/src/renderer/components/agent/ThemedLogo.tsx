@@ -16,7 +16,8 @@
  * keep rendering through a regular `<img>` unchanged.
  *
  * Tintability is detected from the asset content itself (the SVG contains
- * `currentColor`) and cached per URL — no manual logo lists to maintain.
+ * `currentColor`) and cached per URL. Known bundled assets can declare it
+ * explicitly without fetching a data: or file: URL.
  */
 
 import { LinkCloud } from '@icon-park/react';
@@ -100,14 +101,26 @@ export type ThemedLogoProps = {
   className?: string;
   style?: React.CSSProperties;
   title?: string;
-  /** Rendered when `src` is empty. */
+  /** Known monochrome assets can skip SVG detection, including bundled data URLs. */
+  tintable?: boolean;
+  /** Rendered when `src` is empty or the image fails to load. */
   fallback?: React.ReactNode;
 };
 
-const ThemedLogo: React.FC<ThemedLogoProps> = ({ src, alt, className, style, title, fallback = null }) => {
-  const tintable = useTintableLogo(src);
+const ThemedLogo: React.FC<ThemedLogoProps> = ({
+  src,
+  alt,
+  className,
+  style,
+  title,
+  tintable: tintableOverride,
+  fallback = null,
+}) => {
+  const detectedTintable = useTintableLogo(tintableOverride === undefined ? src : undefined);
+  const tintable = tintableOverride ?? detectedTintable;
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
-  if (!src) return <>{fallback}</>;
+  if (!src || src === failedSrc) return <>{fallback}</>;
 
   // Detection still in flight — render nothing visible (avoids the black
   // flash of a tintable SVG rendered through <img> before detection settles).
@@ -122,7 +135,7 @@ const ThemedLogo: React.FC<ThemedLogoProps> = ({ src, alt, className, style, tit
   }
 
   if (tintable) {
-    const maskImage = `url("${encodeURI(src)}")`;
+    const maskImage = `url(${JSON.stringify(src)})`;
     return (
       <span
         role={alt ? 'img' : undefined}
@@ -148,7 +161,9 @@ const ThemedLogo: React.FC<ThemedLogoProps> = ({ src, alt, className, style, tit
     );
   }
 
-  return <img src={src} alt={alt} title={title} className={className} style={style} />;
+  return (
+    <img src={src} alt={alt} title={title} className={className} style={style} onError={() => setFailedSrc(src)} />
+  );
 };
 
 /**

@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   runtimeDiagnosticsStatusOnMock: vi.fn(),
   runtimeLocalStatusOnMock: vi.fn(),
   shellOpenFileMock: vi.fn(),
+  useAgentLogosMock: vi.fn(),
 }));
 
 vi.mock('react-i18next', () => ({
@@ -103,6 +104,12 @@ vi.mock('@/common', () => ({
 vi.mock('@/renderer/utils/platform', () => ({
   isElectronDesktop: () => true,
   openExternalUrl: vi.fn(),
+  resolveBackendAssetUrl: (url: string) => url,
+}));
+
+vi.mock('@/renderer/utils/model/agentLogo', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/renderer/utils/model/agentLogo')>()),
+  useAgentLogos: mocks.useAgentLogosMock,
 }));
 
 vi.mock('@/renderer/components/settings/SettingsModal/settingsViewContext', () => ({
@@ -200,6 +207,7 @@ const BUILTIN_TOOL_DISPLAY_NAMES = [
 
 beforeEach(() => {
   vi.stubGlobal('__APP_VERSION__', '2.1.13');
+  mocks.useAgentLogosMock.mockReturnValue({});
   mocks.quitAndInstallMock.mockResolvedValue(undefined);
   mocks.autoUpdateCheckMock.mockResolvedValue({ success: true });
   mocks.updateCheckMock.mockResolvedValue({
@@ -396,6 +404,37 @@ describe('AboutModalContent update ready state', () => {
 });
 
 describe('BuiltinTools management', () => {
+  it('shows the corresponding agent catalog logos for Codex and OpenCode', async () => {
+    mocks.useAgentLogosMock.mockReturnValue({
+      codex: '/api/assets/logos/codex.png',
+      opencode: '/api/assets/logos/opencode.png',
+    });
+    render(<BuiltinTools />);
+
+    const codexRow = await screen.findByRole('group', { name: 'Codex CLI' });
+    const opencodeRow = screen.getByRole('group', { name: 'OpenCode CLI' });
+
+    expect(codexRow.querySelector('img')).toHaveAttribute('src', '/api/assets/logos/codex.png');
+    expect(opencodeRow.querySelector('img')).toHaveAttribute('src', '/api/assets/logos/opencode.png');
+  });
+
+  it('retains a generic icon for an unknown CLI without an available logo', async () => {
+    mocks.runtimeDiagnosticsListMock.mockResolvedValue([
+      {
+        ...createDiagnosticItems().find((item) => item.id === 'opencode'),
+        id: 'custom-cli',
+        label: 'Custom CLI',
+      },
+    ]);
+    render(<BuiltinTools />);
+
+    const customRow = await screen.findByRole('group', { name: 'Custom CLI' });
+
+    expect(within(customRow).getByText('Custom CLI')).toBeInTheDocument();
+    expect(customRow.querySelector('svg')).toBeInTheDocument();
+    expect(customRow.querySelector('img')).toBeNull();
+  });
+
   it('automatically checks all eleven tools once when the list is opened without connection notifications', async () => {
     render(<BuiltinTools />);
 

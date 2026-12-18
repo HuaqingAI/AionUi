@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ThemedLogo, {
@@ -85,6 +85,17 @@ describe('detectTintableLogo', () => {
 });
 
 describe('ThemedLogo', () => {
+  it('tints a known monochrome bundled logo without fetching its source', () => {
+    const fetchMock = stubFetch(() => Promise.reject(new Error('File URL cannot be fetched')));
+    const src = 'data:image/svg+xml,%3Csvg%20fill=%22currentColor%22/%3E';
+    render(<ThemedLogo src={src} alt='Python logo' tintable />);
+
+    const logo = screen.getByRole('img', { name: 'Python logo' });
+    expect(logo.tagName).toBe('SPAN');
+    expect(logo.style.maskImage).toContain(src);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('re-renders a currentColor svg as a tinted mask with the accessible name', async () => {
     stubFetch(() => Promise.resolve(svgResponse('<svg fill="currentColor"></svg>')));
     const { container } = render(<ThemedLogo src={uniqueSvgUrl()} alt='OpenAI logo' />);
@@ -131,6 +142,27 @@ describe('ThemedLogo', () => {
   it('renders the fallback node when src is empty', () => {
     render(<ThemedLogo src={null} alt='none' fallback={<span data-testid='logo-fallback' />} />);
     expect(screen.getByTestId('logo-fallback')).toBeInTheDocument();
+  });
+
+  it('replaces an image that fails to load with the supplied fallback', () => {
+    render(<ThemedLogo src='/missing-logo.png' alt='Tool logo' fallback={<span data-testid='logo-fallback' />} />);
+
+    fireEvent.error(screen.getByRole('img', { name: 'Tool logo' }));
+
+    expect(screen.getByTestId('logo-fallback')).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: 'Tool logo' })).toBeNull();
+  });
+
+  it('tries a new image source after the previous image failed to load', () => {
+    const { rerender } = render(
+      <ThemedLogo src='/old-logo.png' alt='Tool logo' fallback={<span data-testid='logo-fallback' />} />
+    );
+    fireEvent.error(screen.getByRole('img', { name: 'Tool logo' }));
+
+    rerender(<ThemedLogo src='/new-logo.png' alt='Tool logo' fallback={<span data-testid='logo-fallback' />} />);
+
+    expect(screen.getByRole('img', { name: 'Tool logo' })).toHaveAttribute('src', '/new-logo.png');
+    expect(screen.queryByTestId('logo-fallback')).toBeNull();
   });
 
   it('stays hidden during detection to avoid first-paint black flash', () => {
