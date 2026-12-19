@@ -44,6 +44,7 @@ import type { SessionRef } from '@/common/adapter/ipcBridge';
 import CrossSessionDisabledBanner from '@/renderer/components/chat/CrossSessionDisabledBanner';
 import { useCrossSessionMessageEnabled } from '@/renderer/hooks/chat/useCrossSessionMessageEnabled';
 import { emitter, useAddEventListener } from '@/renderer/utils/emitter';
+import { filterVisibleSkills, getSkillDisplayName } from '@/renderer/utils/internalResources';
 import { type ChatFileRef, isChatFileRef, uploadFileRef } from '@/common/types/chatFile';
 import { localSelectionItems, mergeFileSelectionItems } from '@/renderer/utils/file/fileSelection';
 import { collectChatFileRefs, splitChatFileRefs } from '@/renderer/utils/file/messageFiles';
@@ -53,6 +54,7 @@ import { Button, Message, Tag } from '@arco-design/web-react';
 import { Brain, Lightning, MagicHat, Shield } from '@icon-park/react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import useSWR from 'swr';
 import { classifyConversationBusyError } from '../conversationBusyError';
 import { useAionrsMessage } from './useAionrsMessage';
 import type { AionrsModelSelection } from './useAionrsModelSelection';
@@ -132,6 +134,9 @@ const AionrsSendBox: React.FC<{
   const isMobile = Boolean(layout?.isMobile);
   const conversationContext = useConversationContextSafe();
   const loadedSkills = conversationContext?.loadedSkills ?? [];
+  const { data: skillIndex } = useSWR(isMobile && loadedSkills.length > 0 ? 'skills-index' : null, () =>
+    ipcBridge.fs.listAvailableSkills.invoke().then(filterVisibleSkills)
+  );
   const loadedMcpStatuses =
     conversationContext?.loadedMcpStatuses ??
     (conversationContext?.loadedMcpServers ?? []).map<IConversationMcpStatus>((name) => ({
@@ -644,9 +649,10 @@ const AionrsSendBox: React.FC<{
     }
 
     if (loadedSkills.length > 0) {
+      const skillByName = new Map((skillIndex ?? []).map((skill) => [skill.name, skill]));
       const skillOptions: MobileActionSheetOption[] = loadedSkills.map((name) => ({
         key: name,
-        label: `/${name}`,
+        label: getSkillDisplayName(skillByName.get(name) ?? { name }, t),
       }));
       entries.push({
         key: 'skills',
@@ -704,6 +710,7 @@ const AionrsSendBox: React.FC<{
     runtimeMode,
     runtimeThoughtLevel,
     setContent,
+    skillIndex,
     t,
   ]);
 

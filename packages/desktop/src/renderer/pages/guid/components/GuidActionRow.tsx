@@ -39,6 +39,7 @@ import {
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import styles from '../index.module.css';
+import GuidSearchableSubMenu from './GuidSearchableSubMenu';
 
 /**
  * Shared shell for the skills / MCP submenu popups: an optional pinned search
@@ -481,7 +482,7 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
         </Menu.Item>
       )}
       {allSkills.length > 0 && (
-        <Menu.SubMenu
+        <GuidSearchableSubMenu
           key='skills'
           title={
             <div className='flex items-center gap-8px'>
@@ -491,7 +492,8 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
               </span>
             </div>
           }
-          triggerProps={{ trigger: 'click', popupStyle: { overflowX: 'hidden' } }}
+          popupStyle={{ overflowX: 'hidden' }}
+          onSelect={() => handlePlusDropdownVisibleChange(false)}
         >
           <SubmenuSearchList
             showSearch={showSkillSearch}
@@ -520,10 +522,10 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
               </Menu.Item>
             ))}
           </SubmenuSearchList>
-        </Menu.SubMenu>
+        </GuidSearchableSubMenu>
       )}
       {mcpServers.length > 0 && (
-        <Menu.SubMenu
+        <GuidSearchableSubMenu
           key='mcp'
           title={
             <div className='flex items-center gap-8px'>
@@ -533,7 +535,8 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
               </span>
             </div>
           }
-          triggerProps={{ trigger: 'click', popupStyle: { overflowX: 'hidden' } }}
+          popupStyle={{ overflowX: 'hidden' }}
+          onSelect={() => handlePlusDropdownVisibleChange(false)}
         >
           <SubmenuSearchList
             showSearch={showMcpSearch}
@@ -565,7 +568,7 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
               </Menu.Item>
             ))}
           </SubmenuSearchList>
-        </Menu.SubMenu>
+        </GuidSearchableSubMenu>
       )}
     </Menu>
   );
@@ -596,7 +599,12 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
               )}
             </span>
           ) : (
-            <Dropdown trigger='click' onVisibleChange={handlePlusDropdownVisibleChange} droplist={menuContent}>
+            <Dropdown
+              trigger='click'
+              popupVisible={isPlusDropdownOpen}
+              onVisibleChange={handlePlusDropdownVisibleChange}
+              droplist={menuContent}
+            >
               <span className='flex items-center gap-4px cursor-pointer lh-[1]'>
                 <Button
                   type='secondary'

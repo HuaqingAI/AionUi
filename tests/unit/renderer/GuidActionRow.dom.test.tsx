@@ -82,9 +82,25 @@ vi.mock('@icon-park/react', () => {
     Lightning: Icon,
     Paperclip: Icon,
     Plus: Icon,
+    Right: Icon,
     Search: Icon,
     Shield: Icon,
     UploadOne: Icon,
+  };
+});
+
+vi.mock('@/renderer/pages/guid/components/GuidSearchableSubMenu', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/renderer/pages/guid/components/GuidSearchableSubMenu')>();
+  return {
+    default: (props: React.ComponentProps<typeof actual.default>) =>
+      environment.realMenu ? (
+        <actual.default {...props} />
+      ) : (
+        <div role='group'>
+          <div data-testid='submenu-title'>{props.title}</div>
+          <div data-testid='submenu-body'>{props.children}</div>
+        </div>
+      ),
   };
 });
 
@@ -128,24 +144,7 @@ vi.mock('@arco-design/web-react', async (importOriginal) => {
     }
   );
   return {
-    Button: ({
-      children,
-      disabled,
-      onClick,
-      loading: _loading,
-      shape: _shape,
-      icon: _icon,
-      ...props
-    }: {
-      children?: React.ReactNode;
-      disabled?: boolean;
-      onClick?: () => void;
-      [key: string]: unknown;
-    }) => (
-      <button type='button' disabled={disabled} onClick={onClick} {...props}>
-        {children}
-      </button>
-    ),
+    Button: actual.Button,
     Checkbox: (props: React.ComponentProps<typeof actual.Checkbox>) =>
       environment.realMenu ? (
         <actual.Checkbox {...props} />
@@ -318,10 +317,16 @@ describe('GuidActionRow skill/MCP submenu search', () => {
     expect(screen.getByTestId('guid-mcp-search')).toBeInTheDocument();
   });
 
-  it.each(['skills', 'mcp'] as const)(
-    'keeps the real %s popup open while searching after the pointer leaves',
-    async (kind) => {
+  it.each([
+    { kind: 'skills', isDesktop: true },
+    { kind: 'skills', isDesktop: false },
+    { kind: 'mcp', isDesktop: true },
+    { kind: 'mcp', isDesktop: false },
+  ] as const)(
+    'opens the real $kind submenu on hover and keeps its focused search open on desktop=$isDesktop',
+    async ({ kind, isDesktop }) => {
       environment.realMenu = true;
+      environment.isDesktop = isDesktop;
       const onToggleSkill = vi.fn();
       const onToggleMcpServer = vi.fn();
       renderActionRow({
@@ -336,21 +341,26 @@ describe('GuidActionRow skill/MCP submenu search', () => {
 
       const plus = screen.getByTestId('file-upload-btn').parentElement!;
       fireEvent.click(plus);
-      fireEvent.mouseEnter(plus);
       const title = await screen.findByText(kind === 'skills' ? 'Skills (0/7)' : 'mcp.label (0/7)');
-      const submenu = title.closest('[aria-haspopup="true"]')!;
-      fireEvent.click(submenu);
+      const submenu = title.closest('[aria-haspopup]')!;
       fireEvent.mouseEnter(submenu);
       const input = await screen.findByTestId(kind === 'skills' ? 'guid-skill-search' : 'guid-mcp-search');
-      input.focus();
+      const popup = input.closest('.arco-trigger')!;
+      await waitFor(() => expect(popup).toHaveStyle({ pointerEvents: 'auto' }));
+
+      vi.useFakeTimers();
+      fireEvent.mouseEnter(popup);
+      fireEvent.mouseLeave(popup, { relatedTarget: document.body });
+      act(() => input.focus());
       fireEvent.change(input, { target: { value: kind === 'skills' ? 'parenting' : 'target' } });
       fireEvent.change(input, { target: { value: kind === 'skills' ? '育儿' : '中文' } });
 
-      vi.useFakeTimers();
-      fireEvent.mouseLeave(input.closest('.arco-trigger')!, { relatedTarget: document.body });
       fireEvent.mouseLeave(plus, { relatedTarget: document.body });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(600);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
       });
       expect(input).toBeVisible();
       expect(input).toHaveFocus();
@@ -365,19 +375,59 @@ describe('GuidActionRow skill/MCP submenu search', () => {
         kind === 'skills' ? 'parenting-expert' : 'target-server',
         ...(kind === 'skills' ? [false] : [])
       );
-      fireEvent.mouseDown(document.body);
+      act(() => input.blur());
       await act(async () => {
         await vi.advanceTimersByTimeAsync(600);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
       });
       expect(input).not.toBeVisible();
       vi.useRealTimers();
 
+      fireEvent.mouseEnter(submenu);
+      const reopenedInput = await screen.findByTestId(kind === 'skills' ? 'guid-skill-search' : 'guid-mcp-search');
+      vi.useFakeTimers();
+      fireEvent.mouseDown(document.body);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      expect(reopenedInput).not.toBeVisible();
+      vi.useRealTimers();
+
       fireEvent.click(plus);
       const reopenedTitle = await screen.findByText(kind === 'skills' ? 'Skills (0/7)' : 'mcp.label (0/7)');
-      fireEvent.click(reopenedTitle.closest('[aria-haspopup="true"]')!);
+      fireEvent.mouseEnter(reopenedTitle.closest('[aria-haspopup]')!);
       expect(await screen.findByTestId(kind === 'skills' ? 'guid-skill-search' : 'guid-mcp-search')).toHaveValue('');
     }
   );
+
+  it('closes an unfocused skill submenu when the pointer leaves without closing the outer menu', async () => {
+    environment.realMenu = true;
+    renderActionRow();
+    fireEvent.click(screen.getByTestId('file-upload-btn').parentElement!);
+    const title = await screen.findByText('Skills (0/8)');
+    fireEvent.mouseEnter(title.closest('[aria-haspopup]')!);
+    const input = await screen.findByTestId('guid-skill-search');
+    const popup = input.closest('.arco-trigger')!;
+    await waitFor(() => expect(popup).toHaveStyle({ pointerEvents: 'auto' }));
+
+    vi.useFakeTimers();
+    fireEvent.mouseEnter(popup);
+    fireEvent.mouseLeave(popup, { relatedTarget: document.body });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+
+    expect(input).not.toBeVisible();
+    expect(title).toBeVisible();
+  });
 
   it.each([false, true])('shows Chinese skill names while selecting internal IDs on mobile=%s', (isMobile) => {
     environment.isMobile = isMobile;

@@ -2,7 +2,9 @@ import React from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Message } from '@arco-design/web-react';
+import { SWRConfig } from 'swr';
 import { BackendHttpError } from '@/common/adapter/httpBridge';
+import type { MobileActionSheetEntry } from '@/renderer/components/chat/MobileActionSheet';
 import AionrsSendBox from '@/renderer/pages/conversation/platforms/aionrs/AionrsSendBox';
 import type { AionrsModelSelection } from '@/renderer/pages/conversation/platforms/aionrs/useAionrsModelSelection';
 import type { TeamSendBoxRuntime } from '@/renderer/pages/team/components/teamSendRuntime';
@@ -23,6 +25,9 @@ const {
   draftContentRef,
   runtimeViewIsProcessingRef,
   useAddEventListenerMock,
+  isMobileMock,
+  listAvailableSkillsMock,
+  useConversationContextMock,
 } = vi.hoisted(() => ({
   ensureConversationRuntimeMock: vi.fn().mockResolvedValue({ recovered: false, config_options: [], runtime: null }),
   sendMessageInvokeMock: vi.fn().mockResolvedValue(undefined),
@@ -39,10 +44,14 @@ const {
   draftContentRef: { current: '' },
   runtimeViewIsProcessingRef: { current: false },
   useAddEventListenerMock: vi.fn(),
+  isMobileMock: { current: false },
+  listAvailableSkillsMock: vi.fn(),
+  useConversationContextMock: vi.fn(),
 }));
 
 vi.mock('@/common', () => ({
   ipcBridge: {
+    fs: { listAvailableSkills: { invoke: listAvailableSkillsMock } },
     conversation: {
       sendMessage: {
         invoke: sendMessageInvokeMock,
@@ -127,7 +136,14 @@ vi.mock('@/renderer/components/chat/SendBox', () => ({
 vi.mock('@/renderer/components/agent/AgentModeSelector', () => ({ default: () => null }));
 vi.mock('@/renderer/components/chat/CommandQueuePanel', () => ({ default: () => null }));
 vi.mock('@/renderer/components/chat/MobileActionSheet', () => ({
-  default: () => null,
+  default: ({ entries }: { entries?: MobileActionSheetEntry[] }) => {
+    const skillsMenu = entries?.find((entry) => entry.key === 'skills')?.submenu;
+    return skillsMenu?.options.map((option) => (
+      <button key={option.key} type='button' onClick={() => skillsMenu.onSelect(option.key)}>
+        {option.label}
+      </button>
+    ));
+  },
   useAttachEntry: () => ({ entries: [], hiddenFileInput: null }),
 }));
 vi.mock('@/renderer/components/chat/ThoughtDisplay', () => ({ default: () => null }));
@@ -148,13 +164,10 @@ vi.mock('@/renderer/hooks/agent/useAcpConfigOptions', () => ({
   }),
 }));
 vi.mock('@/renderer/hooks/context/ConversationContext', () => ({
-  useConversationContextSafe: () => ({
-    loadedSkills: [],
-    loadedMcpStatuses: [],
-  }),
+  useConversationContextSafe: useConversationContextMock,
 }));
 vi.mock('@/renderer/hooks/context/LayoutContext', () => ({
-  useLayoutContext: () => ({ isMobile: false }),
+  useLayoutContext: () => ({ isMobile: isMobileMock.current }),
 }));
 vi.mock('@/renderer/hooks/chat/useAutoTitle', () => ({
   useAutoTitle: () => ({
@@ -297,6 +310,7 @@ vi.mock('@/renderer/pages/conversation/platforms/aionrs/useAionrsMessage', () =>
 }));
 
 const modelSelection = {
+  providers: [],
   current_model: {
     provider_id: 'openai',
     model: 'gpt-4.1',
@@ -311,6 +325,32 @@ describe('AionrsSendBox', () => {
     useTeamPermissionMock.mockReturnValue(null);
     draftContentRef.current = '';
     runtimeViewIsProcessingRef.current = false;
+    isMobileMock.current = false;
+    listAvailableSkillsMock.mockResolvedValue([]);
+    useConversationContextMock.mockReturnValue({ loadedSkills: [], loadedMcpStatuses: [] });
+  });
+
+  it.each([
+    { skillIndex: [{ name: 'cron', displayName: '定时任务' }], label: '定时任务' },
+    { skillIndex: [], label: 'cron' },
+  ])('shows skill label "$label" on mobile and inserts its original command', async ({ skillIndex, label }) => {
+    isMobileMock.current = true;
+    useConversationContextMock.mockReturnValue({ loadedSkills: ['cron'] });
+    listAvailableSkillsMock.mockResolvedValue(skillIndex);
+
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <AionrsSendBox conversation_id='conv-1' modelSelection={modelSelection} />
+      </SWRConfig>
+    );
+
+    const skillOption = await screen.findByRole('button', { name: label, exact: true });
+    await act(async () => {
+      skillOption.click();
+    });
+
+    const updateDraft = draftMutateMock.mock.calls.at(-1)?.[0] as (draft: { content: string }) => { content: string };
+    expect(updateDraft({ content: '' })).toMatchObject({ content: '/cron ' });
   });
 
   it('does not warm up team session when draft content changes', async () => {

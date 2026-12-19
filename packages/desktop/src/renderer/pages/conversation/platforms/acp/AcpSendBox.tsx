@@ -43,6 +43,7 @@ import type { SessionRef } from '@/common/adapter/ipcBridge';
 import CrossSessionDisabledBanner from '@/renderer/components/chat/CrossSessionDisabledBanner';
 import { useCrossSessionMessageEnabled } from '@/renderer/hooks/chat/useCrossSessionMessageEnabled';
 import { emitter, useAddEventListener } from '@/renderer/utils/emitter';
+import { filterVisibleSkills, getSkillDisplayName } from '@/renderer/utils/internalResources';
 import { localSelectionItems, mergeFileSelectionItems } from '@/renderer/utils/file/fileSelection';
 import { collectChatFileRefs, splitChatFileRefs } from '@/renderer/utils/file/messageFiles';
 import { assertManagedEnvironmentReady, ManagedEnvironmentNotReadyError } from '@/renderer/utils/managedEnvironment';
@@ -52,6 +53,7 @@ import { Button, Message, Tag } from '@arco-design/web-react';
 import { Brain, Lightning, MagicHat, Shield } from '@icon-park/react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import useSWR from 'swr';
 import { classifyConversationBusyError } from '../conversationBusyError';
 import { buildSendFailureError } from './buildSendFailureError';
 import { useAcpInitialMessage } from './useAcpInitialMessage';
@@ -137,6 +139,9 @@ const AcpSendBox: React.FC<{
   const isMobile = Boolean(layout?.isMobile);
   const conversationContext = useConversationContextSafe();
   const loadedSkills = conversationContext?.loadedSkills ?? [];
+  const { data: skillIndex } = useSWR(isMobile && loadedSkills.length > 0 ? 'skills-index' : null, () =>
+    ipcBridge.fs.listAvailableSkills.invoke().then(filterVisibleSkills)
+  );
   const loadedMcpStatuses =
     conversationContext?.loadedMcpStatuses ??
     (conversationContext?.loadedMcpServers ?? []).map<IConversationMcpStatus>((name) => ({
@@ -668,9 +673,10 @@ Please check your local CLI tool authentication status`,
     });
 
     if (loadedSkills.length > 0) {
+      const skillByName = new Map((skillIndex ?? []).map((skill) => [skill.name, skill]));
       const skillOptions: MobileActionSheetOption[] = loadedSkills.map((name) => ({
         key: name,
-        label: `/${name}`,
+        label: getSkillDisplayName(skillByName.get(name) ?? { name }, t),
       }));
       entries.push({
         key: 'skills',
@@ -728,6 +734,7 @@ Please check your local CLI tool authentication status`,
     runtimeThoughtLevel,
     selectModel,
     setContent,
+    skillIndex,
     t,
   ]);
 

@@ -15,10 +15,10 @@ import { Brain, Down, Plus } from '@icon-park/react';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import GuidSearchableSubMenu from './GuidSearchableSubMenu';
 import {
   composeRuntimeSelectorLabel,
   getCurrentThoughtLevelLabel,
-  RUNTIME_SUBMENU_TRIGGER_PROPS,
   RuntimeSelectorCheckedItem,
   RuntimeSelectorModelList,
   type RuntimeSelectorModelGroup,
@@ -60,6 +60,7 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
 }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const [modelMenuOpen, setModelMenuOpen] = React.useState(false);
   const defaultModelLabel = t('common.defaultModel');
 
   // 过滤掉被禁用的 provider
@@ -164,7 +165,9 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
 
     return (
       <Dropdown
-        trigger='hover'
+        trigger='click'
+        popupVisible={modelMenuOpen}
+        onVisibleChange={setModelMenuOpen}
         droplist={
           <Menu selectedKeys={currentProviderModelId ? [currentProviderModelId] : []}>
             {providerModelGroups.length === 0
@@ -237,15 +240,18 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
       return (
         <Dropdown
           trigger='click'
+          popupVisible={modelMenuOpen}
+          onVisibleChange={setModelMenuOpen}
           droplist={
             <Menu selectedKeys={selectedAcpModel ? [selectedAcpModel] : []}>
               {normalizedThoughtLevelOption ? (
                 <>
                   {/* Two-level layout: model row on top, thought-level row below;
                       each expands into a left-side submenu. */}
-                  <Menu.SubMenu
+                  <GuidSearchableSubMenu
                     key='model'
-                    triggerProps={{ ...RUNTIME_SUBMENU_TRIGGER_PROPS, position: submenuPosition }}
+                    position={submenuPosition}
+                    onSelect={() => setModelMenuOpen(false)}
                     title={
                       <RuntimeSelectorSubMenuTitle
                         label={t('common.model', { defaultValue: 'Model' })}
@@ -254,10 +260,11 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
                     }
                   >
                     {modelListNode}
-                  </Menu.SubMenu>
-                  <Menu.SubMenu
+                  </GuidSearchableSubMenu>
+                  <GuidSearchableSubMenu
                     key='thought-level'
-                    triggerProps={{ ...RUNTIME_SUBMENU_TRIGGER_PROPS, position: submenuPosition }}
+                    position={submenuPosition}
+                    onSelect={() => setModelMenuOpen(false)}
                     title={
                       <RuntimeSelectorSubMenuTitle
                         label={t('agent.thoughtLevel.label')}
@@ -279,7 +286,7 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
                         </RuntimeSelectorCheckedItem>
                       </Menu.Item>
                     ))}
-                  </Menu.SubMenu>
+                  </GuidSearchableSubMenu>
                 </>
               ) : (
                 modelListNode

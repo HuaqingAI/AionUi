@@ -4,11 +4,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { IProvider } from '@/common/config/storage';
 import GuidModelSelector from '@/renderer/pages/guid/components/GuidModelSelector';
 import { buildAgentRuntimeThoughtLevelOption } from '@/renderer/utils/model/agentRuntimeCatalog';
+
+const environment = vi.hoisted(() => ({ realMenu: false }));
 
 vi.mock('@/renderer/hooks/agent/useModelProviderList', () => ({
   useProvidersQuery: () => ({ data: [] }),
@@ -46,58 +49,88 @@ vi.mock('@icon-park/react', () => ({
   Brain: () => <span aria-hidden='true'>brain</span>,
   Down: () => <span aria-hidden='true'>v</span>,
   Plus: () => <span aria-hidden='true'>+</span>,
+  Right: () => <span aria-hidden='true'>right</span>,
   Search: () => <span aria-hidden='true'>search</span>,
 }));
 
-vi.mock('@arco-design/web-react', () => {
-  const Menu = Object.assign(
-    ({ children, className }: { children?: React.ReactNode; className?: string }) => (
-      <div data-testid='guid-model-menu' className={className}>
-        {children}
-      </div>
-    ),
-    {
-      Item: ({
-        children,
-        className,
-        onClick,
-      }: {
-        children?: React.ReactNode;
-        className?: string;
-        onClick?: () => void;
-      }) => (
-        <div role='menuitem' className={className} onClick={onClick}>
-          {children}
+vi.mock('@/renderer/pages/guid/components/GuidSearchableSubMenu', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/renderer/pages/guid/components/GuidSearchableSubMenu')>();
+  return {
+    default: (props: React.ComponentProps<typeof actual.default>) =>
+      environment.realMenu ? (
+        <actual.default {...props} />
+      ) : (
+        <div role='group'>
+          <div data-testid='submenu-title'>{props.title}</div>
+          <div data-testid='submenu-body'>{props.children}</div>
         </div>
       ),
-      ItemGroup: ({ children, title }: { children?: React.ReactNode; title?: React.ReactNode }) => (
-        <div role='group' aria-label={String(title)}>
-          <div>{title}</div>
-          {children}
+  };
+});
+
+vi.mock('@arco-design/web-react', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@arco-design/web-react')>();
+  const Menu = Object.assign(
+    (props: React.ComponentProps<typeof actual.Menu>) =>
+      environment.realMenu ? (
+        <actual.Menu {...props} />
+      ) : (
+        <div data-testid='guid-model-menu' className={props.className}>
+          {props.children}
         </div>
+      ),
+    {
+      __ARCO_MENU__: true,
+      Item: Object.assign(
+        (props: React.ComponentProps<typeof actual.Menu.Item>) =>
+          environment.realMenu ? (
+            <actual.Menu.Item {...props} />
+          ) : (
+            <div role='menuitem' className={props.className} onClick={props.onClick}>
+              {props.children}
+            </div>
+          ),
+        { menuType: 'MenuItem' }
+      ),
+      ItemGroup: Object.assign(
+        (props: React.ComponentProps<typeof actual.Menu.ItemGroup>) =>
+          environment.realMenu ? (
+            <actual.Menu.ItemGroup {...props} />
+          ) : (
+            <div role='group' aria-label={String(props.title)}>
+              <div>{props.title}</div>
+              {props.children}
+            </div>
+          ),
+        { menuType: 'MenuGroup' }
       ),
       // SubMenu renders both its title row and its children so tests can inspect both levels.
-      SubMenu: ({ children, title }: { children?: React.ReactNode; title?: React.ReactNode }) => (
-        <div role='group'>
-          <div data-testid='submenu-title'>{title}</div>
-          <div data-testid='submenu-body'>{children}</div>
-        </div>
+      SubMenu: Object.assign(
+        (props: React.ComponentProps<typeof actual.Menu.SubMenu>) =>
+          environment.realMenu ? (
+            <actual.Menu.SubMenu {...props} />
+          ) : (
+            <div role='group'>
+              <div data-testid='submenu-title'>{props.title}</div>
+              <div data-testid='submenu-body'>{props.children}</div>
+            </div>
+          ),
+        { menuType: 'SubMenu' }
       ),
     }
   );
 
   return {
-    Button: ({ children, ...props }: { children?: React.ReactNode; [key: string]: unknown }) => (
-      <button type='button' {...props}>
-        {children}
-      </button>
-    ),
-    Dropdown: ({ children, droplist }: { children?: React.ReactNode; droplist?: React.ReactNode }) => (
-      <div>
-        {children}
-        {droplist}
-      </div>
-    ),
+    Button: actual.Button,
+    Dropdown: (props: React.ComponentProps<typeof actual.Dropdown>) =>
+      environment.realMenu ? (
+        <actual.Dropdown {...props} />
+      ) : (
+        <div>
+          {props.children}
+          {props.droplist}
+        </div>
+      ),
     Menu,
     Tooltip: ({ children, content }: { children?: React.ReactNode; content?: React.ReactNode }) => (
       <span data-tooltip-content={typeof content === 'string' ? content : undefined}>{children}</span>
@@ -106,6 +139,14 @@ vi.mock('@arco-design/web-react', () => {
 });
 
 describe('GuidModelSelector', () => {
+  beforeEach(() => {
+    environment.realMenu = false;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   const initialCodexModelInfo = {
     current_model_id: null,
     current_model_label: null,
@@ -142,6 +183,97 @@ describe('GuidModelSelector', () => {
       { value: 'high', label: 'High' },
     ],
   };
+
+  it.each(['provider', 'acp'] as const)(
+    'keeps the real %s model search open with click outside and hover inside',
+    async (kind) => {
+      environment.realMenu = true;
+      const modelNames = ['target 中文模型', ...Array.from({ length: 6 }, (_, index) => `model-${index}`)];
+      const provider: IProvider = {
+        id: 'search-provider',
+        platform: 'openai',
+        name: 'Search Provider',
+        base_url: 'https://example.com/v1',
+        api_key: '',
+        models: modelNames,
+      };
+      const setCurrentModel = vi.fn().mockResolvedValue(undefined);
+      const setSelectedAcpModel = vi.fn();
+      render(
+        <GuidModelSelector
+          isGeminiMode={kind === 'provider'}
+          modelList={[provider]}
+          current_model={{ ...provider, use_model: 'model-0' }}
+          setCurrentModel={setCurrentModel}
+          currentAcpCachedModelInfo={{
+            current_model_id: 'model-0',
+            current_model_label: 'model-0',
+            available_models: modelNames.map((name) => ({ id: name, label: name })),
+          }}
+          selectedAcpModel='model-0'
+          setSelectedAcpModel={setSelectedAcpModel}
+          thoughtLevelOption={kind === 'acp' ? thoughtLevelOption : undefined}
+        />
+      );
+
+      const button = screen.getByRole('button');
+      fireEvent.click(button);
+      if (kind === 'acp') {
+        const title = await screen.findByText('Model');
+        const submenu = title.closest('[aria-haspopup]')!;
+        fireEvent.mouseEnter(submenu);
+      }
+      const input = await screen.findByTestId('runtime-selector-model-search');
+      await waitFor(() => expect(input.closest('.arco-trigger')).toHaveStyle({ pointerEvents: 'auto' }));
+      act(() => input.focus());
+      fireEvent.change(input, { target: { value: 'target' } });
+      fireEvent.change(input, { target: { value: '中文' } });
+
+      vi.useFakeTimers();
+      fireEvent.mouseLeave(input.closest('.arco-trigger')!, { relatedTarget: document.body });
+      fireEvent.mouseLeave(button, { relatedTarget: document.body });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      expect(input).toBeVisible();
+      expect(input).toHaveFocus();
+      expect(input).toHaveValue('中文');
+      expect(screen.queryByRole('menuitem', { name: 'model-1' })).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('menuitem', { name: 'target 中文模型' }));
+      if (kind === 'provider') {
+        expect(setCurrentModel).toHaveBeenCalledExactlyOnceWith({ ...provider, use_model: 'target 中文模型' });
+      } else {
+        expect(setSelectedAcpModel).toHaveBeenCalledExactlyOnceWith('target 中文模型');
+      }
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      vi.useRealTimers();
+
+      fireEvent.click(button);
+      if (kind === 'acp') {
+        const submenu = (await screen.findByText('Model')).closest('[aria-haspopup]')!;
+        fireEvent.mouseEnter(submenu);
+      }
+      const reopenedInput = await screen.findByTestId('runtime-selector-model-search');
+      vi.useFakeTimers();
+      fireEvent.mouseDown(document.body);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      expect(reopenedInput).not.toBeVisible();
+    }
+  );
 
   it.each([
     { allowDefaultModel: false, label: 'HTH/GPT-5.6-TERRA x18.7' },

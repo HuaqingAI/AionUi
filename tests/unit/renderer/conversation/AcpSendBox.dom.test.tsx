@@ -7,7 +7,9 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
+import { SWRConfig } from 'swr';
 import { BackendHttpError } from '@/common/adapter/httpBridge';
+import type { MobileActionSheetEntry } from '@/renderer/components/chat/MobileActionSheet';
 import AcpSendBox from '@/renderer/pages/conversation/platforms/acp/AcpSendBox';
 import type { UseAcpMessageReturn } from '@/renderer/pages/conversation/platforms/acp/useAcpMessage';
 import type { TeamSendBoxRuntime } from '@/renderer/pages/team/components/teamSendRuntime';
@@ -35,6 +37,8 @@ const {
   draftContentRef,
   messageWarningMock,
   stopInvokeMock,
+  listAvailableSkillsMock,
+  useConversationContextMock,
 } = vi.hoisted(() => ({
   sendMessageInvokeMock: vi.fn(),
   addOrUpdateMessageMock: vi.fn(),
@@ -47,12 +51,7 @@ const {
   sendBoxPropsSpy: vi.fn(),
   isMobileMock: { current: false },
   mobileActionSheetEntries: {
-    current: [] as Array<{
-      key: string;
-      submenu?: {
-        onSelect?: (value: string) => void;
-      };
-    }>,
+    current: [] as MobileActionSheetEntry[],
   },
   runtimeViewMock: {
     hydrated: true,
@@ -78,10 +77,13 @@ const {
   draftContentRef: { current: '' },
   messageWarningMock: vi.fn(),
   stopInvokeMock: vi.fn().mockResolvedValue(undefined),
+  listAvailableSkillsMock: vi.fn(),
+  useConversationContextMock: vi.fn(),
 }));
 
 vi.mock('@/common', () => ({
   ipcBridge: {
+    fs: { listAvailableSkills: { invoke: listAvailableSkillsMock } },
     acpConversation: {
       sendMessage: {
         invoke: sendMessageInvokeMock,
@@ -180,18 +182,14 @@ vi.mock('@/renderer/components/chat/CommandQueuePanel', () => ({
   },
 }));
 vi.mock('@/renderer/components/chat/MobileActionSheet', () => ({
-  default: ({
-    entries,
-  }: {
-    entries?: Array<{
-      key: string;
-      submenu?: {
-        onSelect?: (value: string) => void;
-      };
-    }>;
-  }) => {
+  default: ({ entries }: { entries?: MobileActionSheetEntry[] }) => {
     mobileActionSheetEntries.current = entries ?? [];
-    return null;
+    const skillsMenu = entries?.find((entry) => entry.key === 'skills')?.submenu;
+    return skillsMenu?.options.map((option) => (
+      <button key={option.key} type='button' onClick={() => skillsMenu.onSelect(option.key)}>
+        {option.label}
+      </button>
+    ));
   },
   useAttachEntry: () => ({ entries: [], hiddenFileInput: null }),
 }));
@@ -235,7 +233,7 @@ vi.mock('@/renderer/hooks/chat/useAutoTitle', () => ({
   }),
 }));
 vi.mock('@/renderer/hooks/context/ConversationContext', () => ({
-  useConversationContextSafe: () => null,
+  useConversationContextSafe: useConversationContextMock,
 }));
 vi.mock('@/renderer/hooks/context/LayoutContext', () => ({
   useLayoutContext: () => ({ isMobile: isMobileMock.current }),
@@ -354,6 +352,8 @@ describe('AcpSendBox', () => {
     runtimeViewMock.activeTurnId = null;
     runtimeViewMock.supportsMidturnDelivery = false;
     draftContentRef.current = '';
+    listAvailableSkillsMock.mockResolvedValue([]);
+    useConversationContextMock.mockReturnValue(null);
     useTeamPermissionMock.mockReturnValue(null);
     useAcpConfigOptionsMock.mockReturnValue({
       setStatus: { state: 'idle' },
@@ -363,6 +363,29 @@ describe('AcpSendBox', () => {
       reload: vi.fn(),
       setConfigOption: vi.fn(),
     });
+  });
+
+  it.each([
+    { skillIndex: [{ name: 'cron', displayName: '定时任务' }], label: '定时任务' },
+    { skillIndex: [], label: 'cron' },
+  ])('shows skill label "$label" on mobile and inserts its original command', async ({ skillIndex, label }) => {
+    isMobileMock.current = true;
+    useConversationContextMock.mockReturnValue({ loadedSkills: ['cron'] });
+    listAvailableSkillsMock.mockResolvedValue(skillIndex);
+
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <AcpSendBox conversation_id='conv-1' backend='claude' messageState={makeMessageState()} />
+      </SWRConfig>
+    );
+
+    const skillOption = await screen.findByRole('button', { name: label, exact: true });
+    await act(async () => {
+      skillOption.click();
+    });
+
+    const updateDraft = draftMutateMock.mock.calls.at(-1)?.[0] as (draft: { content: string }) => { content: string };
+    expect(updateDraft({ content: '' })).toMatchObject({ content: '/cron ' });
   });
 
   it('resets ACP loading state when sendMessage fails before any stream error arrives', async () => {
