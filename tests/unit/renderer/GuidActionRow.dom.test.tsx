@@ -7,7 +7,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createInstance, type i18n } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import GuidActionRow from '@/renderer/pages/guid/components/GuidActionRow';
 import type { MobileActionSheetEntry } from '@/renderer/components/chat/MobileActionSheet/types';
@@ -16,7 +16,7 @@ import { ipcBridge } from '@/common';
 import enSettings from '@/renderer/services/i18n/locales/en-US/settings.json';
 import zhSettings from '@/renderer/services/i18n/locales/zh-CN/settings.json';
 
-const environment = vi.hoisted(() => ({ isMobile: false, isDesktop: true }));
+const environment = vi.hoisted(() => ({ isMobile: false, isDesktop: true, realMenu: false }));
 let testI18n: i18n;
 
 vi.mock('@/common', () => ({
@@ -88,33 +88,42 @@ vi.mock('@icon-park/react', () => {
   };
 });
 
-vi.mock('@arco-design/web-react', () => {
+vi.mock('@arco-design/web-react', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@arco-design/web-react')>();
   const Menu = Object.assign(
-    ({ children, className }: { children?: React.ReactNode; className?: string }) => (
-      <div data-testid='dropdown-menu' className={className}>
-        {children}
-      </div>
-    ),
-    {
-      Item: ({
-        children,
-        className,
-        onClick,
-      }: {
-        children?: React.ReactNode;
-        className?: string;
-        onClick?: (e: React.MouseEvent) => void;
-      }) => (
-        <div role='menuitem' className={className} onClick={onClick}>
-          {children}
+    (props: React.ComponentProps<typeof actual.Menu>) =>
+      environment.realMenu ? (
+        <actual.Menu {...props} />
+      ) : (
+        <div data-testid='dropdown-menu' className={props.className}>
+          {props.children}
         </div>
       ),
+    {
+      __ARCO_MENU__: true,
+      Item: Object.assign(
+        (props: React.ComponentProps<typeof actual.Menu.Item>) =>
+          environment.realMenu ? (
+            <actual.Menu.Item {...props} />
+          ) : (
+            <div role='menuitem' className={props.className} onClick={props.onClick}>
+              {props.children}
+            </div>
+          ),
+        { menuType: 'MenuItem' }
+      ),
       // SubMenu renders both the title row and its children so tests can inspect both levels.
-      SubMenu: ({ children, title }: { children?: React.ReactNode; title?: React.ReactNode }) => (
-        <div role='group'>
-          <div data-testid='submenu-title'>{title}</div>
-          <div data-testid='submenu-body'>{children}</div>
-        </div>
+      SubMenu: Object.assign(
+        (props: React.ComponentProps<typeof actual.Menu.SubMenu>) =>
+          environment.realMenu ? (
+            <actual.Menu.SubMenu {...props} />
+          ) : (
+            <div role='group'>
+              <div data-testid='submenu-title'>{props.title}</div>
+              <div data-testid='submenu-body'>{props.children}</div>
+            </div>
+          ),
+        { menuType: 'SubMenu' }
       ),
     }
   );
@@ -123,6 +132,9 @@ vi.mock('@arco-design/web-react', () => {
       children,
       disabled,
       onClick,
+      loading: _loading,
+      shape: _shape,
+      icon: _icon,
       ...props
     }: {
       children?: React.ReactNode;
@@ -134,26 +146,28 @@ vi.mock('@arco-design/web-react', () => {
         {children}
       </button>
     ),
-    Checkbox: ({
-      children,
-      checked,
-      onChange,
-    }: {
-      children?: React.ReactNode;
-      checked?: boolean;
-      onChange?: () => void;
-    }) => (
-      <label>
-        <input type='checkbox' checked={checked ?? false} onChange={() => onChange?.()} />
-        {children}
-      </label>
-    ),
-    Dropdown: ({ children, droplist }: { children?: React.ReactNode; droplist?: React.ReactNode }) => (
-      <div>
-        {children}
-        {droplist}
-      </div>
-    ),
+    Checkbox: (props: React.ComponentProps<typeof actual.Checkbox>) =>
+      environment.realMenu ? (
+        <actual.Checkbox {...props} />
+      ) : (
+        <label>
+          <input
+            type='checkbox'
+            checked={props.checked ?? false}
+            onChange={(event) => props.onChange?.(event.target.checked, event)}
+          />
+          {props.children}
+        </label>
+      ),
+    Dropdown: (props: React.ComponentProps<typeof actual.Dropdown>) =>
+      environment.realMenu ? (
+        <actual.Dropdown {...props} />
+      ) : (
+        <div>
+          {props.children}
+          {props.droplist}
+        </div>
+      ),
     Menu,
     Message: { success: vi.fn(), error: vi.fn() },
     Tooltip: ({ children }: { children?: React.ReactNode }) => <span>{children}</span>,
@@ -202,6 +216,7 @@ describe('GuidActionRow skill/MCP submenu search', () => {
     vi.clearAllMocks();
     environment.isMobile = false;
     environment.isDesktop = true;
+    environment.realMenu = false;
     testI18n = createInstance();
     await testI18n.init({
       lng: 'en-US',
@@ -211,6 +226,10 @@ describe('GuidActionRow skill/MCP submenu search', () => {
         'zh-CN': { translation: { settings: zhSettings } },
       },
     });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('offers both host files and device upload in the mobile WebUI action sheet', () => {
@@ -298,6 +317,67 @@ describe('GuidActionRow skill/MCP submenu search', () => {
     expect(screen.getByTestId('guid-skill-search')).toBeInTheDocument();
     expect(screen.getByTestId('guid-mcp-search')).toBeInTheDocument();
   });
+
+  it.each(['skills', 'mcp'] as const)(
+    'keeps the real %s popup open while searching after the pointer leaves',
+    async (kind) => {
+      environment.realMenu = true;
+      const onToggleSkill = vi.fn();
+      const onToggleMcpServer = vi.fn();
+      renderActionRow({
+        allSkills: [
+          { name: 'parenting-expert', displayName: '育儿专家', description: '', isAuto: false },
+          ...makeSkills(6),
+        ],
+        mcpServers: [{ id: 'target-server', name: 'target 中文服务器' } as IMcpServer, ...makeMcpServers(6)],
+        onToggleSkill,
+        onToggleMcpServer,
+      });
+
+      const plus = screen.getByTestId('file-upload-btn').parentElement!;
+      fireEvent.click(plus);
+      fireEvent.mouseEnter(plus);
+      const title = await screen.findByText(kind === 'skills' ? 'Skills (0/7)' : 'mcp.label (0/7)');
+      const submenu = title.closest('[aria-haspopup="true"]')!;
+      fireEvent.click(submenu);
+      fireEvent.mouseEnter(submenu);
+      const input = await screen.findByTestId(kind === 'skills' ? 'guid-skill-search' : 'guid-mcp-search');
+      input.focus();
+      fireEvent.change(input, { target: { value: kind === 'skills' ? 'parenting' : 'target' } });
+      fireEvent.change(input, { target: { value: kind === 'skills' ? '育儿' : '中文' } });
+
+      vi.useFakeTimers();
+      fireEvent.mouseLeave(input.closest('.arco-trigger')!, { relatedTarget: document.body });
+      fireEvent.mouseLeave(plus, { relatedTarget: document.body });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600);
+      });
+      expect(input).toBeVisible();
+      expect(input).toHaveFocus();
+      expect(input).toHaveValue(kind === 'skills' ? '育儿' : '中文');
+      expect(
+        screen.queryByRole('checkbox', { name: kind === 'skills' ? 'skill-0' : 'server-0' })
+      ).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('checkbox', { name: kind === 'skills' ? '育儿专家' : 'target 中文服务器' }));
+      expect(input).toBeVisible();
+      expect(kind === 'skills' ? onToggleSkill : onToggleMcpServer).toHaveBeenCalledWith(
+        kind === 'skills' ? 'parenting-expert' : 'target-server',
+        ...(kind === 'skills' ? [false] : [])
+      );
+      fireEvent.mouseDown(document.body);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600);
+      });
+      expect(input).not.toBeVisible();
+      vi.useRealTimers();
+
+      fireEvent.click(plus);
+      const reopenedTitle = await screen.findByText(kind === 'skills' ? 'Skills (0/7)' : 'mcp.label (0/7)');
+      fireEvent.click(reopenedTitle.closest('[aria-haspopup="true"]')!);
+      expect(await screen.findByTestId(kind === 'skills' ? 'guid-skill-search' : 'guid-mcp-search')).toHaveValue('');
+    }
+  );
 
   it.each([false, true])('shows Chinese skill names while selecting internal IDs on mobile=%s', (isMobile) => {
     environment.isMobile = isMobile;

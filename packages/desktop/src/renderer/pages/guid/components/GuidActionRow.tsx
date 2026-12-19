@@ -491,7 +491,7 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
               </span>
             </div>
           }
-          triggerProps={{ popupStyle: { overflowX: 'hidden' } }}
+          triggerProps={{ trigger: 'click', popupStyle: { overflowX: 'hidden' } }}
         >
           <SubmenuSearchList
             showSearch={showSkillSearch}
@@ -533,7 +533,7 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
               </span>
             </div>
           }
-          triggerProps={{ popupStyle: { overflowX: 'hidden' } }}
+          triggerProps={{ trigger: 'click', popupStyle: { overflowX: 'hidden' } }}
         >
           <SubmenuSearchList
             showSearch={showMcpSearch}
@@ -596,7 +596,7 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
               )}
             </span>
           ) : (
-            <Dropdown trigger='hover' onVisibleChange={handlePlusDropdownVisibleChange} droplist={menuContent}>
+            <Dropdown trigger='click' onVisibleChange={handlePlusDropdownVisibleChange} droplist={menuContent}>
               <span className='flex items-center gap-4px cursor-pointer lh-[1]'>
                 <Button
                   type='secondary'

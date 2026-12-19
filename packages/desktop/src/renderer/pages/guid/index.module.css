@@ -92,17 +92,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .brandBackdrop {
-    display: none;
-  }
-
-  .brandMotion,
-  .brandLogo::after {
-    animation: none;
-  }
-}
-
 @media (max-width: 768px) {
   .brandBackdrop {
     top: -130px;
