@@ -508,7 +508,8 @@ export function initApplicationBridge(): void {
           runtime.thoughtLevel ||
           runtime.observeOnly ||
           runtime.validateSelection ||
-          runtime.suppressSkillSuggestion
+          runtime.suppressSkillSuggestion ||
+          runtime.skillNames?.length
           ? runtime
           : undefined;
       }

@@ -144,6 +144,217 @@ describe.each(['darwin', 'win32'] as const)('scheduled MCP platform policy on %s
   });
 });
 
+describe('OpenCode loaded skill requests', () => {
+  const proxies: Array<ReturnType<typeof createProxy>> = [];
+  const prefix = 'Use the loaded skill "business-search" to complete the following request.\n\n';
+
+  function createProxy(runtime: CronRuntimeOverrides = { backend: 'opencode', skillNames: ['business-search'] }) {
+    const host = {
+      platform: process.platform,
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+    };
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      kill: vi.fn(),
+    });
+    const nativeFrames: Array<Record<string, unknown>> = [];
+    const hostFrames: Array<Record<string, unknown>> = [];
+    child.stdin.on('data', (chunk: Buffer) => nativeFrames.push(JSON.parse(chunk.toString())));
+    host.stdout.on('data', (chunk: Buffer) => hostFrames.push(JSON.parse(chunk.toString())));
+    runInNewContext(CRON_RUNTIME_PROXY_SOURCE + '\nstartCronRuntimeProxy(child, runtime);', {
+      require: () => ({ randomUUID }),
+      process: host,
+      child,
+      runtime,
+      setTimeout,
+      clearTimeout,
+    });
+    const proxy = {
+      nativeFrames,
+      hostFrames,
+      async send(frame: Record<string, unknown>) {
+        host.stdin.write(JSON.stringify(frame) + '\n');
+        await new Promise<void>(setImmediate);
+      },
+      async receive(frame: Record<string, unknown>) {
+        child.stdout.write(JSON.stringify(frame) + '\n');
+        await new Promise<void>(setImmediate);
+      },
+      commands(sessionId: string, names: string[]) {
+        return proxy.receive({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: 'available_commands_update',
+              availableCommands: names.map((name) => ({ name, description: 'Native command' })),
+            },
+          },
+        });
+      },
+      async close() {
+        child.emit('exit', 0);
+        await new Promise<void>(setImmediate);
+        for (const stream of [host.stdin, host.stdout, host.stderr, child.stdin, child.stdout]) stream.destroy();
+      },
+    };
+    proxies.push(proxy);
+    return proxy;
+  }
+
+  afterEach(async () => {
+    await Promise.all(proxies.splice(0).map((proxy) => proxy.close()));
+    vi.useRealTimers();
+  });
+
+  it.each([
+    { name: 'without arguments', prompt: [{ type: 'text', text: '/business-search' }], index: 0 },
+    {
+      name: 'with multiline Unicode arguments',
+      prompt: [{ type: 'text', text: '  /business-search 北京华青科技有限公司\n股东结构\n保留全部参数  ' }],
+      index: 0,
+    },
+    {
+      name: 'split across text parts with attachments and metadata',
+      prompt: [
+        { type: 'resource_link', uri: 'file:///report.csv', name: 'report.csv', mimeType: 'text/csv' },
+        { type: 'text', text: '', annotations: { audience: ['assistant'] } },
+        { type: 'text', text: '/business-', annotations: { audience: ['user'] } },
+        { type: 'image', data: 'aW1hZ2U=', mimeType: 'image/png' },
+        { type: 'text', text: 'search 北京华青科技有限公司\n股东结构' },
+      ],
+      index: 2,
+    },
+  ])('forwards a loaded skill $name as a complete model request', async ({ prompt, index }) => {
+    const proxy = createProxy();
+    await proxy.commands('session-1', ['review']);
+    const params = { sessionId: 'session-1', prompt, messageId: 'user-message', _meta: { source: 'manual' } };
+    const original = structuredClone(params);
+    await proxy.send({ jsonrpc: '2.0', id: 'skill', method: 'session/prompt', params });
+
+    expect(proxy.nativeFrames).toEqual([
+      {
+        jsonrpc: '2.0',
+        id: expect.any(String),
+        method: 'session/prompt',
+        params: {
+          ...params,
+          prompt: prompt.map((part, partIndex) => (partIndex === index ? { ...part, text: prefix + part.text } : part)),
+        },
+      },
+    ]);
+    expect(params).toEqual(original);
+  });
+
+  it.each([
+    {
+      name: 'the first turn with assistant rules',
+      text: '[Assistant Rules]\nRead the skill.\n[/Assistant Rules]\n\n/business-search 北京',
+      native: [],
+    },
+    { name: 'an ordinary message', text: '使用 business-search 查询北京公司的股东结构', native: [] },
+    { name: 'an unloaded slash command', text: '/unloaded-skill 北京', native: [] },
+    { name: 'a native command with the same name', text: '/business-search 北京', native: ['business-search'] },
+    { name: 'the built-in compact command', text: '/compact', native: [] },
+  ])('preserves $name exactly', async ({ text, native }) => {
+    const proxy = createProxy({ backend: 'opencode', skillNames: ['business-search', 'compact'] });
+    await proxy.commands('session-1', native);
+    const params = { sessionId: 'session-1', prompt: [{ type: 'text', text }], _meta: { retained: true } };
+    await proxy.send({ id: 'original', method: 'session/prompt', params });
+    expect(proxy.nativeFrames).toEqual([{ id: expect.any(String), method: 'session/prompt', params }]);
+  });
+
+  it('waits for the matching session command list and preserves a late native command', async () => {
+    const proxy = createProxy();
+    await proxy.commands('another-session', []);
+    const params = { sessionId: 'session-1', prompt: [{ type: 'text', text: '/business-search 北京' }] };
+    await proxy.send({ id: 'skill', method: 'session/prompt', params });
+    expect(proxy.nativeFrames).toEqual([]);
+
+    await proxy.commands('session-1', ['business-search']);
+    expect(proxy.nativeFrames).toEqual([{ id: expect.any(String), method: 'session/prompt', params }]);
+  });
+
+  it('keeps native command priority isolated between sessions', async () => {
+    const proxy = createProxy();
+    await proxy.commands('native-session', ['business-search']);
+    await proxy.commands('skill-session', []);
+    await Promise.all(
+      ['native-session', 'skill-session'].map((sessionId) =>
+        proxy.send({
+          id: sessionId,
+          method: 'session/prompt',
+          params: { sessionId, prompt: [{ type: 'text', text: '/business-search 北京' }] },
+        })
+      )
+    );
+    expect(proxy.nativeFrames.map((frame) => frame.params)).toEqual([
+      { sessionId: 'native-session', prompt: [{ type: 'text', text: '/business-search 北京' }] },
+      { sessionId: 'skill-session', prompt: [{ type: 'text', text: prefix + '/business-search 北京' }] },
+    ]);
+  });
+
+  it('reports a missing native command catalog without sending an unchecked skill request', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const proxy = createProxy();
+    await proxy.send({
+      id: 'skill',
+      method: 'session/prompt',
+      params: { sessionId: 'session-1', prompt: [{ type: 'text', text: '/business-search 北京' }] },
+    });
+    await vi.runAllTimersAsync();
+    expect(proxy.nativeFrames).toEqual([]);
+    expect(proxy.hostFrames).toEqual([
+      {
+        jsonrpc: '2.0',
+        id: 'skill',
+        error: { code: -32000, message: 'Unable to confirm agent runtime settings.' },
+      },
+    ]);
+  });
+
+  it('forwards cancellation immediately and never releases waiting or queued skill prompts', async () => {
+    const proxy = createProxy();
+    await Promise.all(
+      ['waiting-skill', 'queued-skill'].map((id) =>
+        proxy.send({
+          id,
+          method: 'session/prompt',
+          params: { sessionId: 'session-1', prompt: [{ type: 'text', text: '/business-search 北京' }] },
+        })
+      )
+    );
+    const cancel = { jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: 'session-1' } };
+    await proxy.send(cancel);
+    await proxy.commands('session-1', []);
+    expect(proxy.nativeFrames).toEqual([cancel]);
+    expect(proxy.hostFrames.filter((frame) => frame.error)).toEqual(
+      ['waiting-skill', 'queued-skill'].map((id) => ({
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32000, message: 'Unable to confirm agent runtime settings.' },
+      }))
+    );
+  });
+
+  it('preserves genuine agent authentication errors after forwarding a skill request', async () => {
+    const proxy = createProxy();
+    await proxy.commands('session-1', []);
+    await proxy.send({
+      id: 'skill',
+      method: 'session/prompt',
+      params: { sessionId: 'session-1', prompt: [{ type: 'text', text: '/business-search 北京' }] },
+    });
+    const error = { code: -32000, message: 'Authentication required', data: { provider: 'hth' } };
+    await proxy.receive({ jsonrpc: '2.0', id: proxy.nativeFrames[0].id, error });
+    expect(proxy.hostFrames.find((frame) => frame.id === 'skill')).toEqual({ jsonrpc: '2.0', id: 'skill', error });
+  });
+});
+
 describe('managed CLI workspace preparation', () => {
   let workspace: string;
   const servers: HTHWorkspacePreparationServer[] = [];
@@ -536,6 +747,68 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     'observed: { model, effort, calls: [...calls] }',
     'observed: request.params'
   );
+
+  it('forwards the first wrapped skill request and every later raw skill request through the real launcher', async () => {
+    const connection = await startServer(async () => ({ backend: 'opencode', skillNames: ['business-search'] }));
+    const script = `
+const readline = require('node:readline');
+function send(value) { process.stdout.write(JSON.stringify(value) + '\\n'); }
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const request = JSON.parse(line);
+  if (request.method === 'session/new') {
+    send({ method: 'session/update', params: { sessionId: 'session-1', update: {
+      sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'review', description: 'Review code' }],
+    } } });
+    send({ id: request.id, result: { sessionId: 'session-1' } });
+  } else {
+    send({ id: request.id, result: { observed: request.params } });
+  }
+});
+`;
+    const first = {
+      sessionId: 'session-1',
+      prompt: [
+        {
+          type: 'text',
+          text: '[Assistant Rules]\nRead the loaded skill.\n[/Assistant Rules]\n\n/business-search 北京',
+        },
+      ],
+    };
+    const later = {
+      sessionId: 'session-1',
+      prompt: [{ type: 'text', text: '/business-search 上海\n股东结构' }],
+      _meta: { source: 'manual' },
+    };
+    const result = await runLauncher(connection, {
+      args: ['acp'],
+      script,
+      requests: [
+        { id: 1, method: 'session/new', params: { cwd: workspace, mcpServers: [] } },
+        { id: 2, method: 'session/prompt', params: first },
+        { id: 3, method: 'session/prompt', params: later },
+        { id: 4, method: 'session/prompt', params: later },
+      ],
+    });
+    const replies = result.stdout
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    const expectedLater = {
+      ...later,
+      prompt: [
+        {
+          type: 'text',
+          text: 'Use the loaded skill "business-search" to complete the following request.\n\n' + later.prompt[0].text,
+        },
+      ],
+    };
+    expect(replies.filter((frame) => frame.result?.observed).map((frame) => frame.result.observed)).toEqual([
+      first,
+      expectedLater,
+      expectedLater,
+    ]);
+    expect({ code: result.code, stderr: result.stderr }).toEqual({ code: 0, stderr: '' });
+  });
 
   it.each(['opencode', 'codex'] as const)(
     'removes only new-task skill-suggestion instructions from %s prompts without selecting a model',

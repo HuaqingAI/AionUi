@@ -117,7 +117,11 @@ function prepareWorkspace(conversationId, pipePath, confirmation, validation) {
           !isRuntimeMcpConfiguration(runtime.browserMcp, false) ||
           !isRuntimeMcpConfiguration(runtime.computerUseMcp, true) ||
           (runtime.suppressSkillSuggestion !== undefined && runtime.suppressSkillSuggestion !== true) ||
-          (!runtime.model && !runtime.thoughtLevel && !runtime.observeOnly && !runtime.validateSelection && !runtime.browserMcp && !runtime.computerUseMcp && !runtime.suppressSkillSuggestion))) {
+          (runtime.skillNames !== undefined && (runtime.backend !== 'opencode' ||
+            !Array.isArray(runtime.skillNames) || runtime.skillNames.length === 0 ||
+            !runtime.skillNames.every((name) => typeof name === 'string' && name.length > 0 && name.length <= 500 &&
+              !name.includes('/') && !/[\\s\\p{Cc}]/u.test(name)))) ||
+          (!runtime.model && !runtime.thoughtLevel && !runtime.observeOnly && !runtime.validateSelection && !runtime.browserMcp && !runtime.computerUseMcp && !runtime.suppressSkillSuggestion && !runtime.skillNames))) {
         finish('Workspace preparation returned an invalid response.');
         return;
       }

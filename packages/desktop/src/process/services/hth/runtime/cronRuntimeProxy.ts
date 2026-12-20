@@ -19,6 +19,8 @@ function startCronRuntimeProxy(child, runtime, reportRuntimeConfirmation, valida
   const codexConfirmations = new Set();
   const sessions = new Map();
   const cancellations = new Map();
+  const commandWaiters = new Map();
+  const skillNames = new Set(runtime.skillNames || []);
   let sequence = 0;
   let outgoing = Promise.resolve();
   let closed = false;
@@ -30,7 +32,7 @@ function startCronRuntimeProxy(child, runtime, reportRuntimeConfirmation, valida
   const computerUseMcp = process.platform === 'win32' ? runtime.computerUseMcp : undefined;
   const removeComputerUse = process.platform !== 'win32';
   let runtimeReports = Promise.resolve();
-  const failureMessage = runtime.observeOnly
+  const failureMessage = runtime.observeOnly || skillNames.size > 0
     ? 'Unable to confirm agent runtime settings.'
     : 'Unable to apply scheduled task model settings.';
 
@@ -63,7 +65,57 @@ function startCronRuntimeProxy(child, runtime, reportRuntimeConfirmation, valida
     if (Array.isArray(result.configOptions)) state.options = result.configOptions;
     if (result.models && Array.isArray(result.models.availableModels)) state.models = result.models.availableModels;
     if (result.models && typeof result.models.currentModelId === 'string') state.currentModelId = result.models.currentModelId;
+    if (result.sessionUpdate === 'available_commands_update' && Array.isArray(result.availableCommands) &&
+        result.availableCommands.every((command) => command && typeof command.name === 'string')) {
+      state.commands = new Set(result.availableCommands.map((command) => command.name));
+    }
     sessions.set(sessionId, state);
+    if (state.commands) settleCommandWaiters(sessionId);
+  }
+
+  function settleCommandWaiters(sessionId, error) {
+    const waiters = commandWaiters.get(sessionId);
+    if (!waiters) return;
+    commandWaiters.delete(sessionId);
+    for (const waiter of waiters) {
+      clearTimeout(waiter.timer);
+      if (error) waiter.reject(error);
+      else waiter.resolve();
+    }
+  }
+
+  async function prepareAcpSkillPrompt(params) {
+    if (!skillNames.size || !params || typeof params.sessionId !== 'string' || !Array.isArray(params.prompt)) {
+      return params;
+    }
+    // Match OpenCode's command detection across text blocks. An initial prompt
+    // already prefixed with Assistant Rules is ordinary text and stays intact.
+    const text = params.prompt.filter((part) => part && part.type === 'text' && typeof part.text === 'string')
+      .map((part) => part.text).join('').trim();
+    const command = /^\/([^\s/]+)(?:\s|$)/u.exec(text);
+    if (!command || command[1] === 'compact' || !skillNames.has(command[1])) return params;
+
+    if (!sessions.get(params.sessionId)?.commands) {
+      // Command notifications can arrive after session/new or session/load.
+      // Waiting must not block child notifications or cancellation responses.
+      await new Promise((resolve, reject) => {
+        if (closed) { reject(new Error(failureMessage)); return; }
+        const waiters = commandWaiters.get(params.sessionId) || new Set();
+        const timer = setTimeout(() => settleCommandWaiters(params.sessionId, new Error(failureMessage)), 15000);
+        waiters.add({ resolve, reject, timer });
+        commandWaiters.set(params.sessionId, waiters);
+      });
+    }
+    if (sessions.get(params.sessionId)?.commands?.has(command[1])) return params;
+
+    // Core has already persisted the original user message. Change only the
+    // wire prompt so an injected skill is not swallowed as an unknown command.
+    const index = params.prompt.findIndex((part) => part && part.type === 'text' &&
+      typeof part.text === 'string' && part.text.trim());
+    const part = params.prompt[index];
+    const prefix = 'Use the loaded skill ' + JSON.stringify(command[1]) +
+      ' to complete the following request.\n\n';
+    return { ...params, prompt: params.prompt.with(index, { ...part, text: prefix + part.text }) };
   }
 
   function requestInternal(method, params) {
@@ -277,6 +329,13 @@ function startCronRuntimeProxy(child, runtime, reportRuntimeConfirmation, valida
         });
       }
     } else if (runtime.backend === 'opencode' && message.method === 'session/prompt') {
+      if ((cancellations.get(message.params?.sessionId) || 0) !== cancellationVersion) {
+        throw new Error(failureMessage);
+      }
+      message.params = await prepareAcpSkillPrompt(message.params);
+      if (closed || (cancellations.get(message.params?.sessionId) || 0) !== cancellationVersion) {
+        throw new Error(failureMessage);
+      }
       if (validateRuntimeSelection) {
         const state = sessions.get(message.params && message.params.sessionId) || {};
         const modelOption = (state.options || []).find((entry) => entry.category === 'model' || entry.id === 'model');
@@ -365,6 +424,7 @@ function startCronRuntimeProxy(child, runtime, reportRuntimeConfirmation, valida
       if (message.params && typeof message.params.sessionId === 'string') {
         const sessionId = message.params.sessionId;
         cancellations.set(sessionId, (cancellations.get(sessionId) || 0) + 1);
+        settleCommandWaiters(sessionId, new Error(failureMessage));
       }
       void forwardRequest(message).catch(stop);
       return;
@@ -457,6 +517,7 @@ function startCronRuntimeProxy(child, runtime, reportRuntimeConfirmation, valida
       pending.reject(new Error(failureMessage));
     }
     internal.clear();
+    for (const sessionId of commandWaiters.keys()) settleCommandWaiters(sessionId, new Error(failureMessage));
     for (const confirm of codexConfirmations) confirm(false);
     forwarded.clear();
     process.stdin.pause();

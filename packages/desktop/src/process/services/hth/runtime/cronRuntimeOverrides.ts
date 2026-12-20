@@ -13,6 +13,8 @@ export type CronRuntimeOverrides = {
   browserMcp?: { command: string; args: string[] };
   computerUseMcp?: { command: string; args: string[]; env: Record<string, string> };
   suppressSkillSuggestion?: true;
+  /** Conversation skill names used only by the managed OpenCode transport. */
+  skillNames?: string[];
 };
 
 export type CronRuntimeConfirmation = {

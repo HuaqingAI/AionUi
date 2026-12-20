@@ -818,7 +818,7 @@ describe('HTHConfigSyncService auth handling', () => {
     return { service, workspace, extra, job, coreFetch };
   }
 
-  async function ordinaryPreparationFixture() {
+  async function ordinaryPreparationFixture(options: { backend?: 'codex' | 'opencode'; skills?: unknown } = {}) {
     await writeStoredAuth(authFile, { displayName: 'Alice' });
     vi.stubGlobal('__backendPort', 18181);
     stubHTHFetch(async () =>
@@ -826,17 +826,19 @@ describe('HTHConfigSyncService auth handling', () => {
     );
     const workspace = path.join(tempDir, 'ordinary-workspace');
     await fs.mkdir(workspace);
+    const backend = options.backend ?? 'codex';
     // Core persists homepage conversation_overrides here. They describe the
     // initial request; they are not evidence of what the native thread applied.
     const extra: Record<string, unknown> = {
       workspace,
-      backend: 'codex',
+      backend,
       current_model_id: 'homepage-seed-model',
       thought_level: 'medium',
+      ...(options.skills !== undefined && { skills: options.skills }),
     };
     const conversation = {
       id: 'conversation-1',
-      assistant: { id: 'manual-codex', source: 'user', backend: 'codex' },
+      assistant: { id: 'manual-codex', source: 'user', backend },
       extra,
     };
     const state = { patchStatus: 200 };
@@ -860,6 +862,74 @@ describe('HTHConfigSyncService auth handling', () => {
     inject.mockClear();
     return { service, workspace, extra, conversation, state, coreFetch, inject };
   }
+
+  it('prepares loaded OpenCode skills without overriding the active model or reasoning effort', async () => {
+    const fixture = await ordinaryPreparationFixture({
+      backend: 'opencode',
+      skills: ['business-search', 'business-search', 'review:code', 'a'.repeat(500), 'invalid/name', null, 42],
+    });
+
+    await expect(
+      fixture.service.prepareConversationWorkspace({ conversationId: 'conversation-1', workspace: fixture.workspace })
+    ).resolves.toEqual({ backend: 'opencode', skillNames: ['business-search', 'review:code', 'a'.repeat(500)] });
+    expect(fixture.extra).toMatchObject({ current_model_id: 'homepage-seed-model', thought_level: 'medium' });
+    expect(fixture.coreFetch.mock.calls.filter(([, init]) => init?.method)).toEqual([]);
+  });
+
+  it.each([
+    { name: 'missing', skills: undefined },
+    { name: 'empty', skills: [] },
+    { name: 'string', skills: 'business-search' },
+    { name: 'object', skills: { name: 'business-search' } },
+    {
+      name: 'invalid names',
+      skills: [
+        '',
+        'with space',
+        'with\ttab',
+        'with\nnewline',
+        'bad/name',
+        'bad\0control',
+        'bad\u007f',
+        'bad\u0080',
+        'a'.repeat(501),
+      ],
+    },
+  ])('keeps ordinary OpenCode transport for a $name skill snapshot', async ({ skills }) => {
+    const fixture = await ordinaryPreparationFixture({ backend: 'opencode', skills });
+
+    await expect(
+      fixture.service.prepareConversationWorkspace({ conversationId: 'conversation-1', workspace: fixture.workspace })
+    ).resolves.toBeUndefined();
+    expect(fixture.coreFetch.mock.calls.filter(([, init]) => init?.method)).toEqual([]);
+  });
+
+  it('keeps loaded skills out of ordinary Codex runtime observation', async () => {
+    const fixture = await ordinaryPreparationFixture({ skills: ['business-search'] });
+
+    await expect(
+      fixture.service.prepareConversationWorkspace({ conversationId: 'conversation-1', workspace: fixture.workspace })
+    ).resolves.toEqual({ backend: 'codex', observeOnly: true });
+  });
+
+  it('keeps loaded OpenCode skills separate from saved and restored task runtime settings', async () => {
+    const fixture = await cronPreparationFixture({ backend: 'opencode' });
+    fixture.extra.skills = ['business-search'];
+    const request = { conversationId: 'conversation-1', workspace: fixture.workspace };
+    const runtime = await fixture.service.prepareConversationWorkspace(request);
+
+    expect(runtime).toMatchObject({ backend: 'opencode', skillNames: ['business-search'] });
+    expect(fixture.extra.aionui_cron_runtime).not.toHaveProperty('runtime.skillNames');
+    fixture.extra.skills = ['another-skill'];
+    await expect(fixture.service.prepareConversationWorkspace(request)).resolves.toEqual({
+      backend: 'opencode',
+      model: 'hth/gpt-6.1-sol',
+      thoughtLevel: 'high',
+      suppressSkillSuggestion: true,
+      validateSelection: true,
+      skillNames: ['another-skill'],
+    });
+  });
 
   describe('ordinary Codex runtime observation', () => {
     it('observes a non-cron conversation without promoting its homepage seed to runtime overrides or confirmation', async () => {

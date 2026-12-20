@@ -1128,6 +1128,21 @@ export class HTHConfigSyncService {
     if (backend === 'codex' && !runtime?.model && !runtime?.thoughtLevel) {
       runtime = { ...runtime, backend: 'codex', observeOnly: true };
     }
+    if (backend === 'opencode' && Array.isArray(extra.skills)) {
+      const skillNames = [
+        ...new Set(
+          extra.skills.filter(
+            (name): name is string =>
+              typeof name === 'string' &&
+              name.length > 0 &&
+              name.length <= 500 &&
+              !name.includes('/') &&
+              !/[\s\p{Cc}]/u.test(name)
+          )
+        ),
+      ];
+      if (skillNames.length > 0) runtime = { ...runtime, backend: 'opencode', skillNames };
+    }
     if (preparation.validateOnly) return runtime;
     const result = await this.injectProjectConfig(
       { conversationId: request.conversationId, workspace, assistantId },
@@ -1149,6 +1164,7 @@ export class HTHConfigSyncService {
       const snapshotRuntime = { ...runtime };
       delete snapshotRuntime.observeOnly;
       delete snapshotRuntime.validateSelection;
+      delete snapshotRuntime.skillNames;
       const snapshotResponse = await this.coreFetch(
         `http://127.0.0.1:${port}/api/conversations/${encodeURIComponent(request.conversationId)}`,
         {
