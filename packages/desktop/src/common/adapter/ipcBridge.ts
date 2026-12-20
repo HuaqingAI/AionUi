@@ -237,12 +237,56 @@ export const shell = {
 // Assistants — routed to /api/assistants/*
 // ---------------------------------------------------------------------------
 
+const listAvailableSkillsHttp = httpGet<LocalSkillInfo[], void>('/api/skills');
+const listAssistantsHttp = httpGet<Assistant[], void>('/api/assistants');
+const getAssistantHttp = httpGet<AssistantDetail, { id: string; locale?: string }>(
+  ({ id, locale }) =>
+    `/api/assistants/${encodeURIComponent(id)}${locale ? `?locale=${encodeURIComponent(locale)}` : ''}`
+);
+
+const filterInstalledSkillIds = (ids: readonly string[] | undefined, installedIds: ReadonlySet<string>): string[] =>
+  (ids ?? []).filter((id) => installedIds.has(id));
+
 export const assistants = {
-  list: httpGet<Assistant[], void>('/api/assistants'),
-  get: httpGet<AssistantDetail, { id: string; locale?: string }>(
-    ({ id, locale }) =>
-      `/api/assistants/${encodeURIComponent(id)}${locale ? `?locale=${encodeURIComponent(locale)}` : ''}`
-  ),
+  list: {
+    ...listAssistantsHttp,
+    invoke: async (): Promise<Assistant[]> => {
+      const [catalog, skills] = await Promise.all([listAssistantsHttp.invoke(), listAvailableSkillsHttp.invoke()]);
+      const installedIds = new Set(skills.map((skill) => skill.name));
+      return catalog.map((assistant) => ({
+        ...assistant,
+        enabled_skills: filterInstalledSkillIds(assistant.enabled_skills, installedIds),
+        custom_skill_names: filterInstalledSkillIds(assistant.custom_skill_names, installedIds),
+      }));
+    },
+  },
+  get: {
+    ...getAssistantHttp,
+    invoke: async (params: { id: string; locale?: string }): Promise<AssistantDetail> => {
+      const [detail, skills] = await Promise.all([getAssistantHttp.invoke(params), listAvailableSkillsHttp.invoke()]);
+      const installedIds = new Set(skills.map((skill) => skill.name));
+      // Core can retain deleted IDs in both fixed defaults and remembered selections.
+      return {
+        ...detail,
+        defaults: {
+          ...detail.defaults,
+          skills: {
+            ...detail.defaults.skills,
+            value: filterInstalledSkillIds(detail.defaults.skills.value, installedIds),
+          },
+        },
+        capabilities: {
+          ...detail.capabilities,
+          default_skill_ids: filterInstalledSkillIds(detail.capabilities.default_skill_ids, installedIds),
+          custom_skill_names: filterInstalledSkillIds(detail.capabilities.custom_skill_names, installedIds),
+        },
+        preferences: {
+          ...detail.preferences,
+          last_skill_ids: filterInstalledSkillIds(detail.preferences.last_skill_ids, installedIds),
+        },
+      };
+    },
+  },
   create: httpPost<Assistant, CreateAssistantRequest>('/api/assistants'),
   update: httpPut<Assistant, UpdateAssistantRequest>((p) => `/api/assistants/${p.id}`),
   delete: httpDelete<void, { id: string }>((p) => `/api/assistants/${p.id}`),
@@ -389,6 +433,39 @@ async function createConversationWithBuiltinTools(params: ICreateConversationPar
       throw unavailable;
     } finally {
       if (timeout !== undefined) clearTimeout(timeout);
+    }
+  }
+
+  let selectedSkillIds = body.assistant?.conversation_overrides?.skill_ids;
+  if (body.assistant && selectedSkillIds === undefined) {
+    const detail = await getAssistantHttp.invoke({ id: body.assistant.id, locale: body.assistant.locale });
+    selectedSkillIds =
+      detail.defaults.skills.mode === 'fixed'
+        ? detail.defaults.skills.value
+        : detail.defaults.skills.mode === 'auto'
+          ? detail.preferences.last_skill_ids
+          : [];
+  }
+  const presetSkillIds = body.extra.preset_enabled_skills;
+  if (selectedSkillIds?.length || presetSkillIds?.length) {
+    // Recheck at creation so cached overrides cannot restore a deleted skill in a new snapshot.
+    const skills = await listAvailableSkillsHttp.invoke();
+    const installedIds = new Set(skills.map((skill) => skill.name));
+    const availableSkillIds = filterInstalledSkillIds(selectedSkillIds, installedIds);
+    if (body.assistant && availableSkillIds.length !== selectedSkillIds?.length) {
+      body = {
+        ...body,
+        assistant: {
+          ...body.assistant,
+          conversation_overrides: { ...body.assistant.conversation_overrides, skill_ids: availableSkillIds },
+        },
+      };
+    }
+    if (presetSkillIds) {
+      body = {
+        ...body,
+        extra: { ...body.extra, preset_enabled_skills: filterInstalledSkillIds(presetSkillIds, installedIds) },
+      };
     }
   }
 
@@ -1252,7 +1329,6 @@ const deleteSkillProvider = {
   },
 };
 
-const listAvailableSkillsHttp = httpGet<LocalSkillInfo[], void>('/api/skills');
 const listAvailableSkillsProvider = {
   ...listAvailableSkillsHttp,
   invoke: async (): Promise<LocalSkillInfo[]> => {

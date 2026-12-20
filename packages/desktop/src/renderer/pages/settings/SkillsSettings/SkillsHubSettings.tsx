@@ -6,7 +6,7 @@ import { Delete, Help, Lightning, Puzzle } from '@icon-park/react';
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import useSWR from 'swr';
+import useSWR, { mutate as swrMutate } from 'swr';
 import SkillUsedByStack, {
   filterVisibleSkillUsageAssistants,
   getAssistantsUsingSkill,
@@ -131,6 +131,24 @@ const getSkillsTabFromState = (state: unknown): SkillsTab => {
     return 'official';
   }
   return 'custom';
+};
+
+const invalidateSkillSelectionCaches = (): void => {
+  void swrMutate(
+    (key) =>
+      typeof key === 'string' &&
+      ([
+        SKILL_VISIBLE_ASSISTANTS_SWR_KEY,
+        'assistants.list',
+        'assistants',
+        'agents.boundAssistants.list',
+        'skills.list',
+        'skills-index',
+      ].includes(key) ||
+        key.startsWith('guid.assistant.detail.')),
+    undefined,
+    { revalidate: true }
+  ).catch((error: unknown) => console.error('Failed to refresh skill selections:', error));
 };
 
 const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = true }) => {
@@ -279,6 +297,7 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
   const handleDelete = async (skillName: string) => {
     try {
       await ipcBridge.fs.deleteSkill.invoke({ skill_name: skillName });
+      invalidateSkillSelectionCaches();
       Message.success(t('settings.skillsHub.deleteSuccess', { defaultValue: 'Skill deleted' }));
       void fetchData();
     } catch (error) {
@@ -334,6 +353,7 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
         );
         const successCount = results.filter((r) => r.status === 'fulfilled').length;
         const failedCount = results.length - successCount;
+        if (successCount > 0) invalidateSkillSelectionCaches();
         if (failedCount === 0) {
           Message.success(
             t('settings.skillsHub.batchDeleteSuccess', {

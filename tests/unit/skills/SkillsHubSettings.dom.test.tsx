@@ -8,9 +8,10 @@ import React from 'react';
  * Shallow verification: module import + basic structure.
  */
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createInstance } from 'i18next';
+import useSWR, { mutate as swrMutate, useSWRConfig } from 'swr';
 import zhSettings from '@/renderer/services/i18n/locales/zh-CN/settings.json';
 
 const mocks = vi.hoisted(() => ({
@@ -78,25 +79,25 @@ vi.mock('react-router-dom', () => ({
   useSearchParams: () => [searchParamsMock.current, searchParamsMock.setSearchParams],
 }));
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (k: string, options?: Record<string, unknown>) => {
-      if (k.startsWith('settings.skillsHub.builtinDescriptions.') && descriptionLocale.translate) {
-        return descriptionLocale.translate(k, options);
-      }
-      const translations: Record<string, string> = {
-        'settings.skillsHub.importError': 'Error importing skill',
-        'settings.skillsHub.importPartialSuccess':
-          'Imported {{successCount}} skill(s), {{failureCount}} failed: {{failures}}',
-        'settings.skillsHub.importErrors.SKILL_IMPORT_FILE_TOO_LARGE':
-          'A file in this skill is over the size limit. Remove the large file and try again.',
-      };
-      const template = translations[k] ?? (typeof options?.defaultValue === 'string' ? options.defaultValue : k);
-      return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => String(options?.[key] ?? ''));
-    },
-    i18n: { language: 'en' },
-  }),
-}));
+vi.mock('react-i18next', () => {
+  const t = (k: string, options?: Record<string, unknown>) => {
+    if (k.startsWith('settings.skillsHub.builtinDescriptions.') && descriptionLocale.translate) {
+      return descriptionLocale.translate(k, options);
+    }
+    const translations: Record<string, string> = {
+      'settings.skillsHub.importError': 'Error importing skill',
+      'settings.skillsHub.importPartialSuccess':
+        'Imported {{successCount}} skill(s), {{failureCount}} failed: {{failures}}',
+      'settings.skillsHub.importErrors.SKILL_IMPORT_FILE_TOO_LARGE':
+        'A file in this skill is over the size limit. Remove the large file and try again.',
+    };
+    const template = translations[k] ?? (typeof options?.defaultValue === 'string' ? options.defaultValue : k);
+    return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => String(options?.[key] ?? ''));
+  };
+  return {
+    useTranslation: () => ({ t, i18n: { language: 'en' } }),
+  };
+});
 
 import SkillsHubSettings from '@/renderer/pages/settings/SkillsSettings/SkillsHubSettings';
 
@@ -109,6 +110,38 @@ const marketplaceSkill = {
   is_auto_inject: false,
   is_custom: true,
   source: 'custom',
+};
+
+const skillSelectionCacheKeys = [
+  'assistants.list',
+  'skills.visible-assistants',
+  'agents.boundAssistants.list',
+  'guid.assistant.detail.assistant-1.zh-CN',
+  'guid.assistant.detail.assistant-1.en-US',
+  'skills.list',
+  'skills-index',
+];
+
+const CachedSkillSelection: React.FC<{ cacheKey: string }> = ({ cacheKey }) => {
+  useSWR(cacheKey, null);
+  return null;
+};
+
+const seedSkillSelectionCaches = async () => {
+  const { result } = renderHook(() => useSWRConfig());
+  const keys = [...skillSelectionCacheKeys, 'conversation/existing'];
+  const entries = render(
+    <>
+      {keys.map((key) => (
+        <CachedSkillSelection key={key} cacheKey={key} />
+      ))}
+    </>
+  );
+  await act(async () => {
+    await Promise.all(keys.map((key) => swrMutate(key, [], { revalidate: false })));
+  });
+  entries.unmount();
+  return result.current.cache;
 };
 
 describe('SkillsHubSettings', () => {
@@ -191,6 +224,31 @@ describe('SkillsHubSettings', () => {
     confirmation.onOk();
 
     await waitFor(() => expect(mocks.deleteSkill).toHaveBeenCalledWith({ skill_name: 'parenting-expert' }));
+  });
+
+  it.each([true, false])('invalidates cached selections only when skill deletion succeeds (%s)', async (succeeds) => {
+    const cache = await seedSkillSelectionCaches();
+    mocks.listAvailableSkills.mockResolvedValue([marketplaceSkill]);
+    if (succeeds) {
+      mocks.deleteSkill.mockResolvedValue(undefined);
+    } else {
+      mocks.deleteSkill.mockRejectedValue(new Error('Skill deletion failed'));
+    }
+    render(<SkillsHubSettings withWrapper={false} />);
+    await screen.findByTestId('my-skill-card-parenting-expert');
+
+    fireEvent.click(screen.getByTestId('btn-delete-parenting-expert'));
+    const confirmation = mocks.modalConfirm.mock.calls.at(-1)?.[0] as { onOk: () => Promise<void> };
+    await act(async () => {
+      await confirmation.onOk();
+    });
+
+    await waitFor(() =>
+      expect(skillSelectionCacheKeys.map((key) => cache.get(key)?.data)).toEqual(
+        skillSelectionCacheKeys.map(() => (succeeds ? undefined : []))
+      )
+    );
+    expect(cache.get('conversation/existing')?.data).toEqual([]);
   });
 
   it('shows backend import failure detail for manual imports', async () => {
@@ -617,7 +675,9 @@ describe('SkillsHubSettings', () => {
       // Modal.confirm is mocked; invoke the onOk callback the component passed in.
       await waitFor(() => expect(mocks.modalConfirm).toHaveBeenCalled());
       const config = mocks.modalConfirm.mock.calls.at(-1)?.[0] as { onOk?: () => Promise<void> };
-      await config.onOk?.();
+      await act(async () => {
+        await config.onOk?.();
+      });
     };
 
     beforeEach(() => {
@@ -648,6 +708,7 @@ describe('SkillsHubSettings', () => {
     });
 
     it('selects skills and deletes them after confirmation', async () => {
+      const cache = await seedSkillSelectionCaches();
       render(<SkillsHubSettings withWrapper={false} />);
 
       await screen.findByTestId('my-skill-card-skill-alpha');
@@ -666,6 +727,7 @@ describe('SkillsHubSettings', () => {
       await waitFor(() => expect(mocks.messageSuccess).toHaveBeenCalledWith('Deleted 2 skill(s)'));
       // Batch mode exits after deletion.
       await waitFor(() => expect(screen.queryByTestId('btn-batch-delete')).not.toBeInTheDocument());
+      expect(cache.get('guid.assistant.detail.assistant-1.zh-CN')?.data).toBeUndefined();
     });
 
     it('select all toggles every visible skill', async () => {
@@ -683,6 +745,7 @@ describe('SkillsHubSettings', () => {
     });
 
     it('shows partial warning when some deletions fail', async () => {
+      const cache = await seedSkillSelectionCaches();
       mocks.deleteSkill.mockImplementation(({ skill_name }: { skill_name: string }) =>
         skill_name === 'skill-beta' ? Promise.reject(new Error('boom')) : Promise.resolve(undefined)
       );
@@ -697,6 +760,22 @@ describe('SkillsHubSettings', () => {
       await confirmBatchDelete();
 
       await waitFor(() => expect(mocks.messageWarning).toHaveBeenCalledWith('Deleted 1 skill(s), 1 failed'));
+      expect(cache.get('guid.assistant.detail.assistant-1.zh-CN')?.data).toBeUndefined();
+    });
+
+    it('keeps cached selections when every selected skill fails to delete', async () => {
+      const cache = await seedSkillSelectionCaches();
+      mocks.deleteSkill.mockRejectedValue(new Error('Skill deletion failed'));
+      render(<SkillsHubSettings withWrapper={false} />);
+
+      await screen.findByTestId('my-skill-card-skill-alpha');
+      fireEvent.click(screen.getByTestId('btn-batch-manage'));
+      fireEvent.click(screen.getByTestId('my-skill-card-skill-alpha'));
+      fireEvent.click(screen.getByTestId('btn-batch-delete'));
+      await confirmBatchDelete();
+
+      expect(mocks.messageError).toHaveBeenCalledWith('Error deleting skill');
+      expect(cache.get('guid.assistant.detail.assistant-1.zh-CN')?.data).toEqual([]);
     });
 
     it('cancel exits batch mode and clears selection', async () => {

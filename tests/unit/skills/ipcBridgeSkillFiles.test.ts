@@ -3,7 +3,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fs, skillMarket } from '@/common/adapter/ipcBridge';
+import { assistants, conversation, fs, skillMarket } from '@/common/adapter/ipcBridge';
+import type { AssistantDetail } from '@/common/types/agent/assistantTypes';
 import { BackendHttpError } from '@/common/adapter/httpBridge';
 import { fromBackendSkillFileNodes, resolveWebSkillFile } from '@/common/adapter/workspaceMapper';
 
@@ -16,6 +17,9 @@ const mocks = vi.hoisted(() => ({
   webImportSkill: vi.fn(),
   webDeleteSkill: vi.fn(),
   webListSkills: vi.fn(),
+  webListAssistants: vi.fn(),
+  webGetAssistant: vi.fn(),
+  webGetConversation: vi.fn(),
   webSkillMetadata: vi.fn(),
   nativeSkillMetadata: vi.fn(),
   nativeMarket: vi.fn(),
@@ -56,8 +60,20 @@ vi.mock('@/common/adapter/httpBridge', async (importOriginal) => {
   return {
     BackendHttpError: actual.BackendHttpError,
     isBackendHttpError: actual.isBackendHttpError,
-    httpGet: vi.fn((path: string) => {
+    httpGet: vi.fn((path: string | ((params: { id: string; locale?: string }) => string)) => {
       if (path === '/api/skills') return { provider: vi.fn(), invoke: mocks.webListSkills };
+      if (path === '/api/assistants') return { provider: vi.fn(), invoke: mocks.webListAssistants };
+      if (typeof path === 'function') {
+        return {
+          provider: vi.fn(),
+          invoke: vi.fn((params: { id: string; locale?: string }) => {
+            const resolvedPath = path(params);
+            if (resolvedPath.startsWith('/api/assistants/')) return mocks.webGetAssistant(params);
+            if (resolvedPath.startsWith('/api/conversations/')) return mocks.webGetConversation(params);
+            return undefined;
+          }),
+        };
+      }
       if (path === '/api/remote/skill-display-metadata') return { provider: vi.fn(), invoke: mocks.webSkillMetadata };
       return provider();
     }),
@@ -90,6 +106,158 @@ const setElectron = (present: boolean): void => {
   else delete win.window.electronAPI;
   mocks.getBaseUrl.mockReturnValue(present ? 'http://127.0.0.1:13400' : '');
 };
+
+const skillAssistantDetail = (): AssistantDetail => ({
+  id: 'assistant-example',
+  source: 'user',
+  agent_status: 'online',
+  team_selectable: true,
+  deletable: true,
+  profile: { name: 'Example', name_i18n: {}, description_i18n: {} },
+  state: { enabled: true, sort_order: 0 },
+  engine: { agent_id: 'agent-example' },
+  rules: { content: 'Keep these rules', storage_mode: 'user_file' },
+  prompts: { recommended: ['Keep this prompt'], recommended_i18n: {} },
+  defaults: {
+    model: { mode: 'auto' },
+    permission: { mode: 'auto' },
+    thought_level: { mode: 'auto' },
+    skills: { mode: 'fixed', value: ['installed', 'deleted'] },
+    mcps: { mode: 'fixed', value: ['mcp-example'] },
+  },
+  capabilities: {
+    default_skill_ids: ['installed', 'deleted'],
+    custom_skill_names: ['deleted'],
+    default_disabled_builtin_skill_ids: ['builtin-opt-out'],
+  },
+  preferences: {
+    last_skill_ids: ['deleted', 'installed'],
+    last_disabled_builtin_skill_ids: ['builtin-opt-out'],
+    last_mcp_ids: ['mcp-example'],
+  },
+});
+
+describe('installed skill selections', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.webListSkills.mockReset().mockResolvedValue([{ name: 'installed' }]);
+    mocks.webGetAssistant.mockReset().mockResolvedValue(skillAssistantDetail());
+    mocks.webListAssistants.mockReset();
+    mocks.httpRequest.mockReset().mockResolvedValue({ id: 'new-conversation', type: 'acp', extra: {} });
+  });
+
+  it('removes deleted skill references from assistant catalogs without changing the source data', async () => {
+    const source = [{ id: 'example', enabled_skills: ['deleted', 'installed'], custom_skill_names: ['deleted'] }];
+    mocks.webListAssistants.mockResolvedValue(source);
+
+    await expect(assistants.list.invoke()).resolves.toEqual([
+      { id: 'example', enabled_skills: ['installed'], custom_skill_names: [] },
+    ]);
+    expect(source[0].enabled_skills).toEqual(['deleted', 'installed']);
+  });
+
+  it.each(['fixed', 'auto'])('reconciles assistant defaults and remembered skills in %s mode', async (mode) => {
+    const detail = skillAssistantDetail();
+    detail.defaults.skills.mode = mode;
+    mocks.webGetAssistant.mockResolvedValue(detail);
+
+    await expect(assistants.get.invoke({ id: detail.id })).resolves.toEqual({
+      ...detail,
+      defaults: { ...detail.defaults, skills: { mode, value: ['installed'] } },
+      capabilities: { ...detail.capabilities, default_skill_ids: ['installed'], custom_skill_names: [] },
+      preferences: { ...detail.preferences, last_skill_ids: ['installed'] },
+    });
+    expect(detail.capabilities.default_skill_ids).toEqual(['installed', 'deleted']);
+  });
+
+  it('keeps assistant selections intact when the installed catalog cannot be read', async () => {
+    const detail = skillAssistantDetail();
+    const error = new Error('Catalog unavailable');
+    mocks.webListSkills.mockRejectedValue(error);
+    mocks.webGetAssistant.mockResolvedValue(detail);
+
+    await expect(assistants.get.invoke({ id: detail.id })).rejects.toBe(error);
+    expect(detail.defaults.skills.value).toEqual(['installed', 'deleted']);
+  });
+
+  it('rechecks cached skill overrides before creating a conversation', async () => {
+    const assistant = {
+      id: 'example',
+      conversation_overrides: { skill_ids: ['deleted', 'installed'], mcp_ids: ['mcp-example'] },
+    };
+
+    await conversation.create.invoke({ assistant, extra: {} });
+
+    expect(mocks.httpRequest).toHaveBeenCalledWith(
+      'POST',
+      '/api/conversations',
+      expect.objectContaining({
+        assistant: {
+          ...assistant,
+          conversation_overrides: { ...assistant.conversation_overrides, skill_ids: ['installed'] },
+        },
+      })
+    );
+    expect(assistant.conversation_overrides.skill_ids).toEqual(['deleted', 'installed']);
+  });
+
+  it.each(['fixed', 'auto'])('does not inherit deleted skills when %s defaults are left to Core', async (mode) => {
+    const detail = skillAssistantDetail();
+    detail.defaults.skills.mode = mode;
+    mocks.webGetAssistant.mockResolvedValue(detail);
+
+    await conversation.create.invoke({ assistant: { id: detail.id }, extra: {} });
+
+    expect(mocks.httpRequest).toHaveBeenCalledWith(
+      'POST',
+      '/api/conversations',
+      expect.objectContaining({
+        assistant: { id: detail.id, conversation_overrides: { skill_ids: ['installed'] } },
+      })
+    );
+  });
+
+  it('keeps an explicit empty skill selection instead of restoring assistant defaults', async () => {
+    const assistant = { id: 'example', conversation_overrides: { skill_ids: [] } };
+
+    await conversation.create.invoke({ assistant, extra: {} });
+
+    expect(mocks.httpRequest).toHaveBeenCalledWith(
+      'POST',
+      '/api/conversations',
+      expect.objectContaining({ assistant })
+    );
+    expect(mocks.webGetAssistant).not.toHaveBeenCalled();
+  });
+
+  it('filters legacy preset skill selections while preserving existing conversation snapshots', async () => {
+    mocks.webGetConversation.mockResolvedValue({ id: 'existing', type: 'acp', extra: { skills: ['deleted'] } });
+    await conversation.create.invoke({ type: 'acp', extra: { preset_enabled_skills: ['deleted', 'installed'] } });
+
+    expect(mocks.httpRequest).toHaveBeenCalledWith(
+      'POST',
+      '/api/conversations',
+      expect.objectContaining({
+        extra: { preset_enabled_skills: ['installed'] },
+      })
+    );
+    await expect(conversation.get.invoke({ id: 'existing' })).resolves.toMatchObject({
+      extra: { skills: ['deleted'] },
+    });
+  });
+
+  it('does not create a conversation with stale selections when the catalog request fails', async () => {
+    mocks.webListSkills.mockRejectedValue(new Error('Catalog unavailable'));
+
+    await expect(
+      conversation.create.invoke({
+        assistant: { id: 'example', conversation_overrides: { skill_ids: ['deleted'] } },
+        extra: {},
+      })
+    ).rejects.toThrow('Catalog unavailable');
+    expect(mocks.httpRequest).not.toHaveBeenCalled();
+  });
+});
 
 describe('ipcBridge skill file platform dispatch', () => {
   beforeEach(() => {

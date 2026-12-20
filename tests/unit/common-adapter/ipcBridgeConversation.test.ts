@@ -461,7 +461,7 @@ describe.each(['desktop', 'web'] as const)('host browser tools in new %s convers
   };
   const params: ICreateConversationParams = {
     type: 'acp',
-    assistant: { id: 'assistant-1', conversation_overrides: { mcp_ids: [] } },
+    assistant: { id: 'assistant-1', conversation_overrides: { skill_ids: [], mcp_ids: [] } },
     extra: { workspace: 'E:/work', selected_mcp_server_ids: ['registered-user-mcp'] },
   };
 
