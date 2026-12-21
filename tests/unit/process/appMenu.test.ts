@@ -25,12 +25,16 @@ const mocks = vi.hoisted(() => ({
   showErrorBox: vi.fn(),
   fetch: vi.fn<(url: string) => Promise<Response>>(),
   writeFile: vi.fn<(path: string, bytes: Buffer) => Promise<void>>(),
+  openExternal: vi.fn<(url: string) => Promise<void>>(),
+  writeClipboard: vi.fn<(text: string) => void>(),
 }));
 
 vi.mock('electron', () => ({
   Menu: { buildFromTemplate: mocks.buildFromTemplate },
   app: {},
+  clipboard: { writeText: mocks.writeClipboard },
   dialog: { showSaveDialog: mocks.showSaveDialog, showErrorBox: mocks.showErrorBox },
+  shell: { openExternal: mocks.openExternal },
 }));
 
 vi.mock('@/common', () => ({ ipcBridge: {} }));
@@ -79,6 +83,7 @@ describe('image context menu', () => {
     mocks.showSaveDialog.mockResolvedValue({ canceled: false, filePath: '/saved/poster.png' });
     mocks.fetch.mockResolvedValue(new Response(new Uint8Array([0, 255, 16, 128])));
     mocks.writeFile.mockResolvedValue(undefined);
+    mocks.openExternal.mockResolvedValue(undefined);
   });
 
   it.each(['none', 'video'] as const)('does not show an image menu for %s content', (mediaType) => {
@@ -86,6 +91,36 @@ describe('image context menu', () => {
     webContents.emit('context-menu', {}, { ...imageParams, mediaType });
 
     expect(mocks.buildFromTemplate).not.toHaveBeenCalled();
+  });
+
+  it('shows system-browser and copy-link actions for a non-image link', () => {
+    const { window, webContents } = createWindow();
+    const linkURL = 'https://example.com/docs?a=1';
+    webContents.emit('context-menu', {}, { mediaType: 'none', linkURL });
+
+    expect(mocks.buildFromTemplate.mock.calls[0][0].map((entry) => entry.label)).toEqual([
+      'common.openInSystemBrowser',
+      'common.copyLink',
+    ]);
+    expect(mocks.popup).toHaveBeenCalledWith({ window });
+
+    clickMenuItem('common.openInSystemBrowser');
+    clickMenuItem('common.copyLink');
+
+    expect(mocks.openExternal).toHaveBeenCalledWith(linkURL);
+    expect(mocks.writeClipboard).toHaveBeenCalledWith(linkURL);
+  });
+
+  it('keeps the image menu when an image is also wrapped in a link', () => {
+    const { webContents } = createWindow();
+    webContents.emit('context-menu', {}, { ...imageParams, linkURL: 'https://example.com/image' });
+
+    expect(mocks.buildFromTemplate.mock.calls[0][0].map((entry) => entry.label)).toEqual([
+      'preview.copyImage',
+      'preview.saveImageAs',
+    ]);
+    expect(mocks.openExternal).not.toHaveBeenCalled();
+    expect(mocks.writeClipboard).not.toHaveBeenCalled();
   });
 
   it.each([

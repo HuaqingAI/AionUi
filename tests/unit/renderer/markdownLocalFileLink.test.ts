@@ -165,6 +165,25 @@ describe('resolveWorkspaceFileLinkPath', () => {
   });
 
   it.each([
+    ['sandbox:/mnt/data/report.docx', 'C:/workspace', 'C:/workspace/report.docx'],
+    ['/mnt/data/report.docx', '/home/demo/workspace', '/home/demo/workspace/report.docx'],
+    ['C:/workspace/report.docx', 'C:/workspace', 'C:/workspace/report.docx'],
+    ['file:///home/demo/workspace/report.docx', '/home/demo/workspace', '/home/demo/workspace/report.docx'],
+    ['C:/workspace/README', 'C:/workspace', 'C:/workspace/README'],
+    ['file:///C:/workspace/README', 'C:/workspace', 'C:/workspace/README'],
+  ])('resolves %s to a file inside workspace %s', (href, workspace, expected) => {
+    expect(resolveWorkspaceFileLinkPath(href, workspace)).toBe(expected);
+  });
+
+  it.each([
+    ['C:/workspace-other/report.docx', 'C:/workspace'],
+    ['/home/demo/other/report.docx', '/home/demo/workspace'],
+    ['sandbox:/mnt/data/../report.docx', '/home/demo/workspace'],
+  ])('rejects %s when it is outside workspace %s', (href, workspace) => {
+    expect(resolveWorkspaceFileLinkPath(href, workspace)).toBeNull();
+  });
+
+  it.each([
     '../report.docx',
     'out/../../report.docx',
     '%2e%2e%2freport.docx',
@@ -187,7 +206,6 @@ describe('resolveWorkspaceFileLinkPath', () => {
     'C:/workspace/report.docx',
     'C:report.docx',
     'file:///C:/workspace/report.docx',
-    'sandbox:/mnt/data/report.docx',
     'mailto:help@example.com',
     '#section',
     '?download=1',

@@ -107,7 +107,7 @@ const MarkdownView: React.FC<MarkdownViewProps> = React.memo(
     const handleWorkspaceFileDownload = useCallback(
       async (filePath: string) => {
         try {
-          await downloadFileFromPath(filePath, filePath.split('/').pop() || filePath, workspace);
+          await downloadFileFromPath(filePath, filePath.split(/[\\/]/).pop() || filePath, workspace);
         } catch {
           Message.error(t('messages.downloadFailed'));
         }
@@ -222,7 +222,9 @@ const MarkdownView: React.FC<MarkdownViewProps> = React.memo(
               skipHtml={remoteOnly}
               urlTransform={(url) => {
                 if (remoteOnly) return /^https?:\/\//i.test(url) && parseHttpUrl(url) ? defaultUrlTransform(url) : '';
-                return resolveLocalFileLinkPath(url) ? url : defaultUrlTransform(url);
+                return resolveWorkspaceFileLinkPath(url, workspace) || resolveLocalFileLinkPath(url)
+                  ? url
+                  : defaultUrlTransform(url);
               }}
             >
               {normalizedChildren}

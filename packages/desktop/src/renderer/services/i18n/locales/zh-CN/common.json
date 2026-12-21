@@ -23,6 +23,7 @@
   "github": "Github",
   "loading": "请稍候...",
   "copy": "复制",
+  "copyLink": "复制链接",
   "reply": "引用",
   "copySuccess": "已复制",
   "copyFailed": "Copy failed",

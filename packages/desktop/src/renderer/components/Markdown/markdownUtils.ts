@@ -216,34 +216,105 @@ export const resolveLocalFileLinkPath = (rawHref: string, resolvedHref?: string)
   return resolveLocalFileLinkReference(rawHref, resolvedHref)?.filePath ?? null;
 };
 
-/** Resolve a relative file link within the conversation workspace. */
-export const resolveWorkspaceFileLinkPath = (rawHref: string, workspace?: string): string | null => {
-  if (!workspace) return null;
-
-  let relativePath: string;
-  try {
-    relativePath = decodeURIComponent(rawHref.trim()).replace(/\\/g, '/');
-  } catch {
-    return null;
-  }
-
-  if (!relativePath || relativePath.startsWith('/') || /[:?#\p{Cc}]/u.test(relativePath)) return null;
-
+const normalizeWorkspacePath = (path: string): string => {
+  const drive = /^[A-Za-z]:/.test(path) ? path.slice(0, 2).toLowerCase() : '';
+  const remainder = drive ? path.slice(2) : path;
   const segments: string[] = [];
-  for (const segment of relativePath.split('/')) {
+  for (const segment of remainder.split('/')) {
     if (!segment || segment === '.') continue;
     if (segment === '..') {
-      if (!segments.length) return null;
-      segments.pop();
+      if (segments.length > 0 && segments.at(-1) !== '..') segments.pop();
+      else segments.push(segment);
       continue;
     }
     segments.push(segment);
   }
-  if (!segments.length) return null;
+  const prefix = drive ? `${drive}/` : remainder.startsWith('/') ? '/' : '';
+  return `${prefix}${segments.join('/')}` || prefix || '.';
+};
 
-  const root = workspace.replace(/\\/g, '/');
+/** Resolve a relative file link within the conversation workspace. */
+export const resolveWorkspaceFileLinkPath = (rawHref: string, workspace?: string): string | null => {
+  if (!workspace) return null;
+
+  let href: string;
+  try {
+    href = decodeURIComponent(rawHref.trim()).replace(/\\/g, '/');
+  } catch {
+    return null;
+  }
+
+  if (!href) return null;
+
+  const normalizedWorkspace = workspace.replace(/\\/g, '/');
+  const root = /^[A-Za-z]:\/$/.test(normalizedWorkspace)
+    ? normalizedWorkspace
+    : normalizedWorkspace === '/'
+      ? normalizedWorkspace
+      : normalizedWorkspace.replace(/\/+$/, '');
   if (!root.startsWith('/') && !/^[A-Za-z]:\//.test(root)) return null;
-  return `${root.replace(/\/+$/, '')}/${segments.join('/')}`;
+
+  const normalizedRoot = normalizeWorkspacePath(root);
+  const isWithinWorkspace = (candidate: string): boolean => {
+    const normalizedCandidate = normalizeWorkspacePath(candidate);
+    const rootForComparison = normalizedRoot.toLowerCase();
+    const candidateForComparison = normalizedCandidate.toLowerCase();
+    return candidateForComparison === rootForComparison || candidateForComparison.startsWith(`${rootForComparison}/`);
+  };
+
+  const resolveRelativePath = (relativePath: string): string | null => {
+    if (!relativePath || relativePath.startsWith('/') || /[:?#\p{Cc}]/u.test(relativePath)) return null;
+
+    const segments: string[] = [];
+    for (const segment of relativePath.split('/')) {
+      if (!segment || segment === '.') continue;
+      if (segment === '..') {
+        if (!segments.length) return null;
+        segments.pop();
+        continue;
+      }
+      segments.push(segment);
+    }
+    if (!segments.length) return null;
+
+    return `${root}/${segments.join('/')}`;
+  };
+
+  const sandboxPrefix = /^sandbox:(?:\/\/)?\/mnt\/data\//i;
+  if (sandboxPrefix.test(href)) {
+    return resolveRelativePath(href.replace(sandboxPrefix, ''));
+  }
+
+  if (/^\/mnt\/data\//i.test(href)) {
+    return resolveRelativePath(href.slice('/mnt/data/'.length));
+  }
+
+  const localReference = resolveLocalFileLinkReference(href);
+  if (localReference) {
+    return isWithinWorkspace(localReference.filePath) ? localReference.filePath.replace(/\\/g, '/') : null;
+  }
+
+  let absolutePath: string | null = null;
+  if (/^file:/i.test(href)) {
+    try {
+      const url = new URL(href);
+      absolutePath = decodeURIComponent(url.pathname);
+      if (/^\/[A-Za-z]:\//.test(absolutePath)) absolutePath = absolutePath.slice(1);
+    } catch {
+      absolutePath = null;
+    }
+  } else if (/^[A-Za-z]:\//.test(href)) {
+    absolutePath = href;
+  } else if (/^\/[A-Za-z]:\//.test(href)) {
+    absolutePath = href.slice(1);
+  } else if (href.startsWith('/')) {
+    absolutePath = href;
+  }
+  if (absolutePath && isWithinWorkspace(absolutePath)) {
+    return absolutePath.replace(/\\/g, '/');
+  }
+
+  return resolveRelativePath(href);
 };
 
 export const toLocalFileHref = (filePath: string): string => {

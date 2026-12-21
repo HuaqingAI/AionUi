@@ -307,6 +307,30 @@ describe('MarkdownView workspace file downloads', () => {
 
   it.each([
     {
+      href: 'sandbox:/mnt/data/20261221_需求预测项目汇报.pptx',
+      workspace: 'C:\\workspace\\demo',
+      path: 'C:/workspace/demo/20261221_需求预测项目汇报.pptx',
+      name: '20261221_需求预测项目汇报.pptx',
+    },
+    {
+      href: '/mnt/data/20261221_需求预测项目汇报.pptx',
+      workspace: '/workspace/demo',
+      path: '/workspace/demo/20261221_需求预测项目汇报.pptx',
+      name: '20261221_需求预测项目汇报.pptx',
+    },
+    {
+      href: 'C:/workspace/demo/report.pptx',
+      workspace: 'C:\\workspace\\demo',
+      path: 'C:/workspace/demo/report.pptx',
+      name: 'report.pptx',
+    },
+    {
+      href: 'file:///workspace/demo/report.pptx',
+      workspace: '/workspace/demo',
+      path: '/workspace/demo/report.pptx',
+      name: 'report.pptx',
+    },
+    {
       href: 'cute_blue_robot_avatar.png',
       workspace: 'C:\\workspace\\demo',
       path: 'C:/workspace/demo/cute_blue_robot_avatar.png',
@@ -410,17 +434,17 @@ describe('MarkdownView workspace file downloads', () => {
     expect(getImageBase64Mock).not.toHaveBeenCalled();
   });
 
-  it('keeps absolute local file links on the existing preview handler', () => {
+  it('keeps absolute local file links outside the workspace on the existing preview handler', () => {
     const onLocalFileLink = vi.fn();
     render(
       <ConversationProvider value={{ conversation_id: 'conv-1', workspace: '/workspace/demo', type: 'acp' }}>
-        <MarkdownView onLocalFileLink={onLocalFileLink}>{'[Preview](/workspace/demo/report.docx)'}</MarkdownView>
+        <MarkdownView onLocalFileLink={onLocalFileLink}>{'[Preview](/other-workspace/report.docx)'}</MarkdownView>
       </ConversationProvider>
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
 
-    expect(onLocalFileLink).toHaveBeenCalledWith('/workspace/demo/report.docx', expect.any(Object));
+    expect(onLocalFileLink).toHaveBeenCalledWith('/other-workspace/report.docx', expect.any(Object));
     expect(getImageBase64Mock).not.toHaveBeenCalled();
   });
 });

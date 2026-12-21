@@ -280,6 +280,7 @@ export type I18nKey =
   | 'common.contact'
   | 'common.copy'
   | 'common.copyFailed'
+  | 'common.copyLink'
   | 'common.copySuccess'
   | 'common.create'
   | 'common.createSuccess'

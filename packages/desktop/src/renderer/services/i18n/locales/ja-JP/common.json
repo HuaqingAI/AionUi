@@ -27,6 +27,7 @@
   "github": "Github",
   "loading": "お待ちください...",
   "copy": "コピー",
+  "copyLink": "リンクをコピー",
   "reply": "引用",
   "copySuccess": "コピーしました",
   "copyFailed": "コピーに失敗しました",

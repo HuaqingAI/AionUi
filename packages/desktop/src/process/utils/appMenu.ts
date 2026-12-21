@@ -6,16 +6,34 @@
 
 import { ipcBridge } from '@/common';
 import type { BrowserWindow, MenuItemConstructorOptions } from 'electron';
-import { Menu, app, dialog } from 'electron';
+import { Menu, app, clipboard, dialog, shell } from 'electron';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import i18n from '@process/services/i18n';
 
-/** Enable native image clipboard and save-dialog actions in the desktop window. */
+/** Enable native image and link context-menu actions in the desktop window. */
 export function setupImageContextMenu(window: BrowserWindow): void {
   const { webContents } = window;
   webContents.on('context-menu', (_event, params) => {
-    if (params.mediaType !== 'image') return;
+    if (params.mediaType !== 'image' && !params.linkURL) return;
+
+    if (params.mediaType !== 'image') {
+      Menu.buildFromTemplate([
+        {
+          label: i18n.t('common.openInSystemBrowser'),
+          click: () => {
+            void shell.openExternal(params.linkURL).catch((error: unknown) => {
+              console.error('[LinkContextMenu] Failed to open link:', error);
+            });
+          },
+        },
+        {
+          label: i18n.t('common.copyLink'),
+          click: () => clipboard.writeText(params.linkURL),
+        },
+      ]).popup({ window });
+      return;
+    }
 
     Menu.buildFromTemplate([
       {

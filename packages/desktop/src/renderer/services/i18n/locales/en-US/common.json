@@ -23,6 +23,7 @@
   "github": "Github",
   "loading": "Please wait...",
   "copy": "Copy",
+  "copyLink": "Copy link",
   "reply": "Reply",
   "copySuccess": "Copied",
   "copyFailed": "Copy failed",

@@ -26,6 +26,7 @@
   "github": "Github",
   "loading": "Por favor espera...",
   "copy": "Copiar",
+  "copyLink": "Copiar enlace",
   "reply": "Responder",
   "copySuccess": "Copiado",
   "copyFailed": "Error al copiar",
