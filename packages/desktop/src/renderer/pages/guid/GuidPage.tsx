@@ -70,6 +70,7 @@ const GuidPage: React.FC = () => {
   const [allSkills, setAllSkills] = useState<GuidSessionSkill[]>([]);
   const [guidDisabledBuiltinSkills, setGuidDisabledBuiltinSkills] = useState<string[] | undefined>(undefined);
   const [guidEnabledSkills, setGuidEnabledSkills] = useState<string[] | undefined>(undefined);
+  const [guidExplicitSkillIds, setGuidExplicitSkillIds] = useState<string[]>([]);
   const [availableMcpServers, setAvailableMcpServers] = useState<IMcpServer[]>([]);
   const [hasLoadedMcpCatalog, setHasLoadedMcpCatalog] = useState(false);
   const [guidSelectedMcpServerIds, setGuidSelectedMcpServerIds] = useState<string[] | undefined>(undefined);
@@ -116,6 +117,7 @@ const GuidPage: React.FC = () => {
         return list.includes(skillName) ? list.filter((s) => s !== skillName) : [...list, skillName];
       });
     } else {
+      setGuidExplicitSkillIds((prev) => (prev.includes(skillName) ? prev : [...prev, skillName]));
       setGuidEnabledSkills((prev) => {
         const list = prev ?? [];
         return list.includes(skillName) ? list.filter((s) => s !== skillName) : [...list, skillName];
@@ -281,6 +283,7 @@ const GuidPage: React.FC = () => {
 
     guidDisabledBuiltinSkills,
     guidEnabledSkills,
+    explicitSkillIds: guidExplicitSkillIds,
     assistantDefaultSkillIds: resolvedAssistantDefaults.skillIds,
     assistantDefaultDisabledBuiltinSkillIds: resolvedAssistantDefaults.disabledBuiltinSkillIds,
     availableMcpServers,
@@ -361,6 +364,7 @@ const GuidPage: React.FC = () => {
 
   // Sync disabledBuiltinSkills + enabledSkills from assistant detail defaults.
   useEffect(() => {
+    setGuidExplicitSkillIds([]);
     if (!selectedAssistantId || !selectedAssistantDetail) {
       setGuidDisabledBuiltinSkills(undefined);
       setGuidEnabledSkills(undefined);

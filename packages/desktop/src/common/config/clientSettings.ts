@@ -1,6 +1,10 @@
 import type { SpeechToTextConfig } from '@/common/types/provider/speech';
 import type { IMcpServer, TProviderWithModel } from '@/common/config/storage';
 
+/** Persist a removed skill binding independently of reinstalling a skill with the same name. */
+export const detachedAssistantSkillSettingKey = (assistantId: string, skillName: string): string =>
+  `assistants.detachedSkill.${encodeURIComponent(assistantId)}:${encodeURIComponent(skillName)}`;
+
 export type GoogleClientSetting = {
   proxy?: string;
 };

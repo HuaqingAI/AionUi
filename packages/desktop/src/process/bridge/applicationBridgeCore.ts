@@ -19,6 +19,7 @@ import { assertSkillImportAllowed } from '@process/services/skills/skillImportGu
 import { getSystemDir, ProcessEnv } from '@process/utils/initStorage';
 import { copyDirectoryRecursively, getConfigPath, getDataPath, resolveCliSafePath } from '@process/utils';
 import { BackendHttpError, isBackendHttpError } from '@/common/adapter/httpBridge';
+import { deleteSkillAndDetachAssistants } from '@/common/adapter/ipcBridge';
 import type {
   SkillDisplayMetadata,
   SkillImportResult,
@@ -90,7 +91,7 @@ export function initSkillMarketBridge(options: {
         scope: bound.scope,
         generation: bound.generation,
         assertCurrent,
-        request: async <T>(method: 'GET' | 'POST' | 'DELETE', apiPath: string, body?: unknown): Promise<T> => {
+        request: async <T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', apiPath: string, body?: unknown): Promise<T> => {
           await assertCurrent();
           let response: Response;
           try {
@@ -195,7 +196,7 @@ export function initSkillMarketBridge(options: {
         ) {
           throw new SkillMarketError('SKILL_MARKET_INVALID_REQUEST');
         }
-        await context.request('DELETE', `/api/skills/${encodeURIComponent(request.skill_name)}`);
+        await deleteSkillAndDetachAssistants(request.skill_name, context.request);
         await service.invalidateLocalSkill(request.skill_name, context);
       })
     );

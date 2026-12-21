@@ -17,6 +17,7 @@ import type { RemoteTunnelStatus } from '@/common/types/remoteTunnel';
 import type { AcpSlashCommandApiItem } from '@/common/chat/slash/types';
 import type { BrowserOpenFailure, BrowserOpenRequest, BrowserWebContentsReport } from '../types/platform/browser';
 import { bridge } from '@/common/platform/bridge';
+import { detachedAssistantSkillSettingKey } from '@/common/config/clientSettings';
 import type {
   LocalSkillInfo,
   SkillDisplayMetadata,
@@ -244,9 +245,40 @@ const getAssistantHttp = httpGet<AssistantDetail, { id: string; locale?: string 
   ({ id, locale }) =>
     `/api/assistants/${encodeURIComponent(id)}${locale ? `?locale=${encodeURIComponent(locale)}` : ''}`
 );
+const updateAssistantHttp = httpPut<Assistant, UpdateAssistantRequest>((p) => `/api/assistants/${p.id}`);
 
-const filterInstalledSkillIds = (ids: readonly string[] | undefined, installedIds: ReadonlySet<string>): string[] =>
-  (ids ?? []).filter((id) => installedIds.has(id));
+async function readDetachedAssistantSkillSettings(keys: readonly string[]): Promise<Record<string, unknown>> {
+  if (keys.length === 0) return {};
+  return (
+    (await httpRequest<Record<string, unknown>>(
+      'GET',
+      `/api/settings/client?keys=${encodeURIComponent([...new Set(keys)].join(','))}`
+    )) ?? {}
+  );
+}
+
+async function clearDetachedAssistantSkillSettings(assistantId: string, skillIds: readonly string[]): Promise<void> {
+  if (skillIds.length === 0) return;
+  await httpRequest<void>(
+    'PUT',
+    '/api/settings/client',
+    Object.fromEntries(
+      skillIds.map((skillName): [string, null] => [detachedAssistantSkillSettingKey(assistantId, skillName), null])
+    )
+  );
+}
+
+const filterAvailableAssistantSkillIds = (
+  assistantId: string | undefined,
+  ids: readonly string[] | undefined,
+  installedIds: ReadonlySet<string>,
+  detachedSettings: Readonly<Record<string, unknown>>
+): string[] =>
+  (ids ?? []).filter(
+    (id) =>
+      installedIds.has(id) &&
+      (!assistantId || detachedSettings[detachedAssistantSkillSettingKey(assistantId, id)] !== true)
+  );
 
 export const assistants = {
   list: {
@@ -254,10 +286,27 @@ export const assistants = {
     invoke: async (): Promise<Assistant[]> => {
       const [catalog, skills] = await Promise.all([listAssistantsHttp.invoke(), listAvailableSkillsHttp.invoke()]);
       const installedIds = new Set(skills.map((skill) => skill.name));
+      const detachedSettings = await readDetachedAssistantSkillSettings(
+        catalog.flatMap((assistant) =>
+          [...(assistant.enabled_skills ?? []), ...(assistant.custom_skill_names ?? [])].map((skillName) =>
+            detachedAssistantSkillSettingKey(assistant.id, skillName)
+          )
+        )
+      );
       return catalog.map((assistant) => ({
         ...assistant,
-        enabled_skills: filterInstalledSkillIds(assistant.enabled_skills, installedIds),
-        custom_skill_names: filterInstalledSkillIds(assistant.custom_skill_names, installedIds),
+        enabled_skills: filterAvailableAssistantSkillIds(
+          assistant.id,
+          assistant.enabled_skills,
+          installedIds,
+          detachedSettings
+        ),
+        custom_skill_names: filterAvailableAssistantSkillIds(
+          assistant.id,
+          assistant.custom_skill_names,
+          installedIds,
+          detachedSettings
+        ),
       }));
     },
   },
@@ -266,6 +315,14 @@ export const assistants = {
     invoke: async (params: { id: string; locale?: string }): Promise<AssistantDetail> => {
       const [detail, skills] = await Promise.all([getAssistantHttp.invoke(params), listAvailableSkillsHttp.invoke()]);
       const installedIds = new Set(skills.map((skill) => skill.name));
+      const detachedSettings = await readDetachedAssistantSkillSettings(
+        [
+          ...(detail.defaults.skills.value ?? []),
+          ...(detail.capabilities.default_skill_ids ?? []),
+          ...(detail.capabilities.custom_skill_names ?? []),
+          ...(detail.preferences.last_skill_ids ?? []),
+        ].map((skillName) => detachedAssistantSkillSettingKey(detail.id, skillName))
+      );
       // Core can retain deleted IDs in both fixed defaults and remembered selections.
       return {
         ...detail,
@@ -273,23 +330,55 @@ export const assistants = {
           ...detail.defaults,
           skills: {
             ...detail.defaults.skills,
-            value: filterInstalledSkillIds(detail.defaults.skills.value, installedIds),
+            value: filterAvailableAssistantSkillIds(
+              detail.id,
+              detail.defaults.skills.value,
+              installedIds,
+              detachedSettings
+            ),
           },
         },
         capabilities: {
           ...detail.capabilities,
-          default_skill_ids: filterInstalledSkillIds(detail.capabilities.default_skill_ids, installedIds),
-          custom_skill_names: filterInstalledSkillIds(detail.capabilities.custom_skill_names, installedIds),
+          default_skill_ids: filterAvailableAssistantSkillIds(
+            detail.id,
+            detail.capabilities.default_skill_ids,
+            installedIds,
+            detachedSettings
+          ),
+          custom_skill_names: filterAvailableAssistantSkillIds(
+            detail.id,
+            detail.capabilities.custom_skill_names,
+            installedIds,
+            detachedSettings
+          ),
         },
         preferences: {
           ...detail.preferences,
-          last_skill_ids: filterInstalledSkillIds(detail.preferences.last_skill_ids, installedIds),
+          last_skill_ids: filterAvailableAssistantSkillIds(
+            detail.id,
+            detail.preferences.last_skill_ids,
+            installedIds,
+            detachedSettings
+          ),
         },
       };
     },
   },
   create: httpPost<Assistant, CreateAssistantRequest>('/api/assistants'),
-  update: httpPut<Assistant, UpdateAssistantRequest>((p) => `/api/assistants/${p.id}`),
+  update: {
+    ...updateAssistantHttp,
+    invoke: async (params: UpdateAssistantRequest): Promise<Assistant> => {
+      const assistant = await updateAssistantHttp.invoke(params);
+      const selectedSkills = [
+        ...(params.enabled_skills ?? []),
+        ...(params.custom_skill_names ?? []),
+        ...(params.defaults?.skills?.value ?? []),
+      ];
+      await clearDetachedAssistantSkillSettings(params.id, selectedSkills);
+      return assistant;
+    },
+  },
   delete: httpDelete<void, { id: string }>((p) => `/api/assistants/${p.id}`),
   setState: httpPatch<Assistant, SetAssistantStateRequest>(
     (p) => `/api/assistants/${p.id}/state`,
@@ -394,6 +483,11 @@ function assertChatMessageContent(input: string, files?: readonly unknown[]): vo
 /** Include the host's built-in tools in desktop and WebUI sessions alongside the user's MCP selection. */
 async function createConversationWithBuiltinTools(params: ICreateConversationParams): Promise<TChatConversation> {
   let body = params;
+  const explicitSkillIds = body.assistant?.explicit_skill_ids ?? [];
+  if (body.assistant && Object.hasOwn(body.assistant, 'explicit_skill_ids')) {
+    const { explicit_skill_ids: _explicitSkillIds, ...assistant } = body.assistant;
+    body = { ...body, assistant };
+  }
   if (typeof window !== 'undefined') {
     let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -413,11 +507,11 @@ async function createConversationWithBuiltinTools(params: ICreateConversationPar
       const computerUseUnavailable = response.computerUseMcp === null;
       if (servers.length || computerUseUnavailable) {
         body = {
-          ...params,
+          ...body,
           extra: {
-            ...params.extra,
+            ...body.extra,
             selected_session_mcp_servers: [
-              ...(params.extra.selected_session_mcp_servers ?? []).filter(
+              ...(body.extra.selected_session_mcp_servers ?? []).filter(
                 (server) =>
                   !(computerUseUnavailable && (server.name === 'computer-use' || server.id === 'computer-use')) &&
                   !servers.some((builtin) => server.name === builtin.name || server.id === builtin.id)
@@ -450,9 +544,33 @@ async function createConversationWithBuiltinTools(params: ICreateConversationPar
   const presetSkillIds = body.extra.preset_enabled_skills;
   if (selectedSkillIds?.length || presetSkillIds?.length) {
     // Recheck at creation so cached overrides cannot restore a deleted skill in a new snapshot.
-    const skills = await listAvailableSkillsHttp.invoke();
+    const assistantId = body.assistant?.id;
+    const [skills, detachedSettings] = await Promise.all([
+      listAvailableSkillsHttp.invoke(),
+      readDetachedAssistantSkillSettings(
+        assistantId
+          ? [...(selectedSkillIds ?? []), ...(presetSkillIds ?? [])].map((skillName) =>
+              detachedAssistantSkillSettingKey(assistantId, skillName)
+            )
+          : []
+      ),
+    ]);
     const installedIds = new Set(skills.map((skill) => skill.name));
-    const availableSkillIds = filterInstalledSkillIds(selectedSkillIds, installedIds);
+    const explicitlySelectedSkills = explicitSkillIds.filter(
+      (skillName) => installedIds.has(skillName) && selectedSkillIds?.includes(skillName)
+    );
+    if (assistantId && explicitlySelectedSkills.length > 0) {
+      await clearDetachedAssistantSkillSettings(assistantId, explicitlySelectedSkills);
+      for (const skillName of explicitlySelectedSkills) {
+        delete detachedSettings[detachedAssistantSkillSettingKey(assistantId, skillName)];
+      }
+    }
+    const availableSkillIds = filterAvailableAssistantSkillIds(
+      assistantId,
+      selectedSkillIds,
+      installedIds,
+      detachedSettings
+    );
     if (body.assistant && availableSkillIds.length !== selectedSkillIds?.length) {
       body = {
         ...body,
@@ -465,7 +583,15 @@ async function createConversationWithBuiltinTools(params: ICreateConversationPar
     if (presetSkillIds) {
       body = {
         ...body,
-        extra: { ...body.extra, preset_enabled_skills: filterInstalledSkillIds(presetSkillIds, installedIds) },
+        extra: {
+          ...body.extra,
+          preset_enabled_skills: filterAvailableAssistantSkillIds(
+            assistantId,
+            presetSkillIds,
+            installedIds,
+            detachedSettings
+          ),
+        },
       };
     }
   }
@@ -1315,6 +1441,60 @@ const importSkillProvider = {
     }
   },
 };
+/** Delete an installed skill and persist removal of its bindings without changing existing conversations. */
+export async function deleteSkillAndDetachAssistants(
+  skillName: string,
+  request: <T>(method: 'GET' | 'PUT' | 'DELETE', path: string, body?: unknown) => Promise<T>
+): Promise<void> {
+  const catalog = await request<Assistant[]>('GET', '/api/assistants');
+  const details = await Promise.all(
+    catalog.map((assistant) => request<AssistantDetail>('GET', `/api/assistants/${encodeURIComponent(assistant.id)}`))
+  );
+  const affected = details.filter((detail) =>
+    [
+      ...(detail.capabilities.default_skill_ids ?? []),
+      ...(detail.capabilities.custom_skill_names ?? []),
+      ...(detail.defaults.skills.value ?? []),
+      ...(detail.preferences.last_skill_ids ?? []),
+    ].includes(skillName)
+  );
+
+  await request('DELETE', `/api/skills/${encodeURIComponent(skillName)}`);
+  if (affected.length === 0) return;
+
+  // Remembered selections have no update API, and built-in definitions are read-only.
+  // Keep their removal durable across reinstalls and allow explicit attachment to clear it.
+  await request(
+    'PUT',
+    '/api/settings/client',
+    Object.fromEntries(affected.map((detail) => [detachedAssistantSkillSettingKey(detail.id, skillName), true]))
+  );
+  for (const detail of affected) {
+    if (detail.source === 'builtin') continue;
+    const configuredSkillIds = [
+      ...(detail.capabilities.default_skill_ids ?? []),
+      ...(detail.capabilities.custom_skill_names ?? []),
+      ...(detail.defaults.skills.value ?? []),
+    ];
+    if (!configuredSkillIds.includes(skillName)) continue;
+
+    await request('PUT', `/api/assistants/${encodeURIComponent(detail.id)}`, {
+      enabled_skills: (detail.capabilities.default_skill_ids ?? []).filter((id) => id !== skillName),
+      custom_skill_names: (detail.capabilities.custom_skill_names ?? []).filter((id) => id !== skillName),
+      disabled_builtin_skills: detail.capabilities.default_disabled_builtin_skill_ids ?? [],
+      recommended_prompts: detail.prompts.recommended ?? [],
+      recommended_prompts_i18n: detail.prompts.recommended_i18n ?? {},
+      defaults: {
+        ...detail.defaults,
+        skills: {
+          ...detail.defaults.skills,
+          value: (detail.defaults.skills.value ?? []).filter((id) => id !== skillName),
+        },
+      },
+    });
+  }
+}
+
 const deleteSkillHttp = httpDelete<void, { skill_name: string }>((p) => `/api/skills/${p.skill_name}`);
 const deleteSkillProvider = {
   ...deleteSkillHttp,
@@ -1329,7 +1509,7 @@ const deleteSkillProvider = {
         (error.code && error.code !== 'REMOTE_OPERATION_NOT_FOUND')
       )
         throw error;
-      return deleteSkillHttp.invoke(params);
+      return deleteSkillAndDetachAssistants(params.skill_name, httpRequest);
     }
   },
 };
@@ -2418,6 +2598,8 @@ export interface ICreateConversationParams {
   assistant?: {
     id: string;
     locale?: string;
+    /** Local-only user selections that can restore a previously detached skill binding. */
+    explicit_skill_ids?: string[];
     conversation_overrides?: {
       model?: string;
       permission?: string;

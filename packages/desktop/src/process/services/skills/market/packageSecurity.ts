@@ -13,32 +13,6 @@ import { SkillMarketError } from './errors';
 export type PackageFile = { path: string; size: number; sha256?: string };
 export type PackageLimits = { maxFileBytes: number; maxTotalBytes: number };
 
-function isGeneratedSkillMetadata(content: string, slug: string, version: string): boolean {
-  if (Buffer.byteLength(content) > 2048) return false;
-  let metadata: unknown;
-  try {
-    metadata = JSON.parse(content);
-  } catch {
-    return false;
-  }
-  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return false;
-  const record = metadata as Record<string, unknown>;
-  return (
-    Object.keys(record).length === 4 &&
-    Object.hasOwn(record, 'ownerId') &&
-    Object.hasOwn(record, 'slug') &&
-    Object.hasOwn(record, 'version') &&
-    Object.hasOwn(record, 'publishedAt') &&
-    typeof record.ownerId === 'string' &&
-    /^[0-9]{1,20}$/.test(record.ownerId) &&
-    record.slug === slug &&
-    record.version === version &&
-    typeof record.publishedAt === 'number' &&
-    Number.isSafeInteger(record.publishedAt) &&
-    record.publishedAt > 0
-  );
-}
-
 /** Normalize both archive and manifest paths before any Windows filesystem access. */
 export function packagePath(value: string): string {
   const normalized = value.replace(/\\/g, '/');
@@ -183,46 +157,6 @@ export async function extractSkillPackage(
     );
   });
   return files;
-}
-
-/** Locate exactly one skill root and verify all content against the fixed-version manifest. */
-export function verifySkillPackage(
-  actual: PackageFile[],
-  manifest: PackageFile[],
-  metadata?: { content: string; slug: string; version: string }
-): { prefix: string; files: PackageFile[] } {
-  const roots = actual.filter((file) => file.path.split('/').at(-1)?.toLowerCase() === 'skill.md');
-  if (roots.length !== 1) throw new SkillMarketError('SKILL_MARKET_INVALID_PACKAGE');
-  const root = roots[0].path;
-  const prefix = root.slice(0, root.length - 'SKILL.md'.length);
-  const files = actual.map((file) => {
-    if (!file.path.startsWith(prefix)) throw new SkillMarketError('SKILL_MARKET_INVALID_PACKAGE');
-    return { ...file, path: file.path.slice(prefix.length) };
-  });
-  const expected = new Map(manifest.map((file) => [packagePath(file.path), file]));
-  // SkillHub may append root metadata without listing it in the version manifest.
-  const manifestFiles = files.filter((file) => file.path !== '_meta.json' || expected.has('_meta.json'));
-  if (!expected.size || expected.size !== manifestFiles.length) {
-    throw new SkillMarketError('SKILL_MARKET_INTEGRITY_MISMATCH');
-  }
-  for (const file of manifestFiles) {
-    const source = expected.get(file.path);
-    if (!source || source.size !== file.size || (source.sha256 && source.sha256.toLowerCase() !== file.sha256)) {
-      // The official ZIP replaces source metadata with marketplace ownership and version metadata.
-      // Only that exact, non-executable root record may differ; receipts retain its actual bytes' hash.
-      if (
-        source &&
-        file.path === '_meta.json' &&
-        metadata &&
-        Buffer.byteLength(metadata.content) === file.size &&
-        createHash('sha256').update(metadata.content).digest('hex') === file.sha256 &&
-        isGeneratedSkillMetadata(metadata.content, metadata.slug, metadata.version)
-      )
-        continue;
-      throw new SkillMarketError('SKILL_MARKET_INTEGRITY_MISMATCH');
-    }
-  }
-  return { prefix, files };
 }
 
 /** Verify the registered skill's real files without following symlinks outside its root. */

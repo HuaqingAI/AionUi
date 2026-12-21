@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { assistants, conversation, fs, skillMarket } from '@/common/adapter/ipcBridge';
 import type { AssistantDetail } from '@/common/types/agent/assistantTypes';
 import { BackendHttpError } from '@/common/adapter/httpBridge';
+import { detachedAssistantSkillSettingKey } from '@/common/config/clientSettings';
 import { fromBackendSkillFileNodes, resolveWebSkillFile } from '@/common/adapter/workspaceMapper';
 
 // Keep these spies available when Vitest runs the hoisted module factories before imports.
@@ -19,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   webListSkills: vi.fn(),
   webListAssistants: vi.fn(),
   webGetAssistant: vi.fn(),
+  webUpdateAssistant: vi.fn(),
   webGetConversation: vi.fn(),
   webSkillMetadata: vi.fn(),
   nativeSkillMetadata: vi.fn(),
@@ -83,7 +85,12 @@ vi.mock('@/common/adapter/httpBridge', async (importOriginal) => {
       if (path === '/api/skills/import') return { provider: vi.fn(), invoke: mocks.webImportSkill };
       return provider();
     }),
-    httpPut: vi.fn(provider),
+    httpPut: vi.fn((path: string | ((params: { id: string }) => string)) => {
+      if (typeof path === 'function' && path({ id: 'example' }).startsWith('/api/assistants/')) {
+        return { provider: vi.fn(), invoke: mocks.webUpdateAssistant };
+      }
+      return provider();
+    }),
     httpPatch: vi.fn(provider),
     httpDelete: vi.fn(() => ({ provider: vi.fn(), invoke: mocks.webDeleteSkill })),
     httpRequest: mocks.httpRequest,
@@ -143,7 +150,11 @@ describe('installed skill selections', () => {
     mocks.webListSkills.mockReset().mockResolvedValue([{ name: 'installed' }]);
     mocks.webGetAssistant.mockReset().mockResolvedValue(skillAssistantDetail());
     mocks.webListAssistants.mockReset();
-    mocks.httpRequest.mockReset().mockResolvedValue({ id: 'new-conversation', type: 'acp', extra: {} });
+    mocks.webUpdateAssistant.mockReset().mockResolvedValue({ id: 'assistant-example' });
+    mocks.httpRequest.mockReset().mockImplementation(async (method: string, path: string) => {
+      if (method === 'GET' && path.startsWith('/api/settings/client?keys=')) return {};
+      return { id: 'new-conversation', type: 'acp', extra: {} };
+    });
   });
 
   it('removes deleted skill references from assistant catalogs without changing the source data', async () => {
@@ -255,7 +266,249 @@ describe('installed skill selections', () => {
         extra: {},
       })
     ).rejects.toThrow('Catalog unavailable');
+    expect(mocks.httpRequest).not.toHaveBeenCalledWith('POST', '/api/conversations', expect.anything());
+  });
+
+  it.each([true, false])('keeps a reinstalled skill detached from the assistant on Electron=%s', async (electron) => {
+    setElectron(electron);
+    const detachedKey = detachedAssistantSkillSettingKey('assistant-example', 'deleted');
+    const settings = { [detachedKey]: true };
+    mocks.httpRequest.mockResolvedValue(settings);
+    mocks.webListAssistants.mockResolvedValue([
+      { id: 'assistant-example', enabled_skills: ['installed', 'deleted'], custom_skill_names: ['deleted'] },
+      { id: 'another-assistant', enabled_skills: ['deleted'], custom_skill_names: [] },
+    ]);
+    mocks.webListSkills.mockResolvedValue([{ name: 'installed' }, { name: 'deleted' }]);
+
+    await expect(assistants.list.invoke()).resolves.toEqual([
+      { id: 'assistant-example', enabled_skills: ['installed'], custom_skill_names: [] },
+      { id: 'another-assistant', enabled_skills: ['deleted'], custom_skill_names: [] },
+    ]);
+    await expect(assistants.get.invoke({ id: 'assistant-example' })).resolves.toMatchObject({
+      defaults: { skills: { value: ['installed'] } },
+      capabilities: { default_skill_ids: ['installed'], custom_skill_names: [] },
+      preferences: { last_skill_ids: ['installed'] },
+    });
+    expect(settings).toEqual({ [detachedKey]: true });
+    delete (globalThis as unknown as { window?: WindowWithElectron }).window;
+  });
+
+  it('reads current account settings again when a skill is explicitly reattached elsewhere', async () => {
+    const key = detachedAssistantSkillSettingKey('assistant-example', 'installed');
+    mocks.httpRequest.mockResolvedValueOnce({ [key]: true }).mockResolvedValueOnce({});
+
+    const detached = await assistants.get.invoke({ id: 'assistant-example' });
+    const reattached = await assistants.get.invoke({ id: 'assistant-example' });
+
+    expect(detached.preferences.last_skill_ids).toEqual([]);
+    expect(reattached.preferences.last_skill_ids).toEqual(['installed']);
+  });
+
+  it('requests only the encoded binding keys and deduplicates repeated skill references', async () => {
+    const detail = skillAssistantDetail();
+    detail.id = 'assistant:one, two';
+    detail.defaults.skills.value = ['skill/one, two'];
+    detail.capabilities.default_skill_ids = ['skill/one, two'];
+    detail.capabilities.custom_skill_names = [];
+    detail.preferences.last_skill_ids = [];
+    mocks.webGetAssistant.mockResolvedValue(detail);
+
+    await assistants.get.invoke({ id: detail.id });
+
+    expect(mocks.httpRequest).toHaveBeenCalledWith(
+      'GET',
+      `/api/settings/client?keys=${encodeURIComponent('assistants.detachedSkill.assistant%3Aone%2C%20two:skill%2Fone%2C%20two')}`
+    );
+  });
+
+  it('does not query binding settings when the assistant has no selected skills', async () => {
+    const detail = skillAssistantDetail();
+    detail.defaults.skills.value = [];
+    detail.capabilities.default_skill_ids = [];
+    detail.capabilities.custom_skill_names = [];
+    detail.preferences.last_skill_ids = [];
+    mocks.webGetAssistant.mockResolvedValue(detail);
+    mocks.webListAssistants.mockResolvedValue([{ id: detail.id }]);
+
+    await assistants.get.invoke({ id: detail.id });
+    await assistants.list.invoke();
+
     expect(mocks.httpRequest).not.toHaveBeenCalled();
+  });
+
+  it.each(['fixed', 'auto', 'cached'])(
+    'excludes a reinstalled detached skill from %s conversation selections',
+    async (mode) => {
+      const detail = skillAssistantDetail();
+      detail.defaults.skills.mode = mode === 'auto' ? 'auto' : 'fixed';
+      mocks.webGetAssistant.mockResolvedValue(detail);
+      mocks.webListSkills.mockResolvedValue([{ name: 'installed' }, { name: 'deleted' }]);
+      mocks.httpRequest.mockImplementation(async (method: string) => {
+        if (method === 'GET') return { [detachedAssistantSkillSettingKey(detail.id, 'deleted')]: true };
+        return { id: 'new-conversation', type: 'acp', extra: {} };
+      });
+      const assistant = {
+        id: detail.id,
+        ...(mode === 'cached' ? { conversation_overrides: { skill_ids: ['installed', 'deleted'] } } : {}),
+      };
+
+      await conversation.create.invoke({ assistant, extra: { preset_enabled_skills: ['installed', 'deleted'] } });
+
+      expect(mocks.httpRequest).toHaveBeenCalledWith(
+        'POST',
+        '/api/conversations',
+        expect.objectContaining({
+          assistant: { id: detail.id, conversation_overrides: { skill_ids: ['installed'] } },
+          extra: { preset_enabled_skills: ['installed'] },
+        })
+      );
+    }
+  );
+
+  it('does not create a conversation if persisted binding settings cannot be read', async () => {
+    mocks.httpRequest.mockRejectedValue(new Error('Settings unavailable'));
+
+    await expect(
+      conversation.create.invoke({
+        assistant: { id: 'assistant-example', conversation_overrides: { skill_ids: ['installed'] } },
+        extra: {},
+      })
+    ).rejects.toThrow('Settings unavailable');
+    expect(mocks.httpRequest).not.toHaveBeenCalledWith('POST', '/api/conversations', expect.anything());
+  });
+
+  it('restores a manually selected installed skill while leaving untouched cached selections detached', async () => {
+    const assistantId = 'assistant-example';
+    const settings = {
+      [detachedAssistantSkillSettingKey(assistantId, 'reinstalled')]: true,
+      [detachedAssistantSkillSettingKey(assistantId, 'cached')]: true,
+    };
+    mocks.webListSkills.mockResolvedValue([{ name: 'reinstalled' }, { name: 'cached' }]);
+    mocks.httpRequest.mockImplementation(async (method: string) => {
+      if (method === 'GET') return settings;
+      return { id: 'new-conversation', type: 'acp', extra: {} };
+    });
+    const assistant = {
+      id: assistantId,
+      conversation_overrides: { skill_ids: ['reinstalled', 'cached'] },
+      explicit_skill_ids: ['reinstalled'],
+    };
+
+    await conversation.create.invoke({ assistant, extra: {} });
+
+    expect(mocks.httpRequest).toHaveBeenCalledWith('PUT', '/api/settings/client', {
+      [detachedAssistantSkillSettingKey(assistantId, 'reinstalled')]: null,
+    });
+    expect(mocks.httpRequest).toHaveBeenLastCalledWith(
+      'POST',
+      '/api/conversations',
+      expect.objectContaining({
+        assistant: { id: assistantId, conversation_overrides: { skill_ids: ['reinstalled'] } },
+      })
+    );
+    expect(assistant).toEqual({
+      id: assistantId,
+      conversation_overrides: { skill_ids: ['reinstalled', 'cached'] },
+      explicit_skill_ids: ['reinstalled'],
+    });
+  });
+
+  it.each([
+    { selected: ['installed'], explicit: ['unselected', 'missing'], installed: ['installed', 'unselected'] },
+    { selected: ['missing'], explicit: ['missing'], installed: ['installed'] },
+    { selected: [], explicit: ['installed'], installed: ['installed'] },
+  ])('does not restore an unavailable or unselected manually flagged skill (%j)', async (scenario) => {
+    mocks.webListSkills.mockResolvedValue(scenario.installed.map((name) => ({ name })));
+    mocks.httpRequest.mockImplementation(async (method: string) => {
+      if (method === 'GET') return {};
+      return { id: 'new-conversation', type: 'acp', extra: {} };
+    });
+
+    await conversation.create.invoke({
+      assistant: {
+        id: 'assistant-example',
+        conversation_overrides: { skill_ids: scenario.selected },
+        explicit_skill_ids: scenario.explicit,
+      },
+      extra: {},
+    });
+
+    expect(mocks.httpRequest).not.toHaveBeenCalledWith('PUT', '/api/settings/client', expect.anything());
+    expect(mocks.httpRequest).toHaveBeenLastCalledWith(
+      'POST',
+      '/api/conversations',
+      expect.objectContaining({
+        assistant: {
+          id: 'assistant-example',
+          conversation_overrides: {
+            skill_ids: scenario.selected.filter((skill) => scenario.installed.includes(skill)),
+          },
+        },
+      })
+    );
+  });
+
+  it('does not create a conversation if manually restoring its skill cannot be persisted', async () => {
+    mocks.httpRequest.mockImplementation(async (method: string) => {
+      if (method === 'GET') return {};
+      throw new Error('Binding update failed');
+    });
+
+    await expect(
+      conversation.create.invoke({
+        assistant: {
+          id: 'assistant-example',
+          conversation_overrides: { skill_ids: ['installed'] },
+          explicit_skill_ids: ['installed'],
+        },
+        extra: {},
+      })
+    ).rejects.toThrow('Binding update failed');
+    expect(mocks.httpRequest).not.toHaveBeenCalledWith('POST', '/api/conversations', expect.anything());
+  });
+
+  it('clears only explicitly reattached bindings after the assistant update succeeds', async () => {
+    await assistants.update.invoke({
+      id: 'assistant-example',
+      enabled_skills: ['installed'],
+      custom_skill_names: ['custom'],
+      defaults: { skills: { mode: 'fixed', value: ['selected'] } },
+    });
+
+    expect(mocks.httpRequest).toHaveBeenCalledWith('PUT', '/api/settings/client', {
+      [detachedAssistantSkillSettingKey('assistant-example', 'installed')]: null,
+      [detachedAssistantSkillSettingKey('assistant-example', 'custom')]: null,
+      [detachedAssistantSkillSettingKey('assistant-example', 'selected')]: null,
+    });
+    expect(mocks.webUpdateAssistant.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.httpRequest.mock.invocationCallOrder[0]
+    );
+  });
+
+  it.each([{ name: 'New name' }, { enabled_skills: [], defaults: { skills: { mode: 'auto', value: [] } } }])(
+    'keeps detached bindings when saving unrelated fields or an empty selection (%j)',
+    async (changes) => {
+      await assistants.update.invoke({ id: 'assistant-example', ...changes });
+
+      expect(mocks.httpRequest).not.toHaveBeenCalled();
+    }
+  );
+
+  it('keeps bindings detached when updating the assistant fails', async () => {
+    mocks.webUpdateAssistant.mockRejectedValue(new Error('Assistant update failed'));
+
+    await expect(assistants.update.invoke({ id: 'assistant-example', enabled_skills: ['installed'] })).rejects.toThrow(
+      'Assistant update failed'
+    );
+    expect(mocks.httpRequest).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed persisted reattachment instead of claiming success', async () => {
+    mocks.httpRequest.mockRejectedValue(new Error('Binding update failed'));
+
+    await expect(assistants.update.invoke({ id: 'assistant-example', enabled_skills: ['installed'] })).rejects.toThrow(
+      'Binding update failed'
+    );
   });
 });
 
@@ -422,6 +675,30 @@ describe('ipcBridge skill file platform dispatch', () => {
       skill_name: 'example',
     });
     expect(mocks.webDeleteSkill).not.toHaveBeenCalled();
+  });
+
+  it('detaches assistant bindings when standalone Web deletion has no host coordinator', async () => {
+    const detail = skillAssistantDetail();
+    mocks.httpRequest.mockImplementation(async (method: string, path: string) => {
+      if (path === '/api/remote/skill-market/delete-local') {
+        throw new BackendHttpError({ method, path, status: 404, body: { code: 'REMOTE_OPERATION_NOT_FOUND' } });
+      }
+      if (method === 'GET' && path === '/api/assistants') return [{ id: detail.id }];
+      if (method === 'GET' && path === `/api/assistants/${detail.id}`) return detail;
+      return undefined;
+    });
+
+    await fs.deleteSkill.invoke({ skill_name: 'deleted' });
+
+    expect(mocks.httpRequest).toHaveBeenCalledWith('DELETE', '/api/skills/deleted');
+    expect(mocks.httpRequest).toHaveBeenCalledWith('PUT', '/api/settings/client', {
+      [detachedAssistantSkillSettingKey(detail.id, 'deleted')]: true,
+    });
+    expect(mocks.httpRequest).toHaveBeenCalledWith(
+      'PUT',
+      `/api/assistants/${detail.id}`,
+      expect.objectContaining({ enabled_skills: ['installed'], custom_skill_names: [] })
+    );
   });
 
   it('preserves structured Core import failures across the native coordinator', async () => {

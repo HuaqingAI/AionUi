@@ -525,7 +525,7 @@ describe('AssistantSettings', () => {
     });
 
     const row = screen.getByTestId('enabled-assistant-row-claude');
-    expect(row.querySelector('.arco-avatar-circle')).toHaveStyle({ height: '20px', width: '20px' });
+    expect(row.querySelector('.arco-avatar-circle')).toHaveStyle({ height: '32px', width: '32px' });
     const logo = row.querySelector('img, span[role="img"]');
     expect(logo).not.toBeNull();
     expect(logo).toHaveClass('object-contain');

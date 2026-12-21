@@ -110,7 +110,7 @@ const EnabledAssistantRow: React.FC<EnabledAssistantRowProps> = ({
         >
           <Drag size={16} fill='currentColor' />
         </Button>
-        <AssistantAvatar assistant={assistant} update={update} imageFit='contain' shape='circle' size={20} />
+        <AssistantAvatar assistant={assistant} update={update} imageFit='contain' shape='circle' size={32} />
         <div className='flex min-w-0 flex-1 items-center gap-8px'>
           <span className='truncate font-medium text-t-primary'>{name}</span>
           <Tag

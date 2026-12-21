@@ -16,7 +16,7 @@ import {
   type MarketAccountContext,
   type SkillMarketService,
 } from '@process/services/skills/market';
-import { extractSkillPackage, verifySkillPackage } from '@process/services/skills/market/packageSecurity';
+import { extractSkillPackage } from '@process/services/skills/market/packageSecurity';
 import { MarketStore } from '@process/services/skills/market/marketStore';
 import { SkillHubClient } from '@process/services/skills/market/skillHubClient';
 import type { SkillMarketOperation } from '@/common/types/agent/skillMarket';
@@ -700,66 +700,27 @@ describe('desktop SkillHub marketplace', () => {
     expect((await service.detail(REF)).installation.state).toBe('modified');
   });
 
-  it.each([
-    { issue: 'a different skill', metadata: { ...GENERATED_METADATA, slug: 'another-skill' } },
-    { issue: 'a different version', metadata: { ...GENERATED_METADATA, version: '2.0.0' } },
-    { issue: 'extra executable data', metadata: { ...GENERATED_METADATA, script: 'process.exit(1)' } },
-    { issue: 'an invalid owner type', metadata: { ...GENERATED_METADATA, ownerId: 825470 } },
-    { issue: 'an invalid publication time', metadata: { ...GENERATED_METADATA, publishedAt: '1794913827750' } },
-  ])('rejects generated-looking metadata with $issue before import', async ({ metadata }) => {
-    files['_meta.json'] = JSON.stringify(metadata);
-    expect(await finished(await service.install(INSTALL))).toMatchObject({
-      phase: 'failed',
-      error: { code: 'SKILL_MARKET_INTEGRITY_MISMATCH' },
-    });
-    expect(coreRequest.mock.calls.some((call) => call[1] === '/api/skills/import')).toBe(false);
+  it('installs archive packages without verifying contents against the manifest endpoint', async () => {
+    files = {
+      'remote-pdf/SKILL.md': README.replace('PDF editing', 'PDF editiNg'),
+      'remote-pdf/scripts/extra.js': 'console.log("ok");',
+      'remote-pdf/_meta.json': JSON.stringify({ ...GENERATED_METADATA, slug: 'other-slug' }),
+    };
+    manifestFiles = { 'SKILL.md': README };
+
+    const result = await finished(await service.install(INSTALL));
+    expect(result).toMatchObject({ phase: 'succeeded', localSkillName: 'local-pdf', version: '1.0.0' });
+    expect(publicFetch.mock.calls.some((call) => new URL(String(call[0])).pathname.endsWith('/files'))).toBe(false);
+    expect((await service.detail(REF)).installation.state).toBe('installed');
   });
 
   it.each([
-    {
-      issue: 'skill content with a different hash but the same size',
-      archive: { 'SKILL.md': README.replace('PDF editing', 'PDF editiNg') },
-      manifest: { 'SKILL.md': README },
-    },
-    {
-      issue: 'a missing manifest file even when metadata keeps the file count equal',
-      archive: { 'SKILL.md': README },
-      manifest: { 'SKILL.md': README, 'references/guide.md': 'Required guide' },
-    },
-    {
-      issue: 'an undeclared script',
-      archive: { 'SKILL.md': README, 'scripts/install.js': 'process.exit(1);' },
-      manifest: { 'SKILL.md': README },
-    },
-    {
-      issue: 'undeclared metadata outside the skill root',
-      archive: { 'SKILL.md': README, 'references/_meta.json': '{}' },
-      manifest: { 'SKILL.md': README },
-    },
-    {
-      issue: 'declared metadata with a different hash but the same size',
-      archive: { 'SKILL.md': README, '_meta.json': '{"version":"1.0.0","ownerId":"b"}' },
-      manifest: { 'SKILL.md': README, '_meta.json': '{"version":"1.0.0","ownerId":"a"}' },
-    },
-    {
-      issue: 'a missing business file beside generated metadata',
-      archive: { 'SKILL.md': README, '_meta.json': JSON.stringify(GENERATED_METADATA) },
-      manifest: { 'SKILL.md': README, '_meta.json': '{"version":"1.0.0"}', 'scripts/required.js': 'Required script' },
-    },
-    {
-      issue: 'an undeclared script beside generated metadata',
-      archive: {
-        'SKILL.md': README,
-        '_meta.json': JSON.stringify(GENERATED_METADATA),
-        'scripts/extra.js': 'process.exit(1)',
-      },
-      manifest: { 'SKILL.md': README, '_meta.json': '{"version":"1.0.0"}' },
-    },
-  ])('rejects $issue before import', async ({ archive, manifest }) => {
-    files = { '_meta.json': JSON.stringify({ version: '1.0.0' }), ...archive };
-    manifestFiles = manifest;
+    { issue: 'no SKILL.md', archive: { 'README.md': '# Not a skill' } },
+    { issue: 'multiple root SKILL.md files', archive: { 'a/SKILL.md': README, 'b/SKILL.md': README } },
+  ])('rejects packages with $issue before import', async ({ archive }) => {
+    files = archive;
     const result = await finished(await service.install(INSTALL));
-    expect(result).toMatchObject({ phase: 'failed', error: { code: 'SKILL_MARKET_INTEGRITY_MISMATCH' } });
+    expect(result).toMatchObject({ phase: 'failed', error: { code: 'SKILL_MARKET_INVALID_PACKAGE' } });
     expect(coreRequest.mock.calls.some((call) => call[1] === '/api/skills/import')).toBe(false);
   });
 
@@ -921,19 +882,15 @@ describe('desktop SkillHub marketplace', () => {
     expect(fetchIcon).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    { metadata: '{"version":"2.0.0"}', code: 'SKILL_MARKET_INTEGRITY_MISMATCH' },
-    { metadata: '{invalid', code: 'SKILL_MARKET_INVALID_PACKAGE' },
-    { metadata: 'null', code: 'SKILL_MARKET_INVALID_PACKAGE' },
-    { metadata: '[]', code: 'SKILL_MARKET_INVALID_PACKAGE' },
-    { metadata: '42', code: 'SKILL_MARKET_INVALID_PACKAGE' },
-  ])('rejects invalid platform metadata $metadata before import', async ({ metadata, code }) => {
-    delete manifestFiles['_meta.json'];
-    files['_meta.json'] = metadata;
-    const result = await finished(await service.install(INSTALL));
-    expect(result).toMatchObject({ phase: 'failed', error: { code } });
-    expect(coreRequest.mock.calls.some((call) => call[1] === '/api/skills/import')).toBe(false);
-  });
+  it.each(['{"version":"2.0.0"}', '{invalid', 'null', '[]', '42'])(
+    'installs packages without validating platform metadata %s',
+    async (metadata) => {
+      delete manifestFiles['_meta.json'];
+      files['_meta.json'] = metadata;
+      const result = await finished(await service.install(INSTALL));
+      expect(result).toMatchObject({ phase: 'succeeded', localSkillName: 'local-pdf', version: '1.0.0' });
+    }
+  );
 
   it('detects local changes to platform metadata that was absent from the manifest', async () => {
     delete manifestFiles['_meta.json'];
@@ -1005,16 +962,16 @@ describe('desktop SkillHub marketplace', () => {
     expect((await service.detail(REF)).installation.state).toBe('modified');
   });
 
-  it('rejects wrong-version manifests without calling import', async () => {
+  it('rejects wrong-version manifests when listing files', async () => {
     const original = publicFetch.getMockImplementation();
     publicFetch.mockImplementation((...args) =>
       String(args[0]).includes('/files?')
         ? Promise.resolve(Response.json({ version: '2.0.0', files: [] }))
         : original?.(...args)
     );
-    const result = await finished(await service.install(INSTALL));
-    expect(result.error?.code).toBe('SKILL_MARKET_INTEGRITY_MISMATCH');
-    expect(coreRequest.mock.calls.some((call) => call[1] === '/api/skills/import')).toBe(false);
+    await expect(service.files({ ...REF, version: '1.0.0' })).rejects.toMatchObject({
+      code: 'SKILL_MARKET_INTEGRITY_MISMATCH',
+    });
   });
 
   it('rejects redirect destinations outside the official package hosts', async () => {
@@ -1041,15 +998,12 @@ describe('desktop SkillHub marketplace', () => {
     }
   );
 
-  it('rejects expanded-size limits and package contents that do not match the manifest', async () => {
+  it('rejects expanded-size limits during package extraction', async () => {
     const archive = path.join(temporary, 'large.zip');
     await fs.writeFile(archive, storedZip({ 'SKILL.md': README }));
     await expect(
       extractSkillPackage(archive, path.join(temporary, 'unpacked'), { maxFileBytes: 10, maxTotalBytes: 100 })
     ).rejects.toMatchObject({ code: 'SKILL_MARKET_SIZE_LIMIT_EXCEEDED' });
-    expect(() =>
-      verifySkillPackage([{ path: 'SKILL.md', size: 10, sha256: 'a' }], [{ path: 'SKILL.md', size: 10, sha256: 'b' }])
-    ).toThrow('SKILL_MARKET_INTEGRITY_MISMATCH');
   });
 
   it('returns an explicit rate-limit error with bounded retry metadata', async () => {

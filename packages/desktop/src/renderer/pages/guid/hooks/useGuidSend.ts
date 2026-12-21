@@ -62,6 +62,7 @@ export type GuidSendDeps = {
 
   guidDisabledBuiltinSkills: string[] | undefined;
   guidEnabledSkills: string[] | undefined;
+  explicitSkillIds?: string[];
   assistantDefaultSkillIds?: string[];
   assistantDefaultDisabledBuiltinSkillIds?: string[];
   availableMcpServers: IMcpServer[];
@@ -109,6 +110,7 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
     current_model,
     guidDisabledBuiltinSkills,
     guidEnabledSkills,
+    explicitSkillIds,
     assistantDefaultSkillIds,
     assistantDefaultDisabledBuiltinSkillIds,
     availableMcpServers,
@@ -149,6 +151,7 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
       }
     };
     const enabled_skills_to_send = filterGuidSessionSkillIds(guidEnabledSkills ?? assistantDefaultSkillIds);
+    const explicitSkills = explicitSkillIds?.filter((skillId) => enabled_skills_to_send?.includes(skillId));
     const excludeBuiltinSkills = buildGuidSessionExcludedAutoInjectSkills(
       guidDisabledBuiltinSkills ?? assistantDefaultDisabledBuiltinSkillIds
     );
@@ -230,6 +233,7 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
             id: assistantConversationId,
             locale: localeKey,
             conversation_overrides: assistantOverrides,
+            ...(explicitSkills?.length ? { explicit_skill_ids: explicitSkills } : {}),
           },
           extra: {
             default_files: files.map(chatFileRefPath),
@@ -282,6 +286,7 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
           id: assistantConversationId,
           locale: localeKey,
           conversation_overrides: assistantOverrides,
+          ...(explicitSkills?.length ? { explicit_skill_ids: explicitSkills } : {}),
         },
         extra: {
           workspace: finalWorkspace,
@@ -361,6 +366,7 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
     current_model,
     guidDisabledBuiltinSkills,
     guidEnabledSkills,
+    explicitSkillIds,
     assistantDefaultSkillIds,
     assistantDefaultDisabledBuiltinSkillIds,
     availableMcpServers,

@@ -28,34 +28,45 @@ export type AgentBadgeProps = {
 
 /** Render agent logo from custom logo, backend logo, or fallback Robot icon */
 export const AgentLogoIcon: React.FC<
-  Pick<AgentBadgeProps, 'backend' | 'agentLogo' | 'agentLogoIsEmoji' | 'agentLogoIsFallback' | 'agent_name'>
-> = ({ backend, agentLogo, agentLogoIsEmoji, agentLogoIsFallback, agent_name }) => {
+  Pick<AgentBadgeProps, 'backend' | 'agentLogo' | 'agentLogoIsEmoji' | 'agentLogoIsFallback' | 'agent_name'> & {
+    size?: number;
+  }
+> = ({ backend, agentLogo, agentLogoIsEmoji, agentLogoIsFallback, agent_name, size = 16 }) => {
   const logos = useAgentLogos();
   const logoContent = (() => {
     if (agentLogoIsFallback) {
-      return <Robot theme='outline' size={16} fill={iconColors.primary} />;
+      return <Robot theme='outline' size={size} fill={iconColors.primary} />;
     }
     if (agentLogo) {
       if (agentLogoIsEmoji) {
-        return <span className='text-14px leading-none'>{agentLogo}</span>;
+        return (
+          <span className='leading-none' style={{ fontSize: size * 0.875 }}>
+            {agentLogo}
+          </span>
+        );
       }
       return (
         <ThemedLogo
           src={agentLogo}
           alt={`${agent_name || 'agent'} logo`}
-          className='block w-16px h-16px object-contain'
+          className='block w-full h-full object-contain'
         />
       );
     }
     const logo = resolveAgentLogo(logos, { backend });
     if (logo) {
-      return <ThemedLogo src={logo} alt={`${backend} logo`} className='block w-16px h-16px object-contain' />;
+      return <ThemedLogo src={logo} alt={`${backend} logo`} className='block w-full h-full object-contain' />;
     }
-    return <Robot theme='outline' size={16} fill={iconColors.primary} />;
+    return <Robot theme='outline' size={size} fill={iconColors.primary} />;
   })();
 
   return (
-    <span className='inline-flex w-16px h-16px items-center justify-center shrink-0 leading-none'>{logoContent}</span>
+    <span
+      className='inline-flex items-center justify-center shrink-0 leading-none'
+      style={{ width: size, height: size }}
+    >
+      {logoContent}
+    </span>
   );
 };
 

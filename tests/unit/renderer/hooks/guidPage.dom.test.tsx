@@ -638,6 +638,42 @@ describe('GuidPage', () => {
     });
   });
 
+  it('distinguishes manual opt-in skill choices from inherited defaults and automatic skills', () => {
+    swrMock.useSWRMock.mockReturnValue({ data: assistantDetailFixture });
+    resolveGuidAssistantDefaultsMock.mockReturnValue({
+      disabledBuiltinSkillIds: [],
+      skillIds: ['default-skill'],
+      mcpIds: [],
+    });
+    render(<GuidPage />);
+    expect(capturedGuidSendDeps.at(-1)?.explicitSkillIds).toEqual([]);
+
+    const onToggleSkill = capturedGuidActionRowProps.at(-1)?.onToggleSkill as (name: string, isAuto: boolean) => void;
+    act(() => {
+      onToggleSkill('automatic-skill', true);
+      onToggleSkill('reinstalled-skill', false);
+    });
+
+    expect(capturedGuidSendDeps.at(-1)?.explicitSkillIds).toEqual(['reinstalled-skill']);
+    expect(capturedGuidSendDeps.at(-1)?.guidEnabledSkills).toEqual(['default-skill', 'reinstalled-skill']);
+  });
+
+  it('clears manual skill restore intent when switching assistants', () => {
+    swrMock.useSWRMock.mockReturnValue({ data: assistantDetailFixture });
+    const { rerender } = render(<GuidPage />);
+    const onToggleSkill = capturedGuidActionRowProps.at(-1)?.onToggleSkill as (name: string, isAuto: boolean) => void;
+    act(() => {
+      onToggleSkill('reinstalled-skill', false);
+    });
+    expect(capturedGuidSendDeps.at(-1)?.explicitSkillIds).toEqual(['reinstalled-skill']);
+
+    agentSelectionMock.selectedAssistantId = 'another-assistant';
+    rerender(<GuidPage />);
+
+    expect(capturedGuidSendDeps.at(-1)?.explicitSkillIds).toEqual([]);
+    expect(capturedGuidSendDeps.at(-1)?.guidEnabledSkills).toEqual([]);
+  });
+
   it('applies an aionrs assistant default model after provider models load', async () => {
     swrMock.useSWRMock.mockReturnValue({ data: assistantDetailFixture });
     resolveGuidAssistantDefaultsMock.mockReturnValue({

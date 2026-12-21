@@ -346,6 +346,24 @@ describe('useGuidSend', () => {
     expect(payload.assistant?.conversation_overrides?.mcp_ids).toEqual(['mcp-user']);
     expect(payload.extra.exclude_auto_inject_skills).toEqual(['builtin-skill', 'aionui-config']);
     expect(payload.extra.selected_mcp_server_ids).toEqual(['mcp-user']);
+    expect(payload.assistant).not.toHaveProperty('explicit_skill_ids');
+  });
+
+  it.each(['claude', 'aionrs'])('forwards only manually chosen skills still selected for %s', async (backend) => {
+    const deps = createDeps();
+    deps.selectedAssistantBackend = backend;
+    deps.current_model = { provider_id: 'openai', model: 'gemini-2.5-pro', use_model: 'gemini-2.5-pro' } as never;
+    deps.guidEnabledSkills = ['default-skill', 'reinstalled-skill', 'aionui-config'];
+    deps.explicitSkillIds = ['reinstalled-skill', 'deselected-skill', 'aionui-config'];
+    const { result } = renderHook(() => useGuidSend(deps));
+
+    await act(async () => {
+      await result.current.handleSend();
+    });
+
+    const payload = createConversationInvokeMock.mock.calls[0][0];
+    expect(payload.assistant.explicit_skill_ids).toEqual(['reinstalled-skill']);
+    expect(payload.assistant.conversation_overrides.skill_ids).toEqual(['default-skill', 'reinstalled-skill']);
   });
 
   it('preserves builtin MCP ids in assistant overrides while only sending user MCP ids to runtime selection', async () => {

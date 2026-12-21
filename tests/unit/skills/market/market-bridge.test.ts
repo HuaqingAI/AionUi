@@ -11,6 +11,7 @@ import path from 'node:path';
 import { crc32 } from 'node:zlib';
 import type { RemoteAuthControllerOptions } from '@aionui/web-host';
 import type { CoreRequestContext } from '@process/services/hth/coreIdentityService';
+import type { AssistantDetail, UpdateAssistantRequest } from '@/common/types/agent/assistantTypes';
 import type {
   MarketAccountContext,
   SkillMarketServiceOptions,
@@ -135,6 +136,41 @@ async function scanSkillFixtures(root: string): Promise<Array<{ name: string; pa
     }
   }
   return skills;
+}
+
+function assistantWithSkillBindings(id: string): AssistantDetail {
+  return {
+    id,
+    source: 'user',
+    agent_status: 'online',
+    team_selectable: true,
+    deletable: true,
+    profile: { name: id, name_i18n: {}, description_i18n: {} },
+    state: { enabled: true, sort_order: 0 },
+    engine: { agent_id: 'agent-codex' },
+    rules: { content: 'Keep these rules', storage_mode: 'user_file' },
+    prompts: { recommended: ['Keep this prompt'], recommended_i18n: { 'zh-CN': ['保留这个提示'] } },
+    defaults: {
+      model: { mode: 'fixed', value: 'model-example' },
+      permission: { mode: 'auto' },
+      thought_level: { mode: 'fixed', value: 'high' },
+      skills: { mode: 'fixed', value: ['demo', 'keep', 'already-missing'] },
+      mcps: { mode: 'fixed', value: ['mcp-example'] },
+    },
+    capabilities: {
+      default_skill_ids: ['demo', 'keep', 'already-missing'],
+      custom_skill_names: ['demo', 'custom-keep'],
+      default_disabled_builtin_skill_ids: ['builtin-disabled'],
+    },
+    preferences: {
+      last_model_id: 'remembered-model',
+      last_permission_value: 'acceptEdits',
+      last_thought_level_value: 'high',
+      last_skill_ids: ['demo', 'remembered-keep'],
+      last_disabled_builtin_skill_ids: ['builtin-disabled'],
+      last_mcp_ids: ['remembered-mcp'],
+    },
+  };
 }
 
 describe('desktop-hosted Web marketplace bridge', () => {
@@ -327,7 +363,9 @@ describe('desktop-hosted Web marketplace bridge', () => {
   });
 
   it('coordinates Web deletion with marketplace writes and invalidates the affected receipt', async () => {
-    fetchCore.mockResolvedValueOnce(Response.json({ success: true, data: { skill_name: 'demo' } }));
+    fetchCore.mockImplementation(async (apiPath) =>
+      Response.json({ success: true, data: apiPath === '/api/assistants' ? [] : { skill_name: 'demo' } })
+    );
     const bridge = initSkillMarketBridge({ dataDir: '/market', captureContext: captureCore });
 
     expect(
@@ -338,6 +376,164 @@ describe('desktop-hosted Web marketplace bridge', () => {
     expect(withSkillMutation).toHaveBeenCalledOnce();
     expect(fetchCore).toHaveBeenCalledWith('/api/skills/demo', expect.objectContaining({ method: 'DELETE' }));
     expect(invalidateLocalSkill).toHaveBeenCalledWith('demo', expect.objectContaining({ scope: 'account-a' }));
+  });
+
+  describe('deleted skill assistant bindings', () => {
+    let details: AssistantDetail[];
+    let settings: Record<string, unknown>;
+    let assistantWrites: Array<{ id: string; body: UpdateAssistantRequest }>;
+    let rejectedDelete: boolean;
+    let rejectedWrite: string;
+
+    async function deleteSkill(transport: 'native' | 'hosted-web', skillName = 'demo'): Promise<unknown> {
+      const bridge = initSkillMarketBridge({ dataDir: '/market', captureContext: captureCore });
+      const request = { skill_name: skillName };
+      return transport === 'native'
+        ? mocks.handlers.get('mutation.delete')?.(request)
+        : bridge.remoteRequest('delete-local', request, remoteContext('account-a'));
+    }
+
+    beforeEach(() => {
+      details = [assistantWithSkillBindings('user/primary')];
+      settings = { unrelatedSetting: 'keep' };
+      assistantWrites = [];
+      rejectedDelete = false;
+      rejectedWrite = '';
+      fetchCore.mockImplementation(async (apiPath, init) => {
+        const method = init?.method ?? 'GET';
+        if (method === 'DELETE' && apiPath.startsWith('/api/skills/')) {
+          return rejectedDelete
+            ? Response.json({ success: false, code: 'SKILL_DELETE_REJECTED' }, { status: 409 })
+            : Response.json({ success: true });
+        }
+        if (method === 'GET' && apiPath === '/api/assistants') {
+          // Raw Core catalogs can retain references even after the local skill disappears.
+          return Response.json({ data: details.map(({ id, source }) => ({ id, source })) });
+        }
+        if (method === 'PUT' && apiPath === rejectedWrite) {
+          return Response.json({ success: false, code: 'ASSISTANT_UNBIND_WRITE_FAILED' }, { status: 503 });
+        }
+        if (apiPath === '/api/settings/client') {
+          if (method === 'PUT') Object.assign(settings, JSON.parse(String(init?.body)));
+          return Response.json({ data: settings });
+        }
+        if (apiPath.startsWith('/api/assistants/')) {
+          const id = decodeURIComponent(apiPath.slice('/api/assistants/'.length));
+          const detail = details.find((item) => item.id === id);
+          if (!detail) throw new Error('Unknown assistant fixture');
+          if (method === 'PUT') {
+            const body = JSON.parse(String(init?.body)) as UpdateAssistantRequest;
+            assistantWrites.push({ id, body });
+            if (body.defaults) detail.defaults = { ...detail.defaults, ...body.defaults };
+            if (body.enabled_skills) detail.capabilities.default_skill_ids = body.enabled_skills;
+            if (body.custom_skill_names) detail.capabilities.custom_skill_names = body.custom_skill_names;
+          }
+          return Response.json({ data: detail });
+        }
+        throw new Error('Unexpected Core request');
+      });
+    });
+
+    it.each(['native', 'hosted-web'] as const)(
+      'persistently detaches the deleted skill and preserves unrelated assistant configuration for %s',
+      async (transport) => {
+        const original = structuredClone(details[0]);
+
+        expect(await deleteSkill(transport)).toMatchObject({ success: true });
+        expect(assistantWrites).toEqual([
+          {
+            id: original.id,
+            body: expect.objectContaining({
+              enabled_skills: ['keep', 'already-missing'],
+              custom_skill_names: ['custom-keep'],
+              disabled_builtin_skills: ['builtin-disabled'],
+              recommended_prompts: original.prompts.recommended,
+              recommended_prompts_i18n: original.prompts.recommended_i18n,
+              defaults: { ...original.defaults, skills: { mode: 'fixed', value: ['keep', 'already-missing'] } },
+            }),
+          },
+        ]);
+        expect(settings).toEqual({ unrelatedSetting: 'keep', 'assistants.detachedSkill.user%2Fprimary:demo': true });
+      }
+    );
+
+    it('detaches every assistant using raw detail references while leaving unrelated assistants untouched', async () => {
+      const builtin = assistantWithSkillBindings('builtin-example');
+      builtin.source = 'builtin';
+      const unrelated = assistantWithSkillBindings('unrelated');
+      unrelated.defaults.skills.value = ['keep'];
+      unrelated.capabilities.default_skill_ids = ['keep'];
+      unrelated.capabilities.custom_skill_names = [];
+      unrelated.preferences.last_skill_ids = ['remembered-keep'];
+      details.push(builtin, unrelated);
+
+      expect(await deleteSkill('hosted-web')).toMatchObject({ success: true });
+
+      expect(settings).toEqual({
+        unrelatedSetting: 'keep',
+        'assistants.detachedSkill.user%2Fprimary:demo': true,
+        'assistants.detachedSkill.builtin-example:demo': true,
+      });
+      expect(assistantWrites.map(({ id }) => id)).toEqual(['user/primary']);
+    });
+
+    it('persists detachment for automatic remembered skills without rewriting assistant defaults', async () => {
+      details[0].defaults.skills = { mode: 'auto', value: ['keep'] };
+      details[0].capabilities.default_skill_ids = ['keep'];
+      details[0].capabilities.custom_skill_names = [];
+
+      expect(await deleteSkill('native')).toMatchObject({ success: true });
+
+      expect(settings['assistants.detachedSkill.user%2Fprimary:demo']).toBe(true);
+      expect(assistantWrites).toEqual([]);
+    });
+
+    it('preserves automatic selection mode when removing a configured skill', async () => {
+      details[0].defaults.skills.mode = 'auto';
+      const remembered = structuredClone(details[0].preferences);
+
+      expect(await deleteSkill('native')).toMatchObject({ success: true });
+
+      expect(assistantWrites[0]?.body.defaults?.skills).toEqual({ mode: 'auto', value: ['keep', 'already-missing'] });
+      expect(details[0].preferences).toEqual(remembered);
+    });
+
+    it('does not detach assistant skills when deletion is rejected', async () => {
+      rejectedDelete = true;
+
+      expect(await deleteSkill('hosted-web')).toMatchObject({
+        success: false,
+        error: { code: 'SKILL_DELETE_REJECTED', status: 409 },
+      });
+      expect(settings).toEqual({ unrelatedSetting: 'keep' });
+      expect(assistantWrites).toEqual([]);
+    });
+
+    it.each(['/api/settings/client', '/api/assistants/user%2Fprimary'])(
+      'reports a failed persistent unbind write to %s instead of claiming deletion completed',
+      async (apiPath) => {
+        rejectedWrite = apiPath;
+
+        expect(await deleteSkill('hosted-web')).toMatchObject({
+          success: false,
+          error: { code: 'ASSISTANT_UNBIND_WRITE_FAILED', status: 503 },
+        });
+        if (apiPath.startsWith('/api/assistants/')) {
+          expect(settings['assistants.detachedSkill.user%2Fprimary:demo']).toBe(true);
+        }
+      }
+    );
+
+    it('keeps both persistent detachments when skills are deleted successively', async () => {
+      expect(await deleteSkill('native', 'demo')).toMatchObject({ success: true });
+      expect(await deleteSkill('native', 'keep')).toMatchObject({ success: true });
+
+      expect(settings).toEqual({
+        unrelatedSetting: 'keep',
+        'assistants.detachedSkill.user%2Fprimary:demo': true,
+        'assistants.detachedSkill.user%2Fprimary:keep': true,
+      });
+    });
   });
 
   describe('built-in skill import protection', () => {

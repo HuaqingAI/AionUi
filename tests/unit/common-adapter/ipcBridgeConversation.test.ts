@@ -485,6 +485,7 @@ describe.each(['desktop', 'web'] as const)('host browser tools in new %s convers
     const userMcp: ISessionMcpServer = { id: 'user', name: 'user', transport: { type: 'stdio', command: 'user-mcp' } };
     await conversation.create.invoke({
       ...params,
+      assistant: { ...params.assistant!, explicit_skill_ids: ['unselected-skill'] },
       extra: { ...params.extra, selected_session_mcp_servers: [userMcp] },
     });
 

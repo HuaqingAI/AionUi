@@ -32,14 +32,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { marketError, SkillMarketError } from './errors';
 import { MarketStore, type MarketReceipt, type StoredOperation } from './marketStore';
-import { extractSkillPackage, verifyInstalledSkill, verifySkillPackage, type PackageLimits } from './packageSecurity';
+import { extractSkillPackage, verifyInstalledSkill, type PackageLimits } from './packageSecurity';
 import { SkillHubClient, skillCoordinate, validateRef, validateQuery, validateFilesRequest } from './skillHubClient';
 
 export type MarketAccountContext = {
   scope: string;
   generation: string;
   assertCurrent: () => void | Promise<void>;
-  request: <T>(method: 'GET' | 'POST' | 'DELETE', apiPath: string, body?: unknown) => Promise<T>;
+  request: <T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', apiPath: string, body?: unknown) => Promise<T>;
 };
 export type SkillMarketServiceOptions = {
   dataDir: string;
@@ -552,7 +552,6 @@ export class SkillMarketService {
       await fs.mkdir(path.join(this.options.dataDir, 'staging'), { recursive: true });
       staging = await fs.mkdtemp(path.join(this.options.dataDir, 'staging', 'install-'));
       await this.phase(context, operation, 'downloading');
-      const manifest = await this.client.manifest(operation, operation.version);
       operation.packageSha256 = await this.client.download(
         operation,
         operation.version,
@@ -578,33 +577,20 @@ export class SkillMarketService {
         path.join(staging, 'content'),
         packageLimits
       );
-      const readmePath = extracted.find((file) => path.posix.basename(file.path).toLowerCase() === 'skill.md')?.path;
-      const metadataPath = readmePath ? path.posix.join(path.posix.dirname(readmePath), '_meta.json') : undefined;
-      const metadataFile = extracted.find((file) => file.path === metadataPath);
-      const metadataContent = metadataFile
-        ? await fs.readFile(path.join(staging, 'content', metadataFile.path), 'utf8')
-        : undefined;
-      const checked = verifySkillPackage(
-        extracted,
-        manifest,
-        metadataContent === undefined
-          ? undefined
-          : { content: metadataContent, slug: operation.slug, version: operation.version }
+      const readmeFiles = extracted.filter((file) => path.posix.basename(file.path).toLowerCase() === 'skill.md');
+      const minDepth = readmeFiles.reduce(
+        (min, file) => Math.min(min, file.path.split('/').length),
+        Number.POSITIVE_INFINITY
       );
-      operation.files = checked.files;
-      const skillRoot = path.join(staging, 'content', checked.prefix);
-      if (metadataContent !== undefined) {
-        let metadata: unknown;
-        try {
-          metadata = JSON.parse(metadataContent);
-        } catch {
-          throw new SkillMarketError('SKILL_MARKET_INVALID_PACKAGE');
-        }
-        if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata))
-          throw new SkillMarketError('SKILL_MARKET_INVALID_PACKAGE');
-        if ('version' in metadata && metadata.version !== operation.version)
-          throw new SkillMarketError('SKILL_MARKET_INTEGRITY_MISMATCH');
-      }
+      const roots = readmeFiles.filter((file) => file.path.split('/').length === minDepth);
+      if (roots.length !== 1) throw new SkillMarketError('SKILL_MARKET_INVALID_PACKAGE');
+      const readmePath = roots[0].path;
+      const prefix = readmePath.slice(0, readmePath.length - 'SKILL.md'.length);
+      const files = extracted
+        .filter((file) => file.path.startsWith(prefix))
+        .map((file) => ({ ...file, path: file.path.slice(prefix.length) }));
+      operation.files = files;
+      const skillRoot = path.join(staging, 'content', prefix);
       const info = await context.request<{ name: string }>('POST', '/api/skills/info', { skill_path: skillRoot });
       if (
         !info.name ||
@@ -637,7 +623,7 @@ export class SkillMarketService {
           throw new SkillMarketError('SKILL_MARKET_IMPORT_FAILED');
         await this.phase(context, operation, 'registering');
         const local = (await this.localSkills(context)).find((skill) => skill.name === info.name);
-        if (!local || !(await verifyInstalledSkill(local.location, checked.files)))
+        if (!local || !(await verifyInstalledSkill(local.location, files)))
           throw new SkillMarketError('SKILL_MARKET_INTEGRITY_MISMATCH');
         await this.register(context, operation);
       });

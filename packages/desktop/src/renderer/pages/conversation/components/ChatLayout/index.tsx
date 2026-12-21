@@ -218,6 +218,7 @@ const ChatLayout: React.FC<{
             props.headerLeading ??
             ((backend || presetAssistant) && (
               <AgentLogoIcon
+                size={24}
                 backend={backend}
                 agent_name={display_name}
                 agentLogo={presetAssistant?.logo}
