@@ -10,6 +10,7 @@ import type {
   SkillMarketCategory,
   SkillMarketDetail,
   SkillMarketDetailRequest,
+  SkillMarketDownload,
   SkillMarketEvaluation,
   SkillMarketFile,
   SkillMarketFileContent,
@@ -153,6 +154,27 @@ export class SkillMarketService {
 
   async file(request: SkillMarketFileRequest): Promise<SkillMarketFileContent> {
     return this.client.file(request);
+  }
+
+  async download(request: SkillMarketFilesRequest): Promise<SkillMarketDownload> {
+    validateFilesRequest(request);
+    const context = await this.context();
+    const stagingRoot = path.join(this.options.dataDir, 'staging');
+    await fs.mkdir(stagingRoot, { recursive: true });
+    const staging = await fs.mkdtemp(path.join(stagingRoot, 'download-'));
+    const archive = path.join(staging, 'package.zip');
+    try {
+      await this.client.download(request, request.version, archive, () => undefined);
+      await context.assertCurrent();
+      const content = await fs.readFile(archive, 'base64');
+      if (!content) throw new SkillMarketError('SKILL_MARKET_INVALID_PACKAGE');
+      await context.assertCurrent();
+      const version = request.version.replace(/[^a-zA-Z0-9._-]/g, '_');
+      return { fileName: `${request.slug}-${version}.zip`, content };
+    } finally {
+      await fs.unlink(archive).catch((): void => undefined);
+      await fs.rmdir(staging).catch((): void => undefined);
+    }
   }
 
   async versions(ref: SkillMarketRef): Promise<SkillMarketVersion[]> {

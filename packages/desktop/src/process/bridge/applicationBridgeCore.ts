@@ -15,6 +15,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { RemoteAuthControllerOptions } from '@aionui/web-host';
 import { ipcBridge } from '@/common';
 import { createSkillFileService } from '@process/services/skills';
+import { assertSkillImportAllowed } from '@process/services/skills/skillImportGuard';
 import { getSystemDir, ProcessEnv } from '@process/utils/initStorage';
 import { copyDirectoryRecursively, getConfigPath, getDataPath, resolveCliSafePath } from '@process/utils';
 import { BackendHttpError, isBackendHttpError } from '@/common/adapter/httpBridge';
@@ -42,6 +43,7 @@ const REMOTE_SKILL_MARKET_FIELDS: Record<Parameters<RemoteSkillMarketHandler>[0]
   list: ['page', 'pageSize', 'keyword', 'category', 'sort'],
   detail: ['namespace', 'slug', 'language'],
   files: ['namespace', 'slug', 'version'],
+  download: ['namespace', 'slug', 'version'],
   file: ['namespace', 'slug', 'version', 'path'],
   versions: ['namespace', 'slug'],
   evaluation: ['namespace', 'slug'],
@@ -143,6 +145,7 @@ export function initSkillMarketBridge(options: {
     detail: (request: SkillMarketDetailRequest) => respond(() => service.detail(request)),
     files: (request: SkillMarketFilesRequest) => respond(() => service.files(request)),
     file: (request: SkillMarketFileRequest) => respond(() => service.file(request)),
+    download: (request: SkillMarketFilesRequest) => respond(() => service.download(request)),
     versions: (request: SkillMarketRef) => respond(() => service.versions(request)),
     evaluation: (request: SkillMarketRef) => respond(() => service.evaluation(request)),
     install: (request: SkillMarketInstallRequest) => respond(() => service.install(request)),
@@ -157,6 +160,7 @@ export function initSkillMarketBridge(options: {
   ipcBridge.skillMarket.detail.provider(handlers.detail);
   ipcBridge.skillMarket.files.provider(handlers.files);
   ipcBridge.skillMarket.file.provider(handlers.file);
+  ipcBridge.skillMarket.download.provider(handlers.download);
   ipcBridge.skillMarket.versions.provider(handlers.versions);
   ipcBridge.skillMarket.evaluation.provider(handlers.evaluation);
   ipcBridge.skillMarket.install.provider(handlers.install);
@@ -170,6 +174,7 @@ export function initSkillMarketBridge(options: {
         if (!request || typeof request.skill_path !== 'string' || !path.isAbsolute(request.skill_path)) {
           throw new SkillMarketError('SKILL_MARKET_INVALID_REQUEST');
         }
+        await assertSkillImportAllowed(request.skill_path, context);
         const result = await context.request<SkillImportResult>('POST', '/api/skills/import', request);
         for (const name of result.skill_names ?? [result.skill_name]) {
           if (name) await service.invalidateLocalSkill(name, context);
@@ -219,6 +224,8 @@ export function initSkillMarketBridge(options: {
           return handlers.files(params as SkillMarketFilesRequest);
         case 'file':
           return handlers.file(params as SkillMarketFileRequest);
+        case 'download':
+          return handlers.download(params as SkillMarketFilesRequest);
         case 'versions':
           return handlers.versions(params as SkillMarketRef);
         case 'evaluation':

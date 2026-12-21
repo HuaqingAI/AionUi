@@ -54,6 +54,7 @@ export type SkillMarketPage = {
 export type SkillMarketCategory = { key: string; name: string; nameEn: string };
 export type SkillMarketDetailRequest = SkillMarketRef & { language?: string };
 export type SkillMarketFilesRequest = SkillMarketRef & { version: string };
+export type SkillMarketDownload = { fileName: string; content: string };
 export type SkillMarketFileRequest = SkillMarketFilesRequest & { path: string };
 export type SkillMarketFile = { path: string; size: number; sha256?: string };
 export type SkillMarketFileContent = { path: string; content: string | null };

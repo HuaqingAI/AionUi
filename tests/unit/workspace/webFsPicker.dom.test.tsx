@@ -97,6 +97,33 @@ describe('WebFsPicker startup registration', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('selects ZIP archives through the hosted WebUI picker without allowing a directory as the result', async () => {
+    filesystem.list.mockResolvedValue([
+      { name: 'skills.ZIP', full_path: '/host/skills.ZIP', is_dir: false },
+      { name: 'notes.txt', full_path: '/host/notes.txt', is_dir: false },
+      { name: 'subfolder', full_path: '/host/subfolder', is_dir: true },
+    ]);
+    const onDone = vi.fn();
+    render(
+      <WebFsPicker
+        options={{
+          properties: ['openFile'],
+          filters: [{ name: 'ZIP archives', extensions: ['zip'] }],
+          defaultPath: '/host',
+        }}
+        onDone={onDone}
+      />
+    );
+
+    const archive = await screen.findByText('skills.ZIP');
+    expect(screen.queryByText('notes.txt')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'OK' })).toBeDisabled();
+    fireEvent.click(archive);
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith(['/host/skills.ZIP']));
+  });
+
   it.each([
     {
       platform: 'win32',

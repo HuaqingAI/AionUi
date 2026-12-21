@@ -9,7 +9,8 @@ import type { ChatFileRef } from '@/common/types/chatFile';
 import { buildFileStreamUrl } from './fileUrls';
 import { base64ToBlob, BINARY_MIME_MAP } from './base64';
 
-function triggerBlobDownload(blob: Blob, file_name: string): void {
+/** Save a Blob using the shared browser and Electron download flow. */
+export function triggerBlobDownload(blob: Blob, file_name: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

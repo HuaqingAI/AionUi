@@ -477,6 +477,50 @@ describe('desktop SkillHub marketplace', () => {
     });
   });
 
+  it('downloads the selected version as a ZIP without importing a local skill', async () => {
+    const downloaded = await service.download({ ...REF, version: '1.0.0' });
+    expect(downloaded).toEqual({ fileName: 'remote-pdf-1.0.0.zip', content: storedZip(files).toString('base64') });
+    const request = new URL(String(publicFetch.mock.calls[0][0]));
+    expect([request.pathname, Object.fromEntries(request.searchParams)]).toEqual([
+      '/api/v1/download',
+      { ...REF, version: '1.0.0' },
+    ]);
+    expect(coreRequest).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { response: () => new Response(null, { status: 404 }), code: 'SKILL_MARKET_VERSION_UNAVAILABLE' },
+    {
+      response: () => new Response('large', { headers: { 'content-length': String(100 * 1024 * 1024 + 1) } }),
+      code: 'SKILL_MARKET_SIZE_LIMIT_EXCEEDED',
+    },
+    { response: () => new Response(''), code: 'SKILL_MARKET_INVALID_PACKAGE' },
+  ])('rejects failed or empty package downloads and clears staging: $code', async ({ response, code }) => {
+    publicFetch.mockResolvedValueOnce(response());
+    await expect(service.download({ ...REF, version: '1.0.0' })).rejects.toMatchObject({ code });
+    expect(await fs.readdir(path.join(temporary, 'market', 'staging'))).toEqual([]);
+  });
+
+  it.each([
+    { ...REF, version: '' },
+    { ...REF, version: '1.0.0\n' },
+    { ...REF, slug: '../other', version: '1.0.0' },
+  ])('rejects invalid package download references before requesting upstream: %j', async (request) => {
+    await expect(service.download(request)).rejects.toMatchObject({ code: 'SKILL_MARKET_INVALID_REQUEST' });
+    expect(publicFetch).not.toHaveBeenCalled();
+  });
+
+  it('discards a downloaded archive if the account changes while downloading', async () => {
+    publicFetch.mockImplementationOnce(async () => {
+      owner = 'user-b';
+      return new Response(storedZip(files));
+    });
+    await expect(service.download({ ...REF, version: '1.0.0' })).rejects.toMatchObject({
+      code: 'SKILL_MARKET_IDENTITY_CHANGED',
+    });
+    expect(await fs.readdir(path.join(temporary, 'market', 'staging'))).toEqual([]);
+  });
+
   it('returns the complete version history while preserving timestamps in milliseconds', async () => {
     expect(await service.versions(REF)).toEqual([
       { version: '1.0.1', versionId: 2, createdAt: 1795052394782, changelog: 'Improved guidance' },

@@ -63,11 +63,12 @@ export function packagePath(value: string): string {
   return normalized;
 }
 
-/** Extract one bounded skill package into a newly created, private staging directory. */
+/** Extract a bounded package, or only its manifests for Core's import preflight scanner. */
 export async function extractSkillPackage(
   archive: string,
   destination: string,
-  limits: PackageLimits
+  limits: PackageLimits,
+  options: { manifestsOnly?: boolean } = {}
 ): Promise<PackageFile[]> {
   await fs.mkdir(destination, { recursive: true });
   const seen = new Set<string>();
@@ -75,90 +76,111 @@ export async function extractSkillPackage(
   let totalBytes = 0;
 
   await new Promise<void>((resolve, reject) => {
-    yauzl.open(archive, { lazyEntries: true, validateEntrySizes: true, strictFileNames: true }, (error, zip) => {
-      if (error || !zip) {
-        reject(new SkillMarketError('SKILL_MARKET_INVALID_PACKAGE'));
-        return;
-      }
-      if (zip.entryCount > 15_000) {
-        zip.close();
-        reject(new SkillMarketError('SKILL_MARKET_SIZE_LIMIT_EXCEEDED'));
-        return;
-      }
-      let settled = false;
-      const fail = (reason: unknown): void => {
-        if (settled) return;
-        settled = true;
-        zip.close();
-        reject(reason instanceof SkillMarketError ? reason : new SkillMarketError('SKILL_MARKET_INVALID_PACKAGE'));
-      };
-      zip.on('error', fail);
-      zip.on('end', () => {
-        if (settled) return;
-        settled = true;
-        resolve();
-      });
-      zip.on('entry', (entry: yauzl.Entry) => {
-        if (settled) return;
-        let relativePath: string;
-        try {
-          relativePath = packagePath(entry.fileName.replace(/\/$/, ''));
-          const unixType = (entry.externalFileAttributes >>> 16) & 0xf000;
-          if ((entry.generalPurposeBitFlag & 1) !== 0 || (unixType && unixType !== 0x8000 && unixType !== 0x4000)) {
-            throw new SkillMarketError('SKILL_MARKET_INVALID_PACKAGE');
-          }
-          if (entry.fileName.endsWith('/')) {
-            zip.readEntry();
-            return;
-          }
-          const key = relativePath.toLowerCase();
-          if (seen.has(key)) throw new SkillMarketError('SKILL_MARKET_INVALID_PACKAGE');
-          seen.add(key);
-          totalBytes += entry.uncompressedSize;
-          if (seen.size > 15_000 || entry.uncompressedSize > limits.maxFileBytes || totalBytes > limits.maxTotalBytes) {
-            throw new SkillMarketError('SKILL_MARKET_SIZE_LIMIT_EXCEEDED');
-          }
-        } catch (reason) {
-          fail(reason);
+    yauzl.open(
+      archive,
+      { lazyEntries: true, validateEntrySizes: true, strictFileNames: !options.manifestsOnly },
+      (error, zip) => {
+        if (error || !zip) {
+          reject(new SkillMarketError('SKILL_MARKET_INVALID_PACKAGE'));
           return;
         }
-        zip.openReadStream(entry, (streamError, stream) => {
-          if (streamError || !stream) {
-            fail(streamError);
-            return;
-          }
-          const chunks: Buffer[] = [];
-          let bytes = 0;
-          stream.on('error', fail);
-          stream.on('data', (chunk: Buffer) => {
-            bytes += chunk.length;
-            if (bytes > entry.uncompressedSize || bytes > limits.maxFileBytes) {
-              stream.destroy();
-              fail(new SkillMarketError('SKILL_MARKET_SIZE_LIMIT_EXCEEDED'));
+        if (!options.manifestsOnly && zip.entryCount > 15_000) {
+          zip.close();
+          reject(new SkillMarketError('SKILL_MARKET_SIZE_LIMIT_EXCEEDED'));
+          return;
+        }
+        let settled = false;
+        const fail = (reason: unknown): void => {
+          if (settled) return;
+          settled = true;
+          zip.close();
+          reject(reason instanceof SkillMarketError ? reason : new SkillMarketError('SKILL_MARKET_INVALID_PACKAGE'));
+        };
+        zip.on('error', fail);
+        zip.on('end', () => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        });
+        zip.on('entry', (entry: yauzl.Entry) => {
+          if (settled) return;
+          let relativePath: string;
+          try {
+            let entryPath = entry.fileName.replace(/\/$/, '');
+            if (options.manifestsOnly && !entryPath.startsWith('/') && !/^[a-zA-Z]:/.test(entryPath)) {
+              // Core accepts explicit current-directory components in ordinary ZIP imports.
+              entryPath = entryPath
+                .split('/')
+                .filter((part) => part && part !== '.')
+                .join('/');
+            }
+            relativePath = packagePath(entryPath);
+            if (options.manifestsOnly && path.posix.basename(relativePath).toLowerCase() !== 'skill.md') {
+              zip.readEntry();
               return;
             }
-            chunks.push(chunk);
-          });
-          stream.on('end', () => {
-            if (settled) return;
-            const content = Buffer.concat(chunks);
-            const target = path.join(destination, ...relativePath.split('/'));
-            fs.mkdir(path.dirname(target), { recursive: true })
-              .then(() => fs.writeFile(target, content, { flag: 'wx' }))
-              .then(() => {
-                files.push({
-                  path: relativePath,
-                  size: bytes,
-                  sha256: createHash('sha256').update(content).digest('hex'),
-                });
-                zip.readEntry();
-              })
-              .catch(fail);
+            const unixType = (entry.externalFileAttributes >>> 16) & 0xf000;
+            if ((entry.generalPurposeBitFlag & 1) !== 0 || (unixType && unixType !== 0x8000 && unixType !== 0x4000)) {
+              throw new SkillMarketError('SKILL_MARKET_INVALID_PACKAGE');
+            }
+            if (entry.fileName.endsWith('/')) {
+              zip.readEntry();
+              return;
+            }
+            const key = relativePath.toLowerCase();
+            if (seen.has(key)) throw new SkillMarketError('SKILL_MARKET_INVALID_PACKAGE');
+            seen.add(key);
+            totalBytes += entry.uncompressedSize;
+            // In manifests-only mode these budgets count metadata, never skipped resource files.
+            if (
+              seen.size > 15_000 ||
+              entry.uncompressedSize > limits.maxFileBytes ||
+              totalBytes > limits.maxTotalBytes
+            ) {
+              throw new SkillMarketError('SKILL_MARKET_SIZE_LIMIT_EXCEEDED');
+            }
+          } catch (reason) {
+            fail(reason);
+            return;
+          }
+          zip.openReadStream(entry, (streamError, stream) => {
+            if (streamError || !stream) {
+              fail(streamError);
+              return;
+            }
+            const chunks: Buffer[] = [];
+            let bytes = 0;
+            stream.on('error', fail);
+            stream.on('data', (chunk: Buffer) => {
+              bytes += chunk.length;
+              if (bytes > entry.uncompressedSize || bytes > limits.maxFileBytes) {
+                stream.destroy();
+                fail(new SkillMarketError('SKILL_MARKET_SIZE_LIMIT_EXCEEDED'));
+                return;
+              }
+              chunks.push(chunk);
+            });
+            stream.on('end', () => {
+              if (settled) return;
+              const content = Buffer.concat(chunks);
+              const target = path.join(destination, ...relativePath.split('/'));
+              fs.mkdir(path.dirname(target), { recursive: true })
+                .then(() => fs.writeFile(target, content, { flag: 'wx' }))
+                .then(() => {
+                  files.push({
+                    path: relativePath,
+                    size: bytes,
+                    sha256: createHash('sha256').update(content).digest('hex'),
+                  });
+                  zip.readEntry();
+                })
+                .catch(fail);
+            });
           });
         });
-      });
-      zip.readEntry();
-    });
+        zip.readEntry();
+      }
+    );
   });
   return files;
 }

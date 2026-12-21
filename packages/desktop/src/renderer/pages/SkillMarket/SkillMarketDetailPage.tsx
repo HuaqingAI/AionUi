@@ -11,8 +11,10 @@ import AionModal from '@/renderer/components/base/AionModal';
 import MarkdownView from '@/renderer/components/Markdown';
 import SettingsPageHeader from '@/renderer/pages/settings/components/SettingsPageHeader';
 import { formatDate, formatNumber } from '@/renderer/services/i18n/format';
-import { Button, Empty, Progress, Spin, Tabs, Tag } from '@arco-design/web-react';
-import { ArrowLeft } from '@icon-park/react';
+import { base64ToBlob } from '@/renderer/utils/file/base64';
+import { triggerBlobDownload } from '@/renderer/utils/file/download';
+import { Button, Empty, Progress, Spin, Tabs, Tag, Tooltip } from '@arco-design/web-react';
+import { ArrowLeft, Download } from '@icon-park/react';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -43,6 +45,8 @@ export default function SkillMarketDetailPage(): React.ReactElement {
   const requestedOperation = useRef<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<unknown>(null);
   const [actionError, setActionError] = useState<unknown>(null);
   const [operation, setOperation] = useState<SkillMarketOperation | null>(null);
   const [pollGeneration, setPollGeneration] = useState(0);
@@ -86,6 +90,8 @@ export default function SkillMarketDetailPage(): React.ReactElement {
     setActionError(null);
     setConfirming(false);
     setSubmitting(false);
+    setDownloading(false);
+    setDownloadError(null);
     setMode('readme');
     const heading = pageRef.current?.querySelector('h1');
     heading?.setAttribute('tabindex', '-1');
@@ -207,6 +213,24 @@ export default function SkillMarketDetailPage(): React.ReactElement {
       if (currentCoordinate.current === requestedCoordinate) setSubmitting(false);
     }
   };
+  const download = async () => {
+    if (!detail?.version || downloading) return;
+    const requestedCoordinate = coordinate;
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      const archive = unwrapMarketResult(
+        await ipcBridge.skillMarket.download.invoke({ namespace, slug, version: detail.version })
+      );
+      if (currentCoordinate.current !== requestedCoordinate) return;
+      const blob = base64ToBlob(`data:application/zip;base64,${archive.content}`, 'application/zip');
+      triggerBlobDownload(blob, archive.fileName);
+    } catch (packageError) {
+      if (currentCoordinate.current === requestedCoordinate) setDownloadError(packageError);
+    } finally {
+      if (currentCoordinate.current === requestedCoordinate) setDownloading(false);
+    }
+  };
   const refreshStatus = async () => {
     const requestedCoordinate = coordinate;
     if (!operationId) {
@@ -238,6 +262,9 @@ export default function SkillMarketDetailPage(): React.ReactElement {
     detail?.installation.state === 'modified' ||
     failure?.code === 'SKILL_MARKET_NAME_CONFLICT';
   const installedVersion = detail?.installation.installedVersion;
+  const description = i18n.language.startsWith('zh')
+    ? detail?.descriptionZh || detail?.description
+    : detail?.description;
   const selectedContent = preferChinese && detail?.readmeZh ? detail.readmeZh : (detail?.readme ?? '');
   const dependencyValues = detail
     ? [...detail.dependencies.bins, ...detail.dependencies.env, ...detail.dependencies.platforms]
@@ -292,10 +319,10 @@ export default function SkillMarketDetailPage(): React.ReactElement {
           <>
             <div className='mt-20px flex items-center gap-14px'>
               <SkillMarketIcon url={detail.iconUrl} />
-              <div className='min-w-0'>
-                <p className='m-0 text-13px text-t-secondary'>
-                  {i18n.language.startsWith('zh') ? detail.descriptionZh || detail.description : detail.description}
-                </p>
+              <div className='min-w-0 flex-1'>
+                <Tooltip content={description}>
+                  <p className='m-0 truncate text-13px text-t-secondary'>{description}</p>
+                </Tooltip>
                 <div className='mt-6px flex flex-wrap items-center gap-8px text-13px text-t-secondary'>
                   <span className='break-all'>{detail.coordinate}</span>
                   <SkillMarketApiKeyTag required={detail.requiresApiKey} />
@@ -391,7 +418,11 @@ export default function SkillMarketDetailPage(): React.ReactElement {
                     }}
                   />
                 ) : null}
-                <div className={mobileActionStyle ? styles.mobileInstallActions : undefined} style={mobileActionStyle}>
+                {downloadError ? <MarketError error={downloadError} onRetry={() => void download()} /> : null}
+                <div
+                  className={`${styles.installActions}${mobileActionStyle ? ` ${styles.mobileInstallActions}` : ''}`}
+                  style={mobileActionStyle}
+                >
                   {registrationPending && operationId ? (
                     <Button
                       long
@@ -409,7 +440,7 @@ export default function SkillMarketDetailPage(): React.ReactElement {
                       {t('settings.skillMarket.attach')}
                     </Button>
                   ) : conflict ? (
-                    <Button long onClick={showLocal}>
+                    <Button type='primary' long onClick={showLocal}>
                       {t('settings.skillMarket.viewConflict')}
                     </Button>
                   ) : !registrationPending ? (
@@ -428,6 +459,17 @@ export default function SkillMarketDetailPage(): React.ReactElement {
                         : t('settings.skillMarket.install')}
                     </Button>
                   ) : null}
+                  <Button
+                    type='outline'
+                    long
+                    className={styles.downloadButton}
+                    icon={<Download size={16} fill='currentColor' />}
+                    loading={downloading}
+                    disabled={!detail.version || downloading}
+                    onClick={() => void download()}
+                  >
+                    {t('settings.skillMarket.downloadPackage')}
+                  </Button>
                 </div>
               </aside>
             </div>

@@ -40,6 +40,7 @@ export type RemoteSkillMarketOperation =
   | 'detail'
   | 'files'
   | 'file'
+  | 'download'
   | 'versions'
   | 'evaluation'
   | 'status'
@@ -106,6 +107,7 @@ const SKILL_MARKET_METHODS: Record<RemoteSkillMarketOperation, 'GET' | 'POST'> =
   detail: 'GET',
   files: 'GET',
   file: 'GET',
+  download: 'GET',
   versions: 'GET',
   evaluation: 'GET',
   status: 'GET',

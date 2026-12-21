@@ -25,6 +25,7 @@ import type {
   SkillMarketCategory,
   SkillMarketDetail,
   SkillMarketDetailRequest,
+  SkillMarketDownload,
   SkillMarketEvaluation,
   SkillMarketFile,
   SkillMarketFileContent,
@@ -1234,6 +1235,10 @@ export const skillMarket = {
   file: desktopSkillProvider<SkillMarketResult<SkillMarketFileContent>, SkillMarketFileRequest>(
     'skill-market.file',
     'file'
+  ),
+  download: desktopSkillProvider<SkillMarketResult<SkillMarketDownload>, SkillMarketFilesRequest>(
+    'skill-market.download',
+    'download'
   ),
   versions: desktopSkillProvider<SkillMarketResult<SkillMarketVersion[]>, SkillMarketRef>(
     'skill-market.versions',

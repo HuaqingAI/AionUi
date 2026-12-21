@@ -32,15 +32,17 @@ const SKILL_IMPORT_ERROR_CODES = new Set([
   'SKILL_IMPORT_TOTAL_TOO_LARGE',
   'SKILL_IMPORT_INVALID_ZIP',
   'SKILL_IMPORT_INVALID_NAME',
+  'SKILL_IMPORT_BUILTIN_NAME_CONFLICT',
   'SKILL_IMPORT_FAILED',
 ]);
 
 const getImportedNames = (result: SkillImportResult): string[] =>
   result.skill_names?.length ? result.skill_names : result.skill_name ? [result.skill_name] : [];
 
-const getSkillImportCodeMessage = (code: string, t: TFunction): string =>
+const getSkillImportCodeMessage = (code: string, t: TFunction, names = ''): string =>
   SKILL_IMPORT_ERROR_CODES.has(code)
     ? t(`settings.skillsHub.importErrors.${code}`, {
+        names,
         defaultValue: t('settings.skillsHub.importError', { defaultValue: 'Error importing skill' }),
       })
     : t('settings.skillsHub.importError', { defaultValue: 'Error importing skill' });
@@ -99,6 +101,20 @@ const formatFailures = (failures: SkillImportFailure[], t: TFunction): string =>
 
 export const getSkillImportErrorMessage = (error: unknown, t: TFunction): string => {
   if (isBackendHttpError(error) && error.code) {
+    if (error.code === 'SKILL_IMPORT_BUILTIN_NAME_CONFLICT') {
+      const details = error.details;
+      if (
+        details &&
+        typeof details === 'object' &&
+        'skill_names' in details &&
+        Array.isArray(details.skill_names) &&
+        details.skill_names.length > 0 &&
+        details.skill_names.every((name) => typeof name === 'string')
+      ) {
+        return getSkillImportCodeMessage(error.code, t, details.skill_names.join(', '));
+      }
+      return getSkillImportCodeMessage('SKILL_IMPORT_FAILED', t);
+    }
     return getSkillImportCodeMessage(error.code, t);
   }
   return t('settings.skillsHub.importError', { defaultValue: 'Error importing skill' });

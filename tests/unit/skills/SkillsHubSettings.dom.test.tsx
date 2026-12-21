@@ -90,6 +90,8 @@ vi.mock('react-i18next', () => {
         'Imported {{successCount}} skill(s), {{failureCount}} failed: {{failures}}',
       'settings.skillsHub.importErrors.SKILL_IMPORT_FILE_TOO_LARGE':
         'A file in this skill is over the size limit. Remove the large file and try again.',
+      'settings.skillsHub.importErrors.SKILL_IMPORT_BUILTIN_NAME_CONFLICT':
+        'Built-in skills cannot be imported: {{names}}. Remove them from the import source and try again.',
     };
     const template = translations[k] ?? (typeof options?.defaultValue === 'string' ? options.defaultValue : k);
     return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => String(options?.[key] ?? ''));
@@ -145,11 +147,9 @@ const seedSkillSelectionCaches = async () => {
 };
 
 describe('SkillsHubSettings', () => {
-  // The import action is now a TalkToButlerButton: open the menu, then click
-  // "Import Skills" (the manual item) to run the manual import.
-  const triggerManualImport = async () => {
+  const triggerImport = async (sourceType: 'folder' | 'zip' = 'folder') => {
     fireEvent.click(screen.getByTestId('btn-add-skill'));
-    const marker = await screen.findByTestId('btn-add-skill-manual');
+    const marker = await screen.findByTestId(`btn-add-skill-import-${sourceType}`);
     fireEvent.click((marker.closest('[role="menuitem"]') ?? marker) as HTMLElement);
   };
 
@@ -251,8 +251,54 @@ describe('SkillsHubSettings', () => {
     expect(cache.get('conversation/existing')?.data).toEqual([]);
   });
 
-  it('shows backend import failure detail for manual imports', async () => {
-    mocks.showOpen.mockResolvedValue(['/tmp/huge-skill']);
+  it.each([
+    { sourceType: 'folder' as const, selectedPath: 'C:\\skills\\parent-directory' },
+    { sourceType: 'zip' as const, selectedPath: 'C:\\skills\\bundle.zip' },
+  ])(
+    'opens the $sourceType picker and imports the first selected source unchanged',
+    async ({ sourceType, selectedPath }) => {
+      mocks.showOpen.mockResolvedValue([selectedPath, 'C:\\skills\\ignored-selection']);
+      mocks.importSkills.mockResolvedValue({ skill_name: 'sample', skill_names: ['sample'] });
+      render(<SkillsHubSettings withWrapper={false} />);
+      await waitFor(() => expect(mocks.listAvailableSkills).toHaveBeenCalled());
+
+      await triggerImport(sourceType);
+
+      await waitFor(() => expect(mocks.importSkills).toHaveBeenCalledWith({ skill_path: selectedPath }));
+      if (sourceType === 'folder') {
+        expect(mocks.showOpen).toHaveBeenCalledWith(expect.objectContaining({ properties: ['openDirectory'] }));
+        expect(mocks.showOpen.mock.calls[0][0]).not.toHaveProperty('filters');
+      } else {
+        expect(mocks.showOpen).toHaveBeenCalledWith(
+          expect.objectContaining({
+            properties: ['openFile'],
+            filters: [{ name: 'ZIP archives', extensions: ['zip'] }],
+          })
+        );
+      }
+      expect(mocks.importSkills).toHaveBeenCalledOnce();
+    }
+  );
+
+  it.each([
+    { sourceType: 'folder' as const, selection: [] },
+    { sourceType: 'folder' as const, selection: undefined },
+    { sourceType: 'zip' as const, selection: [] },
+    { sourceType: 'zip' as const, selection: undefined },
+  ])('does not import when the $sourceType picker returns $selection', async ({ sourceType, selection }) => {
+    mocks.showOpen.mockResolvedValue(selection);
+    render(<SkillsHubSettings withWrapper={false} />);
+    await waitFor(() => expect(mocks.listAvailableSkills).toHaveBeenCalled());
+
+    await triggerImport(sourceType);
+
+    await waitFor(() => expect(mocks.showOpen).toHaveBeenCalledOnce());
+    expect(mocks.importSkills).not.toHaveBeenCalled();
+    expect(mocks.messageError).not.toHaveBeenCalled();
+  });
+
+  it.each(['folder', 'zip'] as const)('shows backend import failure detail for %s imports', async (sourceType) => {
+    mocks.showOpen.mockResolvedValue([sourceType === 'zip' ? 'C:\\skills\\huge-skill.zip' : '/tmp/huge-skill']);
     mocks.importSkills.mockRejectedValue(
       Object.assign(new Error('wrapped import failure'), {
         name: 'BackendHttpError',
@@ -264,13 +310,38 @@ describe('SkillsHubSettings', () => {
     render(<SkillsHubSettings withWrapper={false} />);
 
     await waitFor(() => expect(mocks.listAvailableSkills).toHaveBeenCalled());
-    await triggerManualImport();
+    await triggerImport(sourceType);
 
     await waitFor(() =>
       expect(mocks.messageError).toHaveBeenCalledWith(
         'A file in this skill is over the size limit. Remove the large file and try again.'
       )
     );
+  });
+
+  it('names conflicting built-in skills and keeps the list unchanged when import is rejected', async () => {
+    mocks.showOpen.mockResolvedValue(['/tmp/parent-pack']);
+    mocks.importSkills.mockRejectedValue(
+      Object.assign(new Error('wrapped import failure'), {
+        name: 'BackendHttpError',
+        status: 400,
+        code: 'SKILL_IMPORT_BUILTIN_NAME_CONFLICT',
+        details: { skill_names: ['skill-creator', 'cron'] },
+      })
+    );
+    render(<SkillsHubSettings withWrapper={false} />);
+    await waitFor(() => expect(mocks.listAvailableSkills).toHaveBeenCalled());
+    const initialFetchCount = mocks.listAvailableSkills.mock.calls.length;
+
+    await triggerImport();
+
+    await waitFor(() =>
+      expect(mocks.messageError).toHaveBeenCalledWith(
+        'Built-in skills cannot be imported: skill-creator, cron. Remove them from the import source and try again.'
+      )
+    );
+    expect(mocks.listAvailableSkills).toHaveBeenCalledTimes(initialFetchCount);
+    expect(mocks.messageSuccess).not.toHaveBeenCalled();
   });
 
   it('shows partial import warning and refreshes after batch import partial success', async () => {
@@ -285,7 +356,7 @@ describe('SkillsHubSettings', () => {
 
     await waitFor(() => expect(mocks.listAvailableSkills).toHaveBeenCalled());
     const initialFetchCount = mocks.listAvailableSkills.mock.calls.length;
-    await triggerManualImport();
+    await triggerImport();
 
     await waitFor(() =>
       expect(mocks.messageWarning).toHaveBeenCalledWith(

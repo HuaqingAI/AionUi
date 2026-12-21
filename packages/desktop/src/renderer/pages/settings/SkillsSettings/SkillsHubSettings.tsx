@@ -378,17 +378,26 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
     });
   }, [selectedSkillNames, exitBatchMode, fetchData, t]);
 
-  const handleManualImport = async () => {
+  const handleManualImport = async (sourceType: 'directory' | 'zip') => {
     try {
       const result = await ipcBridge.dialog.showOpen.invoke({
-        properties: ['openFile', 'openDirectory'],
-        filters: [{ name: 'Skill folders or zip archives', extensions: ['zip'] }],
+        properties: sourceType === 'zip' ? ['openFile'] : ['openDirectory'],
+        ...(sourceType === 'zip'
+          ? {
+              filters: [
+                {
+                  name: t('settings.skillsHub.zipArchiveFilter', { defaultValue: 'ZIP archives' }),
+                  extensions: ['zip'],
+                },
+              ],
+            }
+          : {}),
       });
       if (result && result.length > 0) {
         await handleImport(result[0]);
       }
     } catch (error) {
-      console.error('Failed to open directory dialog:', error);
+      console.error('Failed to open skill import dialog:', error);
     }
   };
 
@@ -1004,8 +1013,18 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
             <TalkToButlerButton
               label={t('settings.skillsHub.addSkill', { defaultValue: 'Add Skill' })}
               chatLabel={t('settings.talkToButler.addViaChat', { defaultValue: 'Add via chat' })}
-              onManual={handleManualImport}
-              manualLabel={t('settings.skillsHub.manualImport', { defaultValue: 'Import Skills' })}
+              extraActions={[
+                {
+                  key: 'import-folder',
+                  label: t('settings.skillsHub.importFolder', { defaultValue: 'Import folder' }),
+                  onClick: () => void handleManualImport('directory'),
+                },
+                {
+                  key: 'import-zip',
+                  label: t('settings.skillsHub.importZip', { defaultValue: 'Import ZIP' }),
+                  onClick: () => void handleManualImport('zip'),
+                },
+              ]}
               prompt={t('settings.talkToButler.prompt.addSkill', {
                 defaultValue: 'Help me import a skill and attach it to an assistant.',
               })}

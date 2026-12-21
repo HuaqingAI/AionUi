@@ -229,6 +229,39 @@
   background: var(--color-bg-2);
 }
 
+.installActions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.installActions > :global(.arco-btn) {
+  height: 34px;
+  border-radius: 8px;
+  font-weight: 500;
+}
+
+.downloadButton:global(.arco-btn) {
+  border-color: var(--color-border-2);
+  background: transparent;
+  color: var(--color-text-2);
+}
+
+.downloadButton:global(.arco-btn):not(:global(.arco-btn-disabled)):not(:global(.arco-btn-loading)):hover {
+  border-color: var(--color-neutral-4);
+  background: var(--color-fill-1);
+  color: var(--color-text-1);
+}
+
+.downloadButton:global(.arco-btn):not(:global(.arco-btn-disabled)):not(:global(.arco-btn-loading)):active {
+  background: var(--color-fill-2);
+}
+
+.downloadButton:global(.arco-btn):focus-visible {
+  outline: 2px solid rgb(var(--primary-6));
+  outline-offset: 2px;
+}
+
 .mobileContent {
   padding-bottom: 150px;
 }

@@ -1217,6 +1217,7 @@ describe('remote browser authorization', () => {
       'detail',
       'files',
       'file',
+      'download',
       'versions',
       'evaluation',
       'status',

@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   categories: vi.fn(),
   list: vi.fn(),
   detail: vi.fn(),
+  download: vi.fn(),
   install: vi.fn(),
   status: vi.fn(),
   active: vi.fn(),
@@ -40,6 +41,7 @@ vi.mock('@/common', () => ({
         'categories',
         'list',
         'detail',
+        'download',
         'install',
         'status',
         'active',
@@ -212,11 +214,25 @@ function renderMarket(path: string): void {
 }
 
 describe('Skill marketplace in WebUI', () => {
+  const createObjectURL = vi.fn((_blob: Blob) => 'blob:skill-package');
+  const revokeObjectURL = vi.fn();
+  const saveArchive = vi.fn();
+
   beforeEach(() => {
     vi.clearAllMocks();
     MarketIntersectionObserver.instances = [];
     vi.stubGlobal('IntersectionObserver', MarketIntersectionObserver);
     vi.stubGlobal('electronAPI', undefined);
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = createObjectURL;
+        static revokeObjectURL = revokeObjectURL;
+      }
+    );
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      saveArchive({ fileName: this.download, href: this.href });
+    });
     mocks.capabilities.mockResolvedValue({ success: true, data: { supported: true, installSupported: true } });
     mocks.categories.mockResolvedValue({
       success: true,
@@ -224,6 +240,10 @@ describe('Skill marketplace in WebUI', () => {
     });
     mocks.list.mockResolvedValue({ success: true, data: page });
     mocks.detail.mockResolvedValue({ success: true, data: detail });
+    mocks.download.mockResolvedValue({
+      success: true,
+      data: { fileName: 'steipete-nano-pdf-1.0.0.zip', content: 'UEsDBA==' },
+    });
     mocks.install.mockResolvedValue({ success: true, data: operation });
     mocks.active.mockResolvedValue({ success: true, data: [] });
     mocks.status.mockResolvedValue({ success: true, data: operation });
@@ -267,6 +287,7 @@ describe('Skill marketplace in WebUI', () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -450,6 +471,75 @@ describe('Skill marketplace in WebUI', () => {
     expect(screen.getByTestId('route')).toHaveTextContent('/settings/skills/detail/nano-pdf');
   });
 
+  it.each(['not_installed', 'installed', 'conflict'] as const)(
+    'downloads the displayed ZIP without installing when the local skill is %s',
+    async (state) => {
+      mocks.capabilities.mockResolvedValue({ success: true, data: { supported: true, installSupported: false } });
+      mocks.detail.mockResolvedValue({ success: true, data: { ...detail, installation: { state } } });
+      renderMarket('/skills-market/steipete/nano-pdf');
+
+      fireEvent.click(await screen.findByRole('button', { name: 'settings.skillMarket.downloadPackage' }));
+
+      await waitFor(() =>
+        expect(saveArchive).toHaveBeenCalledWith({
+          fileName: 'steipete-nano-pdf-1.0.0.zip',
+          href: 'blob:skill-package',
+        })
+      );
+      expect(mocks.download).toHaveBeenCalledWith({ namespace: 'steipete', slug: 'nano-pdf', version: '1.0.0' });
+      expect(mocks.install).not.toHaveBeenCalled();
+      const blob = createObjectURL.mock.calls[0][0] as Blob;
+      expect({ type: blob.type, size: blob.size }).toEqual({ type: 'application/zip', size: 4 });
+    }
+  );
+
+  it('keeps the download button busy until the ZIP is ready', async () => {
+    let finishDownload!: (value: { success: true; data: { fileName: string; content: string } }) => void;
+    mocks.download.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishDownload = resolve;
+      })
+    );
+    renderMarket('/skills-market/steipete/nano-pdf');
+    const button = await screen.findByRole('button', { name: 'settings.skillMarket.downloadPackage' });
+
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(mocks.download).toHaveBeenCalledOnce();
+    await act(async () => finishDownload({ success: true, data: { fileName: 'nano-pdf.zip', content: 'UEsDBA==' } }));
+
+    expect(button).toBeEnabled();
+    expect(saveArchive).toHaveBeenCalledOnce();
+  });
+
+  it('retries a failed package download without starting an installation', async () => {
+    mocks.download.mockResolvedValueOnce({
+      success: false,
+      error: { code: 'SKILL_MARKET_NETWORK_ERROR', retryable: true },
+    });
+    renderMarket('/skills-market/steipete/nano-pdf');
+    fireEvent.click(await screen.findByRole('button', { name: 'settings.skillMarket.downloadPackage' }));
+
+    const error = await screen.findByRole('alert');
+    expect(saveArchive).not.toHaveBeenCalled();
+    fireEvent.click(within(error).getByRole('button', { name: 'common.retry' }));
+
+    await waitFor(() => expect(saveArchive).toHaveBeenCalledOnce());
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(mocks.install).not.toHaveBeenCalled();
+  });
+
+  it('blocks package downloads when the displayed version is unavailable', async () => {
+    mocks.detail.mockResolvedValue({ success: true, data: { ...detail, version: '' } });
+    renderMarket('/skills-market/steipete/nano-pdf');
+    const button = await screen.findByRole('button', { name: 'settings.skillMarket.downloadPackage' });
+
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(mocks.download).not.toHaveBeenCalled();
+  });
+
   it('submits installation over LAN HTTP when only crypto.getRandomValues is available', async () => {
     vi.stubGlobal('crypto', { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) });
     renderMarket('/skills-market/steipete/nano-pdf');
@@ -608,6 +698,20 @@ describe('Skill marketplace in WebUI', () => {
       if (!required) expect(screen.queryByText('settings.skillMarket.requiresApiKey')).not.toBeInTheDocument();
     }
   );
+
+  it('shows the full skill description on hover while keeping the header compact', async () => {
+    const description =
+      'Summarize long articles, research documents, local files, video transcripts, and web pages with configurable summary lengths and detailed extraction of their key points.';
+    mocks.detail.mockResolvedValue({ success: true, data: { ...detail, description } });
+    renderMarket('/skills-market/steipete/nano-pdf');
+
+    const summary = await screen.findByText(description);
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    fireEvent.mouseEnter(summary);
+
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(description);
+    expect(screen.getByText(item.coordinate)).toBeInTheDocument();
+  });
 
   it('renders remote instructions without exposing their frontmatter as the main body', async () => {
     renderMarket('/skills-market/steipete/nano-pdf');
