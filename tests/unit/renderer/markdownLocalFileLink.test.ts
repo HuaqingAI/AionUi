@@ -166,6 +166,7 @@ describe('resolveWorkspaceFileLinkPath', () => {
 
   it.each([
     ['sandbox:/mnt/data/report.docx', 'C:/workspace', 'C:/workspace/report.docx'],
+    ['sandbox://mnt/data/report.docx', 'C:/workspace', 'C:/workspace/report.docx'],
     ['/mnt/data/report.docx', '/home/demo/workspace', '/home/demo/workspace/report.docx'],
     ['C:/workspace/report.docx', 'C:/workspace', 'C:/workspace/report.docx'],
     ['file:///home/demo/workspace/report.docx', '/home/demo/workspace', '/home/demo/workspace/report.docx'],
@@ -179,6 +180,7 @@ describe('resolveWorkspaceFileLinkPath', () => {
     ['C:/workspace-other/report.docx', 'C:/workspace'],
     ['/home/demo/other/report.docx', '/home/demo/workspace'],
     ['sandbox:/mnt/data/../report.docx', '/home/demo/workspace'],
+    ['sandbox://tmp/report.docx', '/home/demo/workspace'],
   ])('rejects %s when it is outside workspace %s', (href, workspace) => {
     expect(resolveWorkspaceFileLinkPath(href, workspace)).toBeNull();
   });

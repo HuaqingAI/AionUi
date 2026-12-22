@@ -233,6 +233,20 @@ const normalizeWorkspacePath = (path: string): string => {
   return `${prefix}${segments.join('/')}` || prefix || '.';
 };
 
+const resolveSandboxDataRelativePath = (href: string): string | null => {
+  if (!href.toLowerCase().startsWith('sandbox:')) return null;
+
+  // Normalize both sandbox:/mnt/data/... and sandbox://mnt/data/... without
+  // using an optional-slash regex that the production minifier can rewrite
+  // into a different expression.
+  const pathPart = href.slice('sandbox:'.length);
+  const normalizedPath = pathPart.startsWith('//') ? pathPart.slice(1) : pathPart;
+  const dataPrefix = '/mnt/data/';
+  if (!normalizedPath.toLowerCase().startsWith(dataPrefix)) return null;
+
+  return normalizedPath.slice(dataPrefix.length);
+};
+
 /** Resolve a relative file link within the conversation workspace. */
 export const resolveWorkspaceFileLinkPath = (rawHref: string, workspace?: string): string | null => {
   if (!workspace) return null;
@@ -280,9 +294,9 @@ export const resolveWorkspaceFileLinkPath = (rawHref: string, workspace?: string
     return `${root}/${segments.join('/')}`;
   };
 
-  const sandboxPrefix = /^sandbox:(?:\/\/)?\/mnt\/data\//i;
-  if (sandboxPrefix.test(href)) {
-    return resolveRelativePath(href.replace(sandboxPrefix, ''));
+  const sandboxRelativePath = resolveSandboxDataRelativePath(href);
+  if (sandboxRelativePath) {
+    return resolveRelativePath(sandboxRelativePath);
   }
 
   if (/^\/mnt\/data\//i.test(href)) {
