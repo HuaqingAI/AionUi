@@ -1,0 +1,14 @@
+.myConnectorsButton:global(.arco-btn) {
+  flex-shrink: 0;
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font-weight: 500;
+}
+
+.credentialsHelpLink:global(.arco-link),
+.credentialsHelpLink:global(.arco-link):visited,
+.credentialsHelpLink:global(.arco-link):hover,
+.credentialsHelpLink:global(.arco-link):active {
+  color: var(--info) !important;
+}

@@ -10,7 +10,7 @@ import { useThemeContext } from '@renderer/hooks/context/ThemeContext';
 import { SiderToolbar, SiderSearchEntry, SiderScheduledEntry, SiderAssistantEntry } from './SiderNav';
 import SiderFooter from './SiderFooter';
 import siderStyles from './Sider.module.css';
-import { AllApplication } from '@icon-park/react';
+import { AllApplication, Connection } from '@icon-park/react';
 import { useTranslation } from 'react-i18next';
 
 const WorkspaceGroupedHistory = React.lazy(() => import('@renderer/pages/conversation/GroupedHistory'));
@@ -117,6 +117,15 @@ const Sider: React.FC<SiderProps> = ({ onSessionClick, collapsed = false }) => {
     closePreview();
     setIsBatchMode(false);
     void navigate('/skills-market');
+    onSessionClick?.();
+  };
+
+  const handleConnectorMarketClick = () => {
+    cleanupSiderTooltips();
+    blurActiveElement();
+    closePreview();
+    setIsBatchMode(false);
+    void navigate('/connectors-market');
     onSessionClick?.();
   };
 
@@ -227,6 +236,15 @@ const Sider: React.FC<SiderProps> = ({ onSessionClick, collapsed = false }) => {
               onClick={handleSkillMarketClick}
               label={t('settings.skillMarket.title')}
               icon={<AllApplication theme='outline' size={collapsed ? 20 : 16} fill='currentColor' />}
+            />
+            <SiderAssistantEntry
+              isMobile={isMobile}
+              isActive={pathname.startsWith('/connectors-market')}
+              collapsed={collapsed}
+              siderTooltipProps={siderTooltipProps}
+              onClick={handleConnectorMarketClick}
+              label={t('settings.connectorMarket.navLabel')}
+              icon={<Connection theme='outline' size={collapsed ? 20 : 16} fill='currentColor' />}
             />
             {/* Scheduled tasks nav entry - fixed above scroll */}
             <SiderScheduledEntry

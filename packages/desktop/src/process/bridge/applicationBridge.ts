@@ -27,6 +27,7 @@ import { shouldRunClientHeartbeat } from '@process/services/hth/client/clientEnv
 import { HTHCoreIdentityService } from '@process/services/hth/coreIdentityService';
 import { HTHConfigSyncService } from '@process/services/hth/configSyncService';
 import { HTHWorkspacePreparationServer } from '@process/services/hth/runtime/workspacePreparationServer';
+import { connectorService } from '@process/services/connectors';
 import { HTHQuotaService } from '@process/services/hth/quotaService';
 import { BROWSER_SESSION_PARTITION } from '@/common/config/constants';
 import { browserControlService } from '@process/resources/builtinMcp/browser/BrowserControlService';
@@ -538,7 +539,8 @@ export function initApplicationBridge(): void {
       if (!access) throw new Error('HTH login is required for runtime validation');
       await coreIdentityService.establish(access);
       await hthConfigSyncService.validateConversationRuntimeSelection(request, selection);
-    }
+    },
+    () => connectorService.cliPathEntries()
   );
   app.once('before-quit', () => {
     delete process.env.AIONUI_WORKSPACE_PREPARATION_PIPE;

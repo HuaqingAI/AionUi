@@ -1,0 +1,13 @@
+@media (hover: hover) and (pointer: fine) {
+  .row .uninstallButton {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms;
+  }
+
+  .row:hover .uninstallButton,
+  .row:focus-within .uninstallButton {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}

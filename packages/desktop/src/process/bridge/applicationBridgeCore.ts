@@ -20,6 +20,7 @@ import { getSystemDir, ProcessEnv } from '@process/utils/initStorage';
 import { copyDirectoryRecursively, getConfigPath, getDataPath, resolveCliSafePath } from '@process/utils';
 import { BackendHttpError, isBackendHttpError } from '@/common/adapter/httpBridge';
 import { deleteSkillAndDetachAssistants } from '@/common/adapter/ipcBridge';
+import { connectorService } from '@process/services/connectors';
 import type {
   SkillDisplayMetadata,
   SkillImportResult,
@@ -254,6 +255,17 @@ export function initApplicationBridgeCore(): void {
   ipcBridge.fs.readSkillFile.provider(({ skill_location, relative_path }) =>
     skillFiles.read(skill_location, relative_path)
   );
+
+  ipcBridge.connectors.bundleStatus.provider(() => connectorService.bundleStatus());
+  ipcBridge.connectors.list.provider(() => connectorService.list());
+  ipcBridge.connectors.get.provider(({ id }) => connectorService.get(id));
+  ipcBridge.connectors.icon.provider(({ id }) => connectorService.icon(id));
+  ipcBridge.connectors.install.provider((request) => connectorService.install(request));
+  ipcBridge.connectors.credentialsSchema.provider(({ id }) => connectorService.credentialsSchema(id));
+  ipcBridge.connectors.updateCredentials.provider((request) => connectorService.updateCredentials(request));
+  ipcBridge.connectors.uninstall.provider(({ id }) => connectorService.uninstall(id));
+  ipcBridge.connectors.installed.provider(() => connectorService.installed());
+  ipcBridge.connectors.checkUpdates.provider(() => connectorService.checkUpdates());
 
   // application.systemInfo is served by the backend via HTTP; updateSystemInfo
   // and getPath below remain buildProvider (true IPC) because they need

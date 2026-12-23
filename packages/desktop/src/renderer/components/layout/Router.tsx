@@ -34,7 +34,10 @@ const SkillMarketPage = React.lazy(() => import('@renderer/pages/SkillMarket'));
 const SkillMarketDetailPage = React.lazy(() =>
   import('@renderer/pages/SkillMarket').then((module) => ({ default: module.SkillMarketDetailPage }))
 );
+const ConnectorMarketPage = React.lazy(() => import('@renderer/pages/ConnectorMarket'));
+const ConnectorMarketDetailPage = React.lazy(() => import('@renderer/pages/ConnectorMarket/ConnectorDetailPage'));
 const ToolsSettings = React.lazy(() => import('@renderer/pages/settings/ToolsSettings'));
+const ConnectorSettings = React.lazy(() => import('@renderer/pages/settings/ConnectorSettings'));
 const AppearanceSettings = React.lazy(() => import('@renderer/pages/settings/AppearanceSettings'));
 const WebuiSettings = React.lazy(() => import('@renderer/pages/settings/WebuiSettings'));
 const ArchivedSettings = React.lazy(() => import('@renderer/pages/settings/ArchivedSettings'));
@@ -249,6 +252,8 @@ const PanelRoute: React.FC<{ layout: React.ReactElement }> = ({ layout }) => {
           <Route path='/assistants' element={withRouteFallback(AssistantSettings)} />
           <Route path='/skills-market' element={withRouteFallback(SkillMarketPage, true)} />
           <Route path='/skills-market/:namespace/:slug' element={withRouteFallback(SkillMarketDetailPage, true)} />
+          <Route path='/connectors-market' element={withRouteFallback(ConnectorMarketPage, true)} />
+          <Route path='/connectors-market/:id' element={withRouteFallback(ConnectorMarketDetailPage, true)} />
           {/* Assistants moved out of Settings to a top-level entry; keep a redirect
               so old deep links / back-nav still land on the new page. */}
           <Route path='/settings/assistants' element={<Navigate to='/assistants' replace />} />
@@ -259,6 +264,7 @@ const PanelRoute: React.FC<{ layout: React.ReactElement }> = ({ layout }) => {
           <Route path='/settings/skills/import-history' element={withRouteFallback(SkillsSettings)} />
           <Route path='/settings/skills/detail/:skillName' element={withRouteFallback(SkillDetailPage)} />
           <Route path='/settings/tools' element={withRouteFallback(ToolsSettings)} />
+          <Route path='/settings/connectors' element={withRouteFallback(ConnectorSettings)} />
           {/* Legacy routes — the previous combined "Capabilities" page is now two pages. */}
           <Route path='/settings/capabilities' element={<CapabilitiesRedirect />} />
           <Route

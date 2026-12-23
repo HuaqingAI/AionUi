@@ -6,10 +6,29 @@
 
 import { describe, it, expect } from 'vitest';
 import { normalizeLanguageCode, DEFAULT_INITIAL_LANGUAGE, DEFAULT_LANGUAGE } from '@/common/config/i18n';
+import zhCNSettings from '@/renderer/services/i18n/locales/zh-CN/settings.json';
+import zhTWSettings from '@/renderer/services/i18n/locales/zh-TW/settings.json';
 
 describe('i18n', () => {
   it('uses Simplified Chinese as the default language for new profiles', () => {
     expect(DEFAULT_INITIAL_LANGUAGE).toBe('zh-CN');
+  });
+
+  it('provides Chinese connector menu translations', () => {
+    expect(zhCNSettings.connectorMarket).toMatchObject({
+      navLabel: '连接器',
+      title: '连接器',
+      description: '安装连接器，帮你连接外部应用数据。',
+      searchPlaceholder: '搜索连接器',
+      install: '安装连接器',
+    });
+    expect(zhTWSettings.connectorMarket).toMatchObject({
+      navLabel: '連接器',
+      title: '連接器',
+      description: '安裝連接器，協助你連接外部應用程式資料。',
+      searchPlaceholder: '搜尋連接器',
+      install: '安裝連接器',
+    });
   });
 
   describe('normalizeLanguageCode', () => {

@@ -23,6 +23,7 @@ export function buildWorkspacePreparationLauncher({
 'use strict';
 
 const net = require('node:net');
+const path = require('node:path');
 const { spawn } = require('node:child_process');
 const PREPARATION_TIMEOUT_MS = 40_000;
 const MAX_MESSAGE_BYTES = 64 * 1024;
@@ -108,6 +109,13 @@ function prepareWorkspace(conversationId, pipePath, confirmation, validation) {
         return;
       }
       const runtime = message.runtime;
+      const cliPathEntries = message.cliPathEntries;
+      if (cliPathEntries !== undefined && (!Array.isArray(cliPathEntries) ||
+          !cliPathEntries.every((entry) => typeof entry === 'string' && entry.length > 0 && entry.length <= 32768 &&
+            path.isAbsolute(entry) && !entry.includes('\\0') && !entry.includes(path.delimiter)))) {
+        finish('Workspace preparation returned an invalid response.');
+        return;
+      }
       if (runtime !== undefined && (!runtime || typeof runtime !== 'object' || Array.isArray(runtime) ||
           !['codex', 'opencode'].includes(runtime.backend) ||
           ![runtime.model, runtime.thoughtLevel].every((value) => value === undefined ||
@@ -125,7 +133,7 @@ function prepareWorkspace(conversationId, pipePath, confirmation, validation) {
         finish('Workspace preparation returned an invalid response.');
         return;
       }
-      finish(message.ok ? (runtime ? { runtime } : null) : 'Workspace preparation was rejected.');
+      finish(message.ok ? (runtime || cliPathEntries ? { runtime, cliPathEntries } : null) : 'Workspace preparation was rejected.');
     });
     socket.once('error', () => finish('Workspace preparation connection failed.'));
     socket.once('end', () => finish('Workspace preparation disconnected.'));
@@ -133,11 +141,23 @@ function prepareWorkspace(conversationId, pipePath, confirmation, validation) {
   });
 }
 
-function startCommand(runtime, reportRuntimeConfirmation, validateRuntimeSelection) {
+function startCommand(runtime, cliPathEntries, reportRuntimeConfirmation, validateRuntimeSelection) {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
     const name = process.platform === 'win32' ? key.toUpperCase() : key;
     if (name === 'AIONUI_WORKSPACE_PREPARATION_PIPE' || name === 'AIONUI_WORKSPACE_PREPARATION_TOKEN') delete env[key];
+  }
+  if (cliPathEntries && cliPathEntries.length > 0) {
+    const inheritedPath = env.PATH ?? env.Path ?? '';
+    const seen = new Set();
+    env.PATH = [...cliPathEntries, path.dirname(nodeExecutable), ...(inheritedPath ? inheritedPath.split(path.delimiter) : [])].filter((entry) => {
+      const resolved = entry ? path.resolve(entry) : '';
+      const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).join(path.delimiter);
+    if (process.platform === 'win32') env.Path = env.PATH;
   }
   let child;
   const args = process.argv.slice(2);
@@ -223,6 +243,7 @@ async function main() {
   const conversationId = process.env.AIONUI_CONVERSATION_ID;
   const pipePath = process.env.AIONUI_WORKSPACE_PREPARATION_PIPE;
   let runtime;
+  let cliPathEntries;
   if (conversationId && pipePath) {
     const preparation = await prepareWorkspace(conversationId, pipePath);
     if (typeof preparation === 'string') {
@@ -231,6 +252,7 @@ async function main() {
       return;
     }
     runtime = preparation && preparation.runtime;
+    cliPathEntries = preparation && preparation.cliPathEntries;
   }
   const reportRuntimeConfirmation = runtime && runtime.backend === 'codex' && conversationId && pipePath
     ? async (confirmation) => {
@@ -244,7 +266,7 @@ async function main() {
         if (typeof result === 'string') throw new Error(result);
       }
     : undefined;
-  startCommand(runtime, reportRuntimeConfirmation, validateRuntimeSelection);
+  startCommand(runtime, cliPathEntries, reportRuntimeConfirmation, validateRuntimeSelection);
 }
 
 main().catch(() => {

@@ -65,6 +65,12 @@ export function getBuiltinSettingsNavItems(t: TranslateFn): NavItem[] {
       icon: <Toolkit theme='outline' size='16' />,
       path: 'tools',
     },
+    connectors: {
+      id: 'connectors',
+      label: t('settings.connectors', { defaultValue: 'Connectors' }),
+      icon: <Puzzle theme='outline' size='16' />,
+      path: 'connectors',
+    },
     appearance: {
       id: 'appearance',
       label: t('settings.appearancePanel'),

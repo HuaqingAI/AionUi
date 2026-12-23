@@ -376,9 +376,10 @@ describe('managed CLI workspace preparation', () => {
   async function startServer(
     prepare: (request: { conversationId: string; workspace: string }) => Promise<void | CronRuntimeOverrides>,
     confirmRuntime?: ConstructorParameters<typeof HTHWorkspacePreparationServer>[1],
-    validateRuntime: ConstructorParameters<typeof HTHWorkspacePreparationServer>[2] = async () => {}
+    validateRuntime: ConstructorParameters<typeof HTHWorkspacePreparationServer>[2] = async () => {},
+    getCliPathEntries?: ConstructorParameters<typeof HTHWorkspacePreparationServer>[3]
   ): Promise<Connection> {
-    const server = new HTHWorkspacePreparationServer(prepare, confirmRuntime, validateRuntime);
+    const server = new HTHWorkspacePreparationServer(prepare, confirmRuntime, validateRuntime, getCliPathEntries);
     servers.push(server);
     return server.start();
   }
@@ -400,6 +401,7 @@ describe('managed CLI workspace preparation', () => {
       cancelOnConfig?: boolean;
       missingTarget?: boolean;
       keepStdinOpen?: boolean;
+      env?: NodeJS.ProcessEnv;
     } = {}
   ): Promise<{ code: number | null; stdout: string; stderr: string }> {
     const targetPath = path.join(workspace, 'actual cli.cjs');
@@ -441,6 +443,7 @@ process.stdin.on('end', () => {
       cwd: options.workspace ?? workspace,
       env: {
         ...process.env,
+        ...options.env,
         AIONUI_CONVERSATION_ID: options.conversationId ?? 'cron-conversation',
         AIONUI_WORKSPACE_PREPARATION_PIPE: connection.pipe,
         AIONUI_WORKSPACE_PREPARATION_TOKEN: options.token ?? connection.token,
@@ -545,6 +548,127 @@ process.stdin.on('end', () => {
     const result = await runLauncher(connection, { native: true, args: ['native argument'] });
     expect({ code: result.code, stderr: result.stderr }).toEqual({ code: 17, stderr: 'cli stderr' });
     expect(JSON.parse(result.stdout)).toMatchObject({ config: 'native assistant', args: ['native argument'] });
+  });
+
+  it('makes a newly installed connector command executable with only CLI paths in the preparation response', async () => {
+    const cliBin = path.join(workspace, 'connector bin');
+    const retainedBin = path.join(workspace, 'existing bin');
+    await fs.mkdir(cliBin);
+    const command = path.join(cliBin, process.platform === 'win32' ? 'connector-test-cli.cmd' : 'connector-test-cli');
+    const cliScript = "process.stdout.write('connector-cli-ready');\n";
+    await Promise.all([
+      fs.writeFile(path.join(cliBin, 'connector-entry.cjs'), cliScript),
+      fs.writeFile(
+        command,
+        process.platform === 'win32' ? '@node "%~dp0connector-entry.cjs"\r\n' : '#!/usr/bin/env node\n' + cliScript,
+        { mode: 0o755 }
+      ),
+    ]);
+    const connection = await startServer(
+      async () => {},
+      undefined,
+      undefined,
+      async () => [cliBin, cliBin]
+    );
+    const inheritedPath = [retainedBin, cliBin, cliBin].join(path.delimiter);
+
+    const result = await runLauncher(connection, {
+      env: { PATH: inheritedPath, ...(process.platform === 'win32' ? { Path: inheritedPath } : {}) },
+      script: `const output = require('node:child_process').execSync('connector-test-cli', { encoding: 'utf8' }).trim();
+process.stdout.write(JSON.stringify({ output, path: process.env.PATH, ...(process.platform === 'win32' ? { alternatePath: process.env.Path } : {}) }));`,
+    });
+
+    expect({ code: result.code, stderr: result.stderr }).toEqual({ code: 0, stderr: '' });
+    const expectedPath = [cliBin, path.dirname(process.execPath), retainedBin].join(path.delimiter);
+    expect(JSON.parse(result.stdout)).toEqual({
+      output: 'connector-cli-ready',
+      path: expectedPath,
+      ...(process.platform === 'win32' ? { alternatePath: expectedPath } : {}),
+    });
+  });
+
+  it('merges Windows CLI paths case-insensitively and synchronizes PATH and Path before spawning', () => {
+    const child = new EventEmitter();
+    const start = vi.fn((..._args: unknown[]) => child);
+    const host = Object.assign(new EventEmitter(), {
+      platform: 'win32',
+      env: { PATH: 'C:\\Existing;c:\\CONNECTOR\\BIN', Path: 'C:\\stale' },
+      argv: ['node', 'launcher'],
+      stderr: { write: vi.fn() },
+    });
+    const source = buildWorkspacePreparationLauncher({
+      targetPath: 'C:\\managed\\codex.exe',
+      nodeExecutable: 'C:\\managed\\node.exe',
+      nodeScript: false,
+      cliType: 'codex',
+    });
+    runInNewContext(
+      source.slice(0, source.lastIndexOf('\nmain().catch')) +
+        '\nstartCommand(undefined, ["C:\\\\Connector\\\\bin", "c:\\\\connector\\\\BIN"]);',
+      {
+        require: (name: string) => {
+          if (name === 'node:path') return path.win32;
+          if (name === 'node:child_process') return { spawn: start };
+          return {};
+        },
+        process: host,
+      }
+    );
+    expect(start).toHaveBeenCalledOnce();
+    expect(start.mock.calls[0][2]).toMatchObject({
+      env: {
+        PATH: 'C:\\Connector\\bin;C:\\managed;C:\\Existing',
+        Path: 'C:\\Connector\\bin;C:\\managed;C:\\Existing',
+      },
+    });
+  });
+
+  it.each([null, 'not-an-array', [1], [''], ['relative/bin'], ['nul'], ['delimiter']])(
+    'rejects invalid connector CLI paths %j before starting the CLI',
+    async (value) => {
+      const entries =
+        Array.isArray(value) && value[0] === 'delimiter'
+          ? [workspace + path.delimiter + 'another']
+          : Array.isArray(value) && value[0] === 'nul'
+            ? [path.join(workspace, 'invalid\0path')]
+            : value;
+      const connection = await startServer(
+        async () => {},
+        undefined,
+        undefined,
+        async () => entries as string[]
+      );
+      const result = await runLauncher(connection);
+
+      expect(result).toEqual({ code: 1, stdout: '', stderr: 'Workspace preparation returned an invalid response.\n' });
+      await expect(fs.access(path.join(workspace, 'started'))).rejects.toThrow();
+    }
+  );
+
+  it('only reads installed CLI paths after initial preparation, not confirmation or validation', async () => {
+    const cliBin = path.join(workspace, 'connector bin');
+    const cliPaths = vi.fn(async () => [cliBin]);
+    const connection = await startServer(
+      async () => {},
+      async () => {},
+      async () => {},
+      cliPaths
+    );
+    const common = { token: connection.token, conversationId: 'conversation', workspace };
+    const responses = await Promise.all(
+      [
+        {},
+        { confirmation: { backend: 'codex', model: 'test-model' } },
+        { validation: { backend: 'codex', model: 'test-model' } },
+      ].map((extra) => request(connection, JSON.stringify({ ...common, ...extra }) + '\n'))
+    );
+
+    expect(responses.map((response) => JSON.parse(response))).toEqual([
+      { ok: true, cliPathEntries: [cliBin] },
+      { ok: true },
+      { ok: true },
+    ]);
+    expect(cliPaths).toHaveBeenCalledOnce();
   });
 
   it('adds Codex attribution without replacing existing command arguments', async () => {
@@ -1968,23 +2092,32 @@ process.stdout.write(JSON.stringify({
 
   it('does not start the CLI when configuration preparation fails or expose its error', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const connection = await startServer(async () => {
-      throw new Error('secret configuration payload');
-    });
+    const cliPaths = vi.fn(async () => []);
+    const connection = await startServer(
+      async () => {
+        throw new Error('secret configuration payload');
+      },
+      undefined,
+      undefined,
+      cliPaths
+    );
     const result = await runLauncher(connection);
     expect(result).toEqual({ code: 1, stdout: '', stderr: 'Workspace preparation was rejected.\n' });
     await expect(fs.access(path.join(workspace, 'started'))).rejects.toThrow();
     expect(console.warn).toHaveBeenCalledWith('[HTHWorkspacePreparation] Project preparation failed', {
       conversationId: 'cron-conversation',
     });
+    expect(cliPaths).not.toHaveBeenCalled();
   });
 
   it('rejects forged launcher credentials before touching any project files', async () => {
     const prepare = vi.fn(async (): Promise<void> => {});
-    const connection = await startServer(prepare);
+    const cliPaths = vi.fn(async () => []);
+    const connection = await startServer(prepare, undefined, undefined, cliPaths);
     const result = await runLauncher(connection, { token: '0'.repeat(64) });
     expect(result.code).toBe(1);
     expect(prepare).not.toHaveBeenCalled();
+    expect(cliPaths).not.toHaveBeenCalled();
     await expect(fs.access(path.join(workspace, 'started'))).rejects.toThrow();
   });
 

@@ -31,6 +31,7 @@ export const BUILTIN_TAB_IDS = [
   'agent',
   'skills',
   'tools',
+  'connectors',
   'appearance',
   'webui',
   'system',
@@ -108,6 +109,12 @@ const SettingsSider: React.FC<{ collapsed?: boolean; tooltipEnabled?: boolean }>
         label: t('settings.tools', { defaultValue: 'Tools' }),
         icon: <Toolkit />,
         path: 'tools',
+      },
+      connectors: {
+        id: 'connectors',
+        label: t('settings.connectors', { defaultValue: 'Connectors' }),
+        icon: <Puzzle />,
+        path: 'connectors',
       },
       appearance: { id: 'appearance', label: t('settings.appearancePanel'), icon: <Computer />, path: 'appearance' },
       webui: {

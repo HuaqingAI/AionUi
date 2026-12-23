@@ -35,7 +35,8 @@ export class HTHWorkspacePreparationServer {
     private readonly validateRuntime?: (
       request: WorkspacePreparationRequest,
       selection: Pick<CronRuntimeOverrides, 'backend' | 'model' | 'thoughtLevel'>
-    ) => Promise<void>
+    ) => Promise<void>,
+    private readonly getCliPathEntries?: () => Promise<string[]>
   ) {}
 
   start(): Promise<PreparationConnection> {
@@ -191,6 +192,7 @@ export class HTHWorkspacePreparationServer {
       const key = process.platform === 'win32' ? path.resolve(validated.workspace).toLowerCase() : validated.workspace;
       // Conversations may share a workspace; serialize preparation without skipping identity checks.
       const previous = this.pendingByWorkspace.get(key) ?? Promise.resolve();
+      let cliPathEntries: string[] | undefined;
       const preparation = previous
         .catch(() => {})
         .then(async () => {
@@ -198,13 +200,23 @@ export class HTHWorkspacePreparationServer {
             await this.validateRuntime!(validated, selection);
             return;
           }
-          if (!confirmation) return this.prepare(validated);
+          if (!confirmation) {
+            const runtime = await this.prepare(validated);
+            cliPathEntries = await this.getCliPathEntries?.();
+            return runtime;
+          }
           await this.confirmRuntime!(validated, confirmation);
         });
       this.pendingByWorkspace.set(key, preparation);
       void preparation
         .then((runtime) => {
-          socket.end(JSON.stringify({ ok: true, ...(runtime && { runtime }) }) + '\n');
+          socket.end(
+            JSON.stringify({
+              ok: true,
+              ...(runtime && { runtime }),
+              ...(cliPathEntries !== undefined && { cliPathEntries }),
+            }) + '\n'
+          );
         })
         .catch(() => {
           console.warn('[HTHWorkspacePreparation] Project preparation failed', {

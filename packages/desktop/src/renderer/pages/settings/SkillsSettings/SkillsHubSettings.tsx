@@ -701,7 +701,7 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
         <div className='flex-1 min-w-0 flex flex-col justify-center gap-4px'>
           <h3 className='text-14px font-semibold text-t-primary/90 truncate m-0'>{getSkillDisplayName(skill, t)}</h3>
           {description && (
-            <p className='text-13px text-t-secondary leading-relaxed line-clamp-2 m-0' title={description}>
+            <p className='text-13px text-t-secondary leading-relaxed truncate m-0' title={description}>
               {description}
             </p>
           )}
@@ -872,7 +872,7 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
                   {getSkillDisplayName(skill, t)}
                 </h3>
                 {skill.description && (
-                  <p className='text-13px text-t-secondary leading-relaxed line-clamp-2 m-0' title={skill.description}>
+                  <p className='text-13px text-t-secondary leading-relaxed truncate m-0' title={skill.description}>
                     {skill.description}
                   </p>
                 )}

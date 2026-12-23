@@ -42,6 +42,19 @@ import type {
   SkillMarketVersion,
   SkillMutationResult,
 } from '../types/agent/skillMarket';
+import type {
+  ConnectorBundleStatus,
+  ConnectorCatalogResponse,
+  ConnectorCredentialsUpdateResult,
+  ConnectorCredentialsUpdateRequest,
+  ConnectorDetail,
+  ConnectorIconResponse,
+  ConnectorInstallRequest,
+  ConnectorInstallResult,
+  ConnectorInstalledItem,
+  ConnectorUninstallResult,
+  ConnectorUpdateCheckResult,
+} from '../types/agent/connector';
 import { uuid } from '@/common/utils/utils';
 import { buildListTasksPath } from './teamTaskPath';
 import type { OpenDialogOptions } from 'electron';
@@ -1410,6 +1423,21 @@ export const skillMutations = {
     'delete-local',
     'POST'
   ),
+};
+
+export const connectors = {
+  bundleStatus: bridge.buildProvider<ConnectorBundleStatus, void>('connectors.bundle-status'),
+  list: bridge.buildProvider<ConnectorCatalogResponse, void>('connectors.list'),
+  get: bridge.buildProvider<ConnectorDetail, { id: string }>('connectors.get'),
+  icon: bridge.buildProvider<ConnectorIconResponse, { id: string }>('connectors.icon'),
+  install: bridge.buildProvider<ConnectorInstallResult, ConnectorInstallRequest>('connectors.install'),
+  credentialsSchema: bridge.buildProvider<Record<string, unknown>, { id: string }>('connectors.credentials-schema'),
+  updateCredentials: bridge.buildProvider<ConnectorCredentialsUpdateResult, ConnectorCredentialsUpdateRequest>(
+    'connectors.update-credentials'
+  ),
+  uninstall: bridge.buildProvider<ConnectorUninstallResult, { id: string }>('connectors.uninstall'),
+  installed: bridge.buildProvider<ConnectorInstalledItem[], void>('connectors.installed'),
+  checkUpdates: bridge.buildProvider<ConnectorUpdateCheckResult, void>('connectors.check-updates'),
 };
 
 async function unwrapSkillMutation<T>(result: SkillMutationResult<T>, method: string, path: string): Promise<T> {
