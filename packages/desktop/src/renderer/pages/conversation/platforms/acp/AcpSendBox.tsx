@@ -122,16 +122,7 @@ const AcpSendBox: React.FC<{
   teamSendMessage?: (payload: { input: string; files: ChatFileRef[] }) => Promise<void>;
   teamRuntime?: TeamSendBoxRuntime;
 }> = ({ conversation_id, backend, session_mode, agent_name, messageState, teamSendMessage, teamRuntime }) => {
-  const {
-    aiProcessing,
-    setAiProcessing,
-    turnStartedAtMs,
-    resetState,
-    hasThinkingMessage,
-    slashCommands,
-    tokenUsage,
-    context_limit,
-  } = messageState;
+  const { setAiProcessing, resetState, slashCommands, tokenUsage, context_limit } = messageState;
   const { t, i18n } = useTranslation();
   const teamPermission = useTeamPermission();
   // In team mode, all agents show the permission mode selector (members don't propagate)
@@ -880,14 +871,16 @@ Please check your local CLI tool authentication status`,
         onRemove={remove}
         onClear={clear}
       />
-      <ThoughtDisplay
-        running={teamRuntime?.loading ?? (aiProcessing && !hasThinkingMessage)}
-        statusText={teamRuntime?.statusText}
-        externalElapsedSource={Boolean(teamRuntime) || turnStartedAtMs != null}
-        startedAtMs={teamRuntime ? (teamRuntime.startedAtMs ?? null) : turnStartedAtMs}
-        onStop={effectiveHandleStop}
-        onRetryStart={teamRuntime?.onRetryStart ? () => void teamRuntime.onRetryStart?.() : undefined}
-      />
+      {teamRuntime && (
+        <ThoughtDisplay
+          running={teamRuntime.loading}
+          statusText={teamRuntime.statusText}
+          externalElapsedSource
+          startedAtMs={teamRuntime.startedAtMs ?? null}
+          onStop={effectiveHandleStop}
+          onRetryStart={teamRuntime.onRetryStart ? () => void teamRuntime.onRetryStart?.() : undefined}
+        />
+      )}
       <CrossSessionDisabledBanner />
       <SendBox
         onMobilePlusClick={isMobile ? () => setIsMobileSheetOpen(true) : undefined}

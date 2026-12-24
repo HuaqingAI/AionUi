@@ -104,13 +104,15 @@ export function groupMessageTurns<T extends TurnTimelineItem>(
   const latestByTurnId = new Map<string, MessageTurn<T>>();
   const boundaryByGroup = new Map<MessageTurn<T>, string>();
   const latestByBoundary = new Map<string, MessageTurn<T>>();
+  const lastUserRowByTurnId = new Map<string, MessageTurn<T>>();
+  const turnsWithAssistantGroups = new Set<string>();
   let current: MessageTurn<T> | undefined;
   let userBoundaryId = 'start';
   let latestUserTurnId: string | undefined;
 
   for (const item of items) {
     if (isUserMessage(item) || isIndependentMessage(item)) {
-      groups.push({
+      const row: MessageTurn<T> = {
         id: `row:${item.id}`,
         kind: 'standalone',
         items: [item],
@@ -119,16 +121,18 @@ export function groupMessageTurns<T extends TurnTimelineItem>(
         sourceMessageIds: collectSourceMessageIds([item]),
         state: 'completed',
         isRunning: false,
-      });
+      };
+      groups.push(row);
       if (isUserMessage(item)) {
         userBoundaryId = item.id;
         latestUserTurnId = options.resolveTurnId?.(item) ?? item.turn_id;
+        if (latestUserTurnId) lastUserRowByTurnId.set(latestUserTurnId, row);
       }
       current = undefined;
       continue;
     }
 
-    const turnId = options.resolveTurnId?.(item) ?? item.turn_id;
+    const turnId = options.resolveTurnId?.(item) ?? item.turn_id ?? current?.turnId ?? latestUserTurnId;
     // Background tools can publish their exit snapshot after another turn has
     // started. Their original turn remains the owner of the existing tool card.
     const previousOwner = turnId && isToolMessage(item) ? latestByTurnId.get(turnId) : undefined;
@@ -159,6 +163,8 @@ export function groupMessageTurns<T extends TurnTimelineItem>(
     }
     current.items.push(item);
     if (current.turnId) latestByTurnId.set(current.turnId, current);
+    const ownerTurnId = current.turnId ?? latestUserTurnId;
+    if (ownerTurnId) turnsWithAssistantGroups.add(ownerTurnId);
   }
 
   const lastAssistantGroup = groups.findLast((group) => group.kind === 'turn');
@@ -169,6 +175,7 @@ export function groupMessageTurns<T extends TurnTimelineItem>(
     const isLastLegacyTurn = boundaryByGroup.get(group) === userBoundaryId;
     group.isRunning =
       options.isProcessing &&
+      observedState !== 'stopped' &&
       (group.turnId && options.activeTurnId
         ? group.turnId === options.activeTurnId
         : group.turnId
@@ -186,13 +193,23 @@ export function groupMessageTurns<T extends TurnTimelineItem>(
       options.hasMoreAfter &&
       group === lastAssistantGroup &&
       (isLastLegacyTurn || (group.turnId && group.turnId === latestUserTurnId));
-    group.state = hasError
-      ? 'error'
-      : group.isRunning
-        ? 'running'
-        : hasUnloadedTail && (!knownState || knownState === 'completed')
-          ? 'incomplete'
-          : (knownState ?? 'completed');
+    group.state =
+      knownState === 'stopped'
+        ? 'stopped'
+        : hasError
+          ? 'error'
+          : group.isRunning
+            ? 'running'
+            : hasUnloadedTail && (!knownState || knownState === 'completed')
+              ? 'incomplete'
+              : (knownState ?? 'completed');
+
+    if (group.state === 'stopped') {
+      group.finalItems = [];
+      group.processItems = [...group.items];
+      group.sourceMessageIds = collectSourceMessageIds(group.items);
+      continue;
+    }
 
     const finalTextIds = new Set<string>();
     if (group.state === 'completed' && !group.isRunning && !hasLaterSegment) {
@@ -217,5 +234,31 @@ export function groupMessageTurns<T extends TurnTimelineItem>(
     group.sourceMessageIds = collectSourceMessageIds(group.items);
   }
 
-  return groups;
+  const emptyStoppedTurns = new Map<MessageTurn<T>, string>();
+  for (const [turnId, row] of lastUserRowByTurnId) {
+    if (!turnsWithAssistantGroups.has(turnId) && options.getTurnState?.(turnId) === 'stopped') {
+      emptyStoppedTurns.set(row, turnId);
+    }
+  }
+  if (emptyStoppedTurns.size === 0) return groups;
+
+  // Cancellation can complete before an assistant emits its first message.
+  return groups.flatMap((group): MessageTurn<T>[] => {
+    const turnId = emptyStoppedTurns.get(group);
+    if (!turnId) return [group];
+    return [
+      group,
+      {
+        id: `turn:${turnId}:stopped`,
+        turnId,
+        kind: 'turn',
+        items: [],
+        processItems: [],
+        finalItems: [],
+        sourceMessageIds: [],
+        state: 'stopped',
+        isRunning: false,
+      },
+    ];
+  });
 }

@@ -5,7 +5,10 @@
  */
 
 import type { TConversationRuntimeStateKind, TConversationRuntimeSummary } from '@/common/config/storage';
-import { recordConversationTurnAccepted } from '@/renderer/services/runtime/conversationTurnIndex';
+import {
+  recordConversationTurnAccepted,
+  recordConversationTurnCancelled,
+} from '@/renderer/services/runtime/conversationTurnIndex';
 
 export type ConversationRuntimeView = {
   conversation_id: string;
@@ -69,6 +72,7 @@ type ConversationRuntimeViewListener = () => void;
 type ConversationRuntimeMetadata = {
   pendingLocalSendSeq: number | null;
   pendingStopTurnId: string | null;
+  requestedStopTurnIds: Set<string>;
   lastCompletedTurnId: string | null;
 };
 
@@ -80,6 +84,7 @@ const runtimeMetadata = new Map<string, ConversationRuntimeMetadata>();
 const createRuntimeMetadata = (): ConversationRuntimeMetadata => ({
   pendingLocalSendSeq: null,
   pendingStopTurnId: null,
+  requestedStopTurnIds: new Set(),
   lastCompletedTurnId: null,
 });
 
@@ -616,6 +621,8 @@ export const localSendFailed = (
 
 export const localStopRequested = (conversation_id: string, turn_id: string): ConversationRuntimeViewLogEntry[] => {
   const metadata = getRuntimeMetadata(conversation_id);
+  const current = runtimeViews.get(conversation_id);
+  if (current?.activeTurnId === turn_id && current.isProcessing) metadata.requestedStopTurnIds.add(turn_id);
   metadata.pendingStopTurnId = turn_id;
   return setConversationRuntimeSnapshot(
     conversation_id,
@@ -629,8 +636,23 @@ export const localStopAcknowledged = (
   runtime: TConversationRuntimeSummary
 ): ConversationRuntimeViewLogEntry[] => {
   const metadata = getRuntimeMetadata(conversation_id);
+  if (metadata.requestedStopTurnIds.delete(turn_id)) {
+    recordConversationTurnCancelled(conversation_id, turn_id);
+  }
   if (metadata.pendingStopTurnId === turn_id) {
     metadata.pendingStopTurnId = null;
+  }
+  const current = runtimeViews.get(conversation_id);
+  if (
+    current &&
+    ((current.activeTurnId && current.activeTurnId !== turn_id) || metadata.pendingLocalSendSeq !== null)
+  ) {
+    return [
+      createLog('warn', 'local_stop_acknowledged', current, {
+        turn_id,
+        ignored_for_newer_turn: true,
+      }),
+    ];
   }
   const staleAfterCompleted = isStaleCompletedRuntimeSummary(runtime, metadata);
   return setConversationRuntimeSnapshot(
@@ -679,11 +701,17 @@ export const localRestartFailed = (
     localRestartFailedConversationRuntimeView(runtimeViews.get(conversation_id), conversation_id, runtime, reason)
   );
 
-export const resetLocalGate = (conversation_id: string, reason: string): ConversationRuntimeViewLogEntry[] =>
-  setConversationRuntimeSnapshot(
+export const resetLocalGate = (conversation_id: string, reason: string): ConversationRuntimeViewLogEntry[] => {
+  if (reason === 'stop_failed') {
+    const metadata = getRuntimeMetadata(conversation_id);
+    metadata.requestedStopTurnIds.clear();
+    metadata.pendingStopTurnId = null;
+  }
+  return setConversationRuntimeSnapshot(
     conversation_id,
     resetLocalGateConversationRuntimeView(runtimeViews.get(conversation_id), conversation_id, reason)
   );
+};
 
 export const resetConversationRuntimeViewStoreForTest = () => {
   runtimeViews.clear();

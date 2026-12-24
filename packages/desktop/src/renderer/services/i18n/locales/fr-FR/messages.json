@@ -2,11 +2,20 @@
   "turnProcess": {
     "title": "Déroulement de l’exécution",
     "running": "En cours…",
+    "cancelled": "Annulé",
+    "userCancelled": "Annulé par l’utilisateur",
     "loadFailed": "Impossible de charger les étapes précédentes",
     "hourUnit": "h",
     "minuteUnit": "min",
     "secondUnit": "s",
-    "estimatedDuration": "Estimation à partir des horodatages des messages"
+    "estimatedDuration": "Estimation à partir des horodatages des messages",
+    "activity": {
+      "tool": "Appel de l’outil : {{tool}}",
+      "thinking": "Réflexion en cours",
+      "responding": "Génération de la réponse",
+      "waiting": "En attente de la réponse du modèle",
+      "confirmation": "En attente de confirmation"
+    }
   },
   "fileChanges": "Modifications de fichiers",
   "fileChangesCount": "{{count}} modification(s) de fichiers",

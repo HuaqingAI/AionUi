@@ -2,11 +2,20 @@
   "turnProcess": {
     "title": "Execution process",
     "running": "Working…",
+    "cancelled": "Cancelled",
+    "userCancelled": "Cancelled by user",
     "loadFailed": "Could not load earlier steps",
     "hourUnit": "h",
     "minuteUnit": "min",
     "secondUnit": "s",
-    "estimatedDuration": "Estimated from message timestamps"
+    "estimatedDuration": "Estimated from message timestamps",
+    "activity": {
+      "tool": "Calling tool: {{tool}}",
+      "thinking": "Thinking",
+      "responding": "Generating response",
+      "waiting": "Waiting for model response",
+      "confirmation": "Waiting for confirmation"
+    }
   },
   "fileChanges": "File Changes",
   "fileChangesCount": "{{count}} File Changes",

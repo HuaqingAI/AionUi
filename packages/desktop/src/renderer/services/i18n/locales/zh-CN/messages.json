@@ -2,11 +2,20 @@
   "turnProcess": {
     "title": "执行过程",
     "running": "执行中…",
+    "cancelled": "已取消",
+    "userCancelled": "用户已取消",
     "loadFailed": "无法加载更早的执行过程",
     "hourUnit": "小时",
     "minuteUnit": "分钟",
     "secondUnit": "秒",
-    "estimatedDuration": "根据消息时间估算"
+    "estimatedDuration": "根据消息时间估算",
+    "activity": {
+      "tool": "正在调用工具：{{tool}}",
+      "thinking": "思考中",
+      "responding": "生成回复中",
+      "waiting": "等待模型响应",
+      "confirmation": "等待确认"
+    }
   },
   "fileChanges": "文件变更",
   "fileChangesCount": "{{count}} 个文件变更",

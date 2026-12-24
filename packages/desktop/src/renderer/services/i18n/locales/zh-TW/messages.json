@@ -2,11 +2,20 @@
   "turnProcess": {
     "title": "執行過程",
     "running": "執行中…",
+    "cancelled": "已取消",
+    "userCancelled": "使用者已取消",
     "loadFailed": "無法載入更早的執行過程",
     "hourUnit": "小時",
     "minuteUnit": "分鐘",
     "secondUnit": "秒",
-    "estimatedDuration": "根據訊息時間估算"
+    "estimatedDuration": "根據訊息時間估算",
+    "activity": {
+      "tool": "正在呼叫工具：{{tool}}",
+      "thinking": "思考中",
+      "responding": "產生回覆中",
+      "waiting": "等待模型回應",
+      "confirmation": "等待確認"
+    }
   },
   "fileChanges": "檔案變更",
   "fileChangesCount": "{{count}} 個檔案變更",

@@ -2,11 +2,20 @@
   "turnProcess": {
     "title": "実行過程",
     "running": "実行中…",
+    "cancelled": "キャンセル済み",
+    "userCancelled": "ユーザーがキャンセルしました",
     "loadFailed": "以前の手順を読み込めませんでした",
     "hourUnit": "時間",
     "minuteUnit": "分",
     "secondUnit": "秒",
-    "estimatedDuration": "メッセージの時刻から推定"
+    "estimatedDuration": "メッセージの時刻から推定",
+    "activity": {
+      "tool": "ツールを実行中：{{tool}}",
+      "thinking": "思考中",
+      "responding": "応答を生成中",
+      "waiting": "モデルの応答を待機中",
+      "confirmation": "確認待ち"
+    }
   },
   "fileChanges": "ファイル変更",
   "fileChangesCount": "{{count}} 件のファイル変更",

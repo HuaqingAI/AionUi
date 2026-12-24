@@ -2,11 +2,20 @@
   "turnProcess": {
     "title": "روند اجرا",
     "running": "در حال اجرا…",
+    "cancelled": "لغو شد",
+    "userCancelled": "توسط کاربر لغو شد",
     "loadFailed": "بارگیری مراحل قبلی ممکن نشد",
     "hourUnit": "ساعت",
     "minuteUnit": "دقیقه",
     "secondUnit": "ثانیه",
-    "estimatedDuration": "برآورد بر اساس زمان پیام‌ها"
+    "estimatedDuration": "برآورد بر اساس زمان پیام‌ها",
+    "activity": {
+      "tool": "در حال فراخوانی ابزار: {{tool}}",
+      "thinking": "در حال فکر کردن",
+      "responding": "در حال تولید پاسخ",
+      "waiting": "در انتظار پاسخ مدل",
+      "confirmation": "در انتظار تأیید"
+    }
   },
   "fileChanges": "تغییرات فایل",
   "fileChangesCount": "{{count}} تغییر فایل",

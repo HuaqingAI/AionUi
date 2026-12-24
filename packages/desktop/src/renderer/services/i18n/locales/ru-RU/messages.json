@@ -2,11 +2,20 @@
   "turnProcess": {
     "title": "Ход выполнения",
     "running": "Выполняется…",
+    "cancelled": "Отменено",
+    "userCancelled": "Отменено пользователем",
     "loadFailed": "Не удалось загрузить предыдущие шаги",
     "hourUnit": "ч",
     "minuteUnit": "мин",
     "secondUnit": "с",
-    "estimatedDuration": "Оценка по времени сообщений"
+    "estimatedDuration": "Оценка по времени сообщений",
+    "activity": {
+      "tool": "Вызов инструмента: {{tool}}",
+      "thinking": "Размышление",
+      "responding": "Создание ответа",
+      "waiting": "Ожидание ответа модели",
+      "confirmation": "Ожидание подтверждения"
+    }
   },
   "fileChanges": "Изменения файлов",
   "fileChangesCount": "{{count}} изменений файлов",

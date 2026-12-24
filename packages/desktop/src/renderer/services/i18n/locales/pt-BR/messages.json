@@ -2,11 +2,20 @@
   "turnProcess": {
     "title": "Processo de execução",
     "running": "Em andamento…",
+    "cancelled": "Cancelado",
+    "userCancelled": "Cancelado pelo usuário",
     "loadFailed": "Não foi possível carregar as etapas anteriores",
     "hourUnit": "h",
     "minuteUnit": "min",
     "secondUnit": "s",
-    "estimatedDuration": "Estimado pelos horários das mensagens"
+    "estimatedDuration": "Estimado pelos horários das mensagens",
+    "activity": {
+      "tool": "Chamando ferramenta: {{tool}}",
+      "thinking": "Pensando",
+      "responding": "Gerando resposta",
+      "waiting": "Aguardando resposta do modelo",
+      "confirmation": "Aguardando confirmação"
+    }
   },
   "fileChanges": "Alterações de Arquivo",
   "fileChangesCount": "{{count}} Alterações de Arquivo",

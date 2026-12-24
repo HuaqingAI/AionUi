@@ -147,7 +147,6 @@ vi.mock('@/renderer/components/chat/MobileActionSheet', () => ({
   },
   useAttachEntry: () => ({ entries: [], hiddenFileInput: null }),
 }));
-vi.mock('@/renderer/components/chat/ThoughtDisplay', () => ({ default: () => null }));
 vi.mock('@/renderer/components/media/FileAttachButton', () => ({ default: () => null }));
 vi.mock('@/renderer/components/media/FilePreview', () => ({ default: () => null }));
 vi.mock('@/renderer/components/media/HorizontalFileList', () => ({
@@ -272,6 +271,7 @@ vi.mock('@/renderer/utils/file/messageFiles', () => ({
   splitChatFileRefs: () => ({ uploadFiles: [], atPath: [] }),
 }));
 vi.mock('@arco-design/web-react', () => ({
+  Spin: () => <span data-testid='send-box-status-spinner' />,
   Message: {
     warning: vi.fn(),
     error: vi.fn(),
@@ -305,7 +305,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/renderer/pages/conversation/platforms/aionrs/useAionrsMessage', () => ({
   useAionrsMessage: () => ({
     thought: { subject: '', description: '' },
-    running: false,
+    running: runtimeViewIsProcessingRef.current,
     setActiveMsgId: vi.fn(),
     setWaitingResponse: vi.fn(),
     resetState: vi.fn(),
@@ -474,6 +474,26 @@ describe('AionrsSendBox', () => {
       expect.objectContaining({ kind: 'busy_conflict', busyKind: 'active_turn' })
     );
     expect(Message.error).not.toHaveBeenCalled();
+  });
+
+  it('keeps the send-box status and recovery controls only for team conversations', async () => {
+    runtimeViewIsProcessingRef.current = true;
+    const view = render(<AionrsSendBox conversation_id='conv-1' modelSelection={modelSelection} />);
+    expect(screen.queryByTestId('send-box-status-spinner')).not.toBeInTheDocument();
+
+    const onRetryStart = vi.fn().mockResolvedValue(undefined);
+    const teamRuntime: TeamSendBoxRuntime = {
+      runtimeGate: { hydrated: true, canSendMessage: true, isProcessing: false },
+      loading: false,
+      queuedCount: 0,
+      startedAtMs: null,
+      statusText: 'Team runtime failed',
+      onRetryStart,
+    };
+    view.rerender(<AionrsSendBox conversation_id='conv-1' modelSelection={modelSelection} teamRuntime={teamRuntime} />);
+    expect(screen.getByText('Team runtime failed')).toBeInTheDocument();
+    await act(async () => screen.getByRole('button', { name: 'Retry start' }).click());
+    expect(onRetryStart).toHaveBeenCalledOnce();
   });
 
   it('passes teamRuntime.isActive and onFocus down to SendBox as active/onFocused', () => {

@@ -2,11 +2,20 @@
   "turnProcess": {
     "title": "Хід виконання",
     "running": "Виконується…",
+    "cancelled": "Скасовано",
+    "userCancelled": "Скасовано користувачем",
     "loadFailed": "Не вдалося завантажити попередні кроки",
     "hourUnit": "год",
     "minuteUnit": "хв",
     "secondUnit": "с",
-    "estimatedDuration": "Оцінка за часом повідомлень"
+    "estimatedDuration": "Оцінка за часом повідомлень",
+    "activity": {
+      "tool": "Виклик інструмента: {{tool}}",
+      "thinking": "Міркування",
+      "responding": "Створення відповіді",
+      "waiting": "Очікування відповіді моделі",
+      "confirmation": "Очікування підтвердження"
+    }
   },
   "fileChanges": "Зміни у файлах",
   "fileChangesCount": "Зміни у файлах: {{count}}",

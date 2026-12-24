@@ -9,6 +9,7 @@ import type { IMessageAcpToolCall, IMessageToolCall, IMessageToolGroup, TMessage
 import { useConversationContextSafe } from '@/renderer/hooks/context/ConversationContext';
 import { useConversationRuntimeView } from '@/renderer/pages/conversation/runtime/useConversationRuntimeView';
 import { getChatSurfaceWidthClass } from '@/renderer/pages/conversation/utils/chatSurfaceWidth';
+import { getConversationTurnStart } from '@/renderer/pages/conversation/utils/conversationTurnClock';
 import { iconColors } from '@/renderer/styles/colors';
 import { CHAT_MESSAGE_JUMP_EVENT, type ChatMessageJumpDetail } from '@/renderer/utils/chat/chatMinimapEvents';
 import {
@@ -54,6 +55,7 @@ import { useAutoScroll } from '../useAutoScroll';
 import SelectionReplyButton from '../components/SelectionReplyButton';
 import TurnProcess from './TurnProcess';
 import { groupMessageTurns, type MessageTurn } from './turns';
+import { getTurnActivity } from './turnActivity';
 import { useTurnHistory } from './useTurnHistory';
 
 type IMessageVO =
@@ -355,7 +357,11 @@ const MessageList: React.FC<{
   // While the agent is still streaming, the in-progress turn's last text keeps
   // moving down, so we defer its copy/timestamp row until the turn finishes to
   // avoid the row flashing in and the layout reflowing mid-stream.
-  const { isProcessing, activeTurnId } = useConversationRuntimeView(conversationContext?.conversation_id ?? '');
+  const {
+    isProcessing,
+    activeTurnId,
+    view: runtimeView,
+  } = useConversationRuntimeView(conversationContext?.conversation_id ?? '');
   const turnIndex = useConversationTurnIndex(conversationContext?.conversation_id ?? '');
   const { t } = useTranslation();
   const location = useLocation();
@@ -514,6 +520,27 @@ const MessageList: React.FC<{
     });
   }, [activeTurnId, isProcessing, list, pagination.hasMoreAfter, processedList, turnIndex]);
 
+  // Follow-up user messages split display rows, but share one execution disclosure.
+  const processTurns = useMemo(() => {
+    const byIdentity = new Map<string, MessageTurn<IProcessedItem>>();
+    const bySegment = new Map<string, MessageTurn<IProcessedItem>>();
+    for (const turn of turns) {
+      if (turn.kind !== 'turn') continue;
+      const identity = turn.turnId ?? turn.id;
+      let processTurn = byIdentity.get(identity);
+      if (!processTurn) {
+        processTurn = { ...turn, items: [], processItems: [], finalItems: [], sourceMessageIds: [] };
+        byIdentity.set(identity, processTurn);
+      }
+      processTurn.items.push(...turn.items);
+      processTurn.processItems.push(...turn.processItems);
+      processTurn.finalItems.push(...turn.finalItems);
+      processTurn.sourceMessageIds.push(...turn.sourceMessageIds);
+      bySegment.set(turn.id, processTurn);
+    }
+    return bySegment;
+  }, [turns]);
+
   // The answer's copy action copies only the visible answer, including all of
   // its trailing text blocks, rather than the progress text inside the process.
   const { aiCopyRowTextIds, aiTurnTextsById } = useMemo(() => {
@@ -613,7 +640,10 @@ const MessageList: React.FC<{
 
   const getTurnHistoryDirections = useCallback(
     (turn: MessageTurn<IProcessedItem>) => {
-      const position = turns.indexOf(turn);
+      const position = turns.findIndex((entry) => entry.id === turn.id);
+      const lastPosition = turn.turnId
+        ? turns.findLastIndex((entry) => entry.kind === 'turn' && entry.turnId === turn.turnId)
+        : position;
       const isBoundary = (message: TMessage) =>
         !message.hidden &&
         message.position === 'right' &&
@@ -623,8 +653,9 @@ const MessageList: React.FC<{
           (item) =>
             item.type !== 'tool_summary' && item.type !== 'file_summary' && item.type !== 'artifact' && isBoundary(item)
         );
-      const before = pagination.hasMoreBefore && !turns.slice(0, position).some(hasBoundary);
-      const after = pagination.hasMoreAfter && !turns.slice(position + 1).some(hasBoundary);
+      const hasHistoryAnchor = turn.sourceMessageIds.length > 0;
+      const before = hasHistoryAnchor && pagination.hasMoreBefore && !turns.slice(0, position).some(hasBoundary);
+      const after = hasHistoryAnchor && pagination.hasMoreAfter && !turns.slice(lastPosition + 1).some(hasBoundary);
       return { before, after, isBoundary };
     },
     [pagination.hasMoreAfter, pagination.hasMoreBefore, turnIndex, turns]
@@ -632,6 +663,7 @@ const MessageList: React.FC<{
 
   const loadTurnHistory = useCallback(
     (turn: MessageTurn<IProcessedItem>) => {
+      if (turn.sourceMessageIds.length === 0) return;
       if (previousPageRequestRef.current || pagination.isLoadingBefore) {
         setPendingTurnHistoryMessageId(turn.sourceMessageIds[0]);
         return;
@@ -727,13 +759,9 @@ const MessageList: React.FC<{
     for (const turn of turns) {
       if (turn.isRunning) for (const id of getTurnIdentityKeys(turn)) previous.add(id);
     }
-    // Final text can be flushed after the completion frame. Keep its pending
-    // collapse until the answer arrives, rather than losing the transition.
+    // Archive on completion even if the provider flushes its last text later.
     const completed = turns.filter(
-      (turn) =>
-        !turn.isRunning &&
-        (turn.finalItems.length > 0 || turn.hasLaterSegment) &&
-        getTurnIdentityKeys(turn).some((id) => previous.has(id))
+      (turn) => !turn.isRunning && getTurnIdentityKeys(turn).some((id) => previous.has(id))
     );
     for (const turn of completed) for (const id of getTurnIdentityKeys(turn)) previous.delete(id);
     if (completed.length) {
@@ -743,13 +771,11 @@ const MessageList: React.FC<{
     }
     setProcessExpansion((current) => {
       let next = current;
-      for (const turn of turns) {
-        if (!turn.isRunning && !completed.includes(turn)) continue;
+      for (const turn of completed) {
         for (const id of getTurnIdentityKeys(turn)) {
-          const expanded = turn.isRunning ? (current.get(id) ?? true) : false;
-          if (next.get(id) === expanded) continue;
+          if (next.get(id) === false) continue;
           if (next === current) next = new Map(current);
-          next.set(id, expanded);
+          next.set(id, false);
         }
       }
       return next;
@@ -1079,7 +1105,7 @@ const MessageList: React.FC<{
     return <MessageListSkeleton rowWidthClass={rowWidthClass} />;
   }
 
-  if (processedList.length === 0 && emptySlot && !topSlot) {
+  if (processedList.length === 0 && emptySlot && !topSlot && !isProcessing) {
     return <div className='relative flex-1 h-full flex items-center justify-center'>{emptySlot}</div>;
   }
 
@@ -1111,53 +1137,125 @@ const MessageList: React.FC<{
               <div className='h-10px' />
               {topSlot ? <div className={`${rowWidthClass} mx-auto pb-12px`}>{topSlot}</div> : null}
               {turns.map((turn) => {
-                const directions = getTurnHistoryDirections(turn);
-                const hasPartialHistory = turn.kind === 'turn' && (directions.before || directions.after);
-                const overrideId = getTurnIdentityKeys(turn).find((id) => processExpansion.has(id));
+                const processTurn = processTurns.get(turn.id) ?? turn;
+                const ownsProcess = turn.kind === 'turn' && processTurn.id === turn.id;
+                const directions = getTurnHistoryDirections(processTurn);
+                const hasPartialHistory = ownsProcess && (directions.before || directions.after);
+                const overrideId = getTurnIdentityKeys(processTurn).find((id) => processExpansion.has(id));
                 const expanded = overrideId
                   ? processExpansion.get(overrideId) === true
-                  : turn.isRunning ||
-                    turn.state === 'incomplete' ||
-                    (turn.finalItems.length === 0 && !turn.hasLaterSegment);
-                const record = turn.turnId ? turnIndex.records.get(turn.turnId) : undefined;
+                  : !processTurn.isRunning &&
+                    processTurn.state !== 'stopped' &&
+                    (processTurn.state === 'incomplete' || processTurn.finalItems.length === 0);
+                const record = processTurn.turnId ? turnIndex.records.get(processTurn.turnId) : undefined;
                 const durationMs =
                   record?.startedAt !== undefined && record.completedAt !== undefined
                     ? Math.max(0, record.completedAt - record.startedAt)
-                    : estimatedTurnDurations.get(turn.turnId ?? turn.id);
+                    : estimatedTurnDurations.get(processTurn.turnId ?? processTurn.id);
+                const startedAtMs =
+                  record?.startedAt ??
+                  getConversationTurnStart(conversationContext?.conversation_id ?? '') ??
+                  undefined;
                 const estimatedDuration = record?.startedAt === undefined || record.completedAt === undefined;
                 const isHistoryTarget =
-                  !!turnHistory.status.messageId && turn.sourceMessageIds.includes(turnHistory.status.messageId);
+                  !!turnHistory.status.messageId && processTurn.sourceMessageIds.includes(turnHistory.status.messageId);
+                // Live prose appears once, outside the process. On completion its
+                // intermediate blocks join the archived execution transcript.
+                const processItems = processTurn.isRunning
+                  ? processTurn.processItems.filter((item) => item.type !== 'text')
+                  : processTurn.processItems;
+                const visibleIds = new Set(turn.finalItems.map((item) => item.id));
+                if (turn.isRunning) {
+                  for (const item of turn.processItems) if (item.type === 'text') visibleIds.add(item.id);
+                }
+                const visibleItems = turn.items.filter((item) => visibleIds.has(item.id));
+                const showActivity = turn.isRunning && !turn.hasLaterSegment;
+                const sourceIds = new Set(processTurn.sourceMessageIds);
+                const activity = showActivity
+                  ? getTurnActivity(
+                      list.filter((message) => {
+                        if (message.hidden) return false;
+                        const messageTurnId = resolveConversationMessageTurnId(message, turnIndex);
+                        return processTurn.turnId && messageTurnId
+                          ? messageTurnId === processTurn.turnId
+                          : sourceIds.has(message.id);
+                      }),
+                      (runtimeView?.pendingConfirmations ?? 0) > 0
+                    )
+                  : undefined;
                 return (
                   <div key={turn.id} id={`turn-${turn.id}`} data-turn-container>
-                    {(turn.processItems.length > 0 || hasPartialHistory) && (
+                    {ownsProcess &&
+                      (processTurn.isRunning ||
+                        processTurn.state === 'stopped' ||
+                        processItems.length > 0 ||
+                        hasPartialHistory) && (
+                        <TurnProcess
+                          id={processTurn.id}
+                          className={rowWidthClass}
+                          expanded={expanded}
+                          isRunning={processTurn.isRunning}
+                          outcome={processTurn.state === 'stopped' ? 'stopped' : undefined}
+                          collapsible={processItems.length > 0 || hasPartialHistory}
+                          startedAtMs={startedAtMs}
+                          durationMs={durationMs}
+                          estimatedDuration={!processTurn.isRunning && estimatedDuration}
+                          loading={isHistoryTarget && turnHistory.status.loading}
+                          loadError={isHistoryTarget && turnHistory.status.error}
+                          onRetry={() => loadTurnHistory(processTurn)}
+                          onExpandedChange={(next) => {
+                            preserveScrollAnchor?.(document.getElementById(`turn-${processTurn.id}`));
+                            setTurnExpanded(processTurn, next);
+                            if (next) loadTurnHistory(processTurn);
+                            else if (processTurn.sourceMessageIds.includes(pendingTurnHistoryMessageId ?? ''))
+                              setPendingTurnHistoryMessageId(undefined);
+                          }}
+                        >
+                          {processItems.map((item, index) => renderItem(index, item, true))}
+                        </TurnProcess>
+                      )}
+                    {visibleItems.map((item, index) => renderItem(index, item))}
+                    {showActivity && (
                       <TurnProcess
-                        id={turn.id}
+                        id={`${processTurn.id}:activity`}
                         className={rowWidthClass}
-                        expanded={expanded}
-                        isRunning={turn.isRunning}
-                        durationMs={durationMs}
-                        estimatedDuration={estimatedDuration}
-                        loading={isHistoryTarget && turnHistory.status.loading}
-                        loadError={isHistoryTarget && turnHistory.status.error}
-                        onRetry={() => loadTurnHistory(turn)}
-                        onExpandedChange={(next) => {
-                          preserveScrollAnchor?.(document.getElementById(`turn-${turn.id}`));
-                          setTurnExpanded(turn, next);
-                          if (next) loadTurnHistory(turn);
-                          else if (
-                            pendingTurnHistoryMessageId &&
-                            turn.sourceMessageIds.includes(pendingTurnHistoryMessageId)
-                          )
-                            setPendingTurnHistoryMessageId(undefined);
-                        }}
-                      >
-                        {turn.processItems.map((item, index) => renderItem(index, item, true))}
-                      </TurnProcess>
+                        expanded={false}
+                        onExpandedChange={() => {}}
+                        isRunning
+                        collapsible={false}
+                        showHeader={false}
+                        activity={activity}
+                      />
                     )}
-                    {turn.finalItems.map((item, index) => renderItem(index, item))}
+                    {turn.state === 'stopped' && !turn.hasLaterSegment && (
+                      <div
+                        className={`${rowWidthClass} min-w-0 px-8px mt-10px text-14px text-t-secondary`}
+                        role='status'
+                      >
+                        {t('messages.turnProcess.userCancelled')}
+                      </div>
+                    )}
                   </div>
                 );
               })}
+              {isProcessing &&
+                !turns.some((turn) => turn.isRunning) &&
+                !(activeTurnId && turnIndex.records.get(activeTurnId)?.state === 'stopped') && (
+                  <TurnProcess
+                    id={activeTurnId ?? 'pending'}
+                    className={rowWidthClass}
+                    expanded={false}
+                    onExpandedChange={() => {}}
+                    isRunning
+                    collapsible={false}
+                    startedAtMs={
+                      (activeTurnId ? turnIndex.records.get(activeTurnId)?.startedAt : undefined) ??
+                      getConversationTurnStart(conversationContext?.conversation_id ?? '') ??
+                      undefined
+                    }
+                    activity={getTurnActivity([], (runtimeView?.pendingConfirmations ?? 0) > 0)}
+                  />
+                )}
               <div className='h-20px' />
             </div>
           </div>

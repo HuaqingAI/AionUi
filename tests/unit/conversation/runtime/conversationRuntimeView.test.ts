@@ -533,10 +533,10 @@ describe('conversationRuntimeViewStore', () => {
     );
 
     expect(getConversationRuntimeViewSnapshot(conversation_id)).toMatchObject({
-      state: 'running',
+      state: 'starting',
       isProcessing: true,
       canSendMessage: false,
-      localSubmitting: false,
+      localSubmitting: true,
       localStopping: false,
     });
     expect(logs).toHaveLength(1);

@@ -13,6 +13,8 @@ export type ConversationTurnRecord = {
   state: 'running' | 'completed' | 'stopped' | 'error';
   startedAt?: number;
   completedAt?: number;
+  /** A successful acknowledgement of this user's explicit stop request. */
+  userCancelledAt?: number;
   lastMessageId?: string;
 };
 
@@ -110,6 +112,7 @@ function parseSnapshot(value: unknown): ConversationTurnSnapshot {
         state: record.state as ConversationTurnRecord['state'],
         ...(isTimestamp(record.startedAt) ? { startedAt: record.startedAt } : {}),
         ...(isTimestamp(record.completedAt) ? { completedAt: record.completedAt } : {}),
+        ...(isTimestamp(record.userCancelledAt) ? { userCancelledAt: record.userCancelledAt } : {}),
         ...(isIdentifier(record.lastMessageId) ? { lastMessageId: record.lastMessageId } : {}),
       });
     }
@@ -220,6 +223,21 @@ export function createConversationTurnIndex(storage?: TurnIndexStorage) {
       if (msgId && !messageTurnIds.has(msgId)) messageTurnIds.set(msgId, turnId);
       publish(conversationId, { ...current, records, messageTurnIds });
     },
+    cancelled(conversationId: string, turnId: string, at = Date.now()) {
+      if (!conversationId || !turnId) return;
+      const current = getSnapshot(conversationId);
+      const existing = current.records.get(turnId);
+      if (existing?.userCancelledAt !== undefined) return;
+      const records = new Map(current.records);
+      records.set(turnId, {
+        ...existing,
+        turnId,
+        state: 'stopped',
+        completedAt: existing?.completedAt ?? at,
+        userCancelledAt: at,
+      });
+      publish(conversationId, { ...current, records });
+    },
     stream(message: IResponseMessage, at = Date.now()) {
       if (!message.conversation_id) return;
       const current = getSnapshot(message.conversation_id);
@@ -269,7 +287,7 @@ export function createConversationTurnIndex(storage?: TurnIndexStorage) {
         records.set(turnId, {
           ...existing,
           turnId,
-          state: message.type === 'error' ? 'error' : 'completed',
+          state: existing?.userCancelledAt !== undefined ? 'stopped' : message.type === 'error' ? 'error' : 'completed',
           completedAt: at,
         });
         changed = true;
@@ -285,7 +303,14 @@ export function createConversationTurnIndex(storage?: TurnIndexStorage) {
       records.set(event.turn_id, {
         ...existing,
         turnId: event.turn_id,
-        state: event.state === 'error' ? 'error' : event.state === 'stopped' ? 'stopped' : 'completed',
+        state:
+          existing?.userCancelledAt !== undefined
+            ? 'stopped'
+            : event.state === 'error'
+              ? 'error'
+              : event.state === 'stopped'
+                ? 'stopped'
+                : 'completed',
         completedAt: existing?.completedAt ?? at,
         ...(event.last_message?.type === 'text' && event.last_message.id
           ? { lastMessageId: event.last_message.id }
@@ -329,8 +354,18 @@ export function recordConversationTurnAccepted(conversationId: string, turnId: s
   conversationTurnIndex.accepted(conversationId, turnId, msgId);
 }
 
+/** Archive a user-confirmed cancellation without releasing the backend runtime gate. */
+export function recordConversationTurnCancelled(conversationId: string, turnId: string): void {
+  conversationTurnIndex.cancelled(conversationId, turnId);
+}
+
+/** Read immutable display metadata without changing the backend runtime. */
+export function getConversationTurnSnapshot(conversationId: string): ConversationTurnSnapshot {
+  return conversationTurnIndex.getSnapshot(conversationId);
+}
+
 /** Subscribe to immutable turn metadata for one conversation. */
 export function useConversationTurnIndex(conversationId: string): ConversationTurnSnapshot {
-  const getSnapshot = useCallback(() => conversationTurnIndex.getSnapshot(conversationId), [conversationId]);
+  const getSnapshot = useCallback(() => getConversationTurnSnapshot(conversationId), [conversationId]);
   return useSyncExternalStore(conversationTurnIndex.subscribe, getSnapshot, getSnapshot);
 }

@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IConversationTurnCompletedEvent, IResponseMessage } from '@/common/adapter/ipcBridge';
 import { transformMessage } from '@/common/chat/chatLib';
 import {
   createConversationTurnIndex,
+  getConversationTurnSnapshot,
   resolveConversationMessageTurnId,
 } from '@/renderer/services/runtime/conversationTurnIndex';
 import type { TConversationRuntimeSummary } from '@/common/config/storage';
@@ -14,6 +15,7 @@ import {
   localStopAcknowledged,
   localStopRequested,
   resetConversationRuntimeViewStoreForTest,
+  resetLocalGate,
   turnCompleted,
 } from '@/renderer/pages/conversation/runtime/conversationRuntimeViewStore';
 
@@ -180,6 +182,121 @@ describe('conversationRuntimeViewStore turn id contract', () => {
   });
 });
 
+describe('acknowledged user cancellation metadata', () => {
+  beforeEach(() => {
+    resetConversationRuntimeViewStoreForTest();
+    vi.spyOn(Date, 'now').mockReturnValue(1000);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('records a successful local stop acknowledgement while keeping cancelling runtime gated', () => {
+    const conversationId = 'cancel-ack';
+    localSendStarted(conversationId);
+    localSendAccepted(conversationId, 'turn-1', runningRuntime('turn-1'), 'user-1');
+    localStopRequested(conversationId, 'turn-1');
+    expect(getConversationTurnSnapshot(conversationId).records.get('turn-1')?.state).toBe('running');
+    vi.mocked(Date.now).mockReturnValue(9000);
+
+    localStopAcknowledged(conversationId, 'turn-1', cancellingRuntime('turn-1'));
+
+    expect(getConversationTurnSnapshot(conversationId).records.get('turn-1')).toEqual({
+      turnId: 'turn-1',
+      state: 'stopped',
+      startedAt: 1000,
+      completedAt: 9000,
+      userCancelledAt: 9000,
+    });
+    expect(getConversationRuntimeViewSnapshot(conversationId)).toMatchObject({
+      state: 'cancelling',
+      isProcessing: true,
+      canSendMessage: false,
+      activeTurnId: 'turn-1',
+    });
+  });
+
+  it('does not record cancellation for a failed request or a later unmatched acknowledgement', () => {
+    const conversationId = 'cancel-failed';
+    localSendAccepted(conversationId, 'turn-1', runningRuntime('turn-1'), 'user-1');
+    localStopRequested(conversationId, 'turn-1');
+    resetLocalGate(conversationId, 'stop_failed');
+    localStopAcknowledged(conversationId, 'turn-1', idleRuntime());
+
+    expect(getConversationTurnSnapshot(conversationId).records.get('turn-1')).toEqual({
+      turnId: 'turn-1',
+      state: 'running',
+      startedAt: 1000,
+    });
+  });
+
+  it('records the requested old turn without letting its acknowledgement replace the new active runtime', () => {
+    const conversationId = 'cancel-new-turn';
+    localSendAccepted(conversationId, 'turn-old', runningRuntime('turn-old'), 'user-old');
+    localStopRequested(conversationId, 'turn-old');
+    localSendStarted(conversationId);
+    localSendAccepted(conversationId, 'turn-new', runningRuntime('turn-new'), 'user-new');
+
+    localStopAcknowledged(conversationId, 'turn-old', idleRuntime());
+
+    const snapshot = getConversationTurnSnapshot(conversationId);
+    expect(snapshot.records.get('turn-old')?.state).toBe('stopped');
+    expect(snapshot.records.get('turn-new')?.state).toBe('running');
+    expect(getConversationRuntimeViewSnapshot(conversationId)).toMatchObject({
+      activeTurnId: 'turn-new',
+      isProcessing: true,
+      canSendMessage: false,
+    });
+  });
+
+  it('does not release a pending new send when the old stop acknowledgement arrives', () => {
+    const conversationId = 'cancel-pending-send';
+    localSendAccepted(conversationId, 'turn-old', runningRuntime('turn-old'), 'user-old');
+    localStopRequested(conversationId, 'turn-old');
+    localSendStarted(conversationId);
+
+    localStopAcknowledged(conversationId, 'turn-old', idleRuntime());
+
+    expect(getConversationTurnSnapshot(conversationId).records.get('turn-old')?.state).toBe('stopped');
+    expect(getConversationRuntimeViewSnapshot(conversationId)).toMatchObject({
+      localSubmitting: true,
+      isProcessing: true,
+      canSendMessage: false,
+    });
+  });
+
+  it('retains the real stop request when an ordinary completion arrives before its successful acknowledgement', () => {
+    const conversationId = 'cancel-completed-race';
+    localSendAccepted(conversationId, 'turn-1', runningRuntime('turn-1'), 'user-1');
+    localStopRequested(conversationId, 'turn-1');
+    turnCompleted(conversationId, 'turn-1', idleRuntime());
+    localStopAcknowledged(conversationId, 'turn-1', runningRuntime('turn-1'));
+
+    expect(getConversationTurnSnapshot(conversationId).records.get('turn-1')?.state).toBe('stopped');
+    expect(getConversationRuntimeViewSnapshot(conversationId)).toMatchObject({
+      state: 'idle',
+      activeTurnId: null,
+      isProcessing: false,
+      canSendMessage: true,
+    });
+  });
+
+  it('does not cancel an unrelated turn without a matching active stop request', () => {
+    const conversationId = 'cancel-unrelated';
+    localSendAccepted(conversationId, 'turn-new', runningRuntime('turn-new'), 'user-new');
+    localStopRequested(conversationId, 'turn-old');
+    localStopAcknowledged(conversationId, 'turn-old', idleRuntime());
+
+    expect(getConversationTurnSnapshot(conversationId).records.get('turn-old')).toBeUndefined();
+    expect(getConversationRuntimeViewSnapshot(conversationId)).toMatchObject({
+      activeTurnId: 'turn-new',
+      isProcessing: true,
+      canSendMessage: false,
+    });
+  });
+});
+
 function frame(type: string, turnId: string, data: unknown = {}, msgId = turnId): IResponseMessage {
   return { type, turn_id: turnId, msg_id: msgId, conversation_id: 'conversation-1', data };
 }
@@ -264,6 +381,74 @@ describe('conversation turn metadata', () => {
       completedAt: 20,
       lastMessageId: 'persisted-final',
     });
+  });
+
+  it('keeps acknowledged user cancellation when ordinary finish and completion events arrive later', () => {
+    const index = createConversationTurnIndex();
+    index.accepted('conversation-1', 'turn-1', 'user-1', 10);
+    index.cancelled('conversation-1', 'turn-1', 20);
+    index.stream(frame('finish', 'turn-1'), 30);
+    index.completed(completed('turn-1'), 40);
+    index.completed(completed('turn-1', 'error'), 50);
+
+    expect(index.getSnapshot('conversation-1').records.get('turn-1')).toEqual({
+      turnId: 'turn-1',
+      state: 'stopped',
+      startedAt: 10,
+      completedAt: 20,
+      userCancelledAt: 20,
+      lastMessageId: 'persisted-final',
+    });
+  });
+
+  it('preserves an earlier completion time when cancellation acknowledgement arrives after finish', () => {
+    const index = createConversationTurnIndex();
+    index.accepted('conversation-1', 'turn-1', 'user-1', 10);
+    index.stream(frame('finish', 'turn-1'), 20);
+    index.cancelled('conversation-1', 'turn-1', 30);
+
+    expect(index.getSnapshot('conversation-1').records.get('turn-1')).toEqual({
+      turnId: 'turn-1',
+      state: 'stopped',
+      startedAt: 10,
+      completedAt: 20,
+      userCancelledAt: 30,
+    });
+  });
+
+  it('restores acknowledged cancellation metadata in the same scope and keeps it through later completion', () => {
+    const storage = memoryStorage();
+    const index = createConversationTurnIndex(storage);
+    index.setScope('backend/account-cancel');
+    index.accepted('conversation-1', 'turn-1', 'user-1', 10);
+    index.cancelled('conversation-1', 'turn-1', 20);
+    const restored = createConversationTurnIndex(storage);
+    restored.setScope('backend/account-cancel');
+    restored.completed(completed('turn-1'), 30);
+
+    expect(restored.getSnapshot('conversation-1').records.get('turn-1')).toMatchObject({
+      state: 'stopped',
+      startedAt: 10,
+      completedAt: 20,
+      userCancelledAt: 20,
+    });
+  });
+
+  it('rejects a malformed cancellation timestamp from stored display metadata', () => {
+    const storage = memoryStorage();
+    storage.setItem(
+      'aionui.conversation-turns.v1:scope',
+      JSON.stringify({
+        version: 1,
+        conversations: [
+          ['conversation-1', { records: [{ turnId: 'turn-1', state: 'completed', userCancelledAt: '20' }] }],
+        ],
+      })
+    );
+    const index = createConversationTurnIndex(storage);
+    index.setScope('scope');
+
+    expect(index.getSnapshot('conversation-1').records.get('turn-1')).toEqual({ turnId: 'turn-1', state: 'completed' });
   });
 
   it('does not invent a start time when only a completion was observed', () => {

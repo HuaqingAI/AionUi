@@ -2,11 +2,20 @@
   "turnProcess": {
     "title": "Ausführungsverlauf",
     "running": "In Arbeit…",
+    "cancelled": "Abgebrochen",
+    "userCancelled": "Vom Benutzer abgebrochen",
     "loadFailed": "Frühere Schritte konnten nicht geladen werden",
     "hourUnit": "Std.",
     "minuteUnit": "Min.",
     "secondUnit": "Sek.",
-    "estimatedDuration": "Anhand der Nachrichtenzeitpunkte geschätzt"
+    "estimatedDuration": "Anhand der Nachrichtenzeitpunkte geschätzt",
+    "activity": {
+      "tool": "Werkzeug wird aufgerufen: {{tool}}",
+      "thinking": "Denkt nach",
+      "responding": "Antwort wird erstellt",
+      "waiting": "Warten auf Modellantwort",
+      "confirmation": "Warten auf Bestätigung"
+    }
   },
   "fileChanges": "Dateiänderungen",
   "fileChangesCount": "{{count}} Dateiänderungen",

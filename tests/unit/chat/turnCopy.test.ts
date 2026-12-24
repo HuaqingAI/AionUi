@@ -6,12 +6,123 @@
 
 import { describe, expect, it } from 'vitest';
 import { buildTurnClipboardText, collectAiCopyRows } from '@/renderer/utils/chat/turnCopy';
+import { getTurnActivity } from '@/renderer/pages/conversation/Messages/MessageList/turnActivity';
+import { hydrateSucceededConversationRuntimeView } from '@/renderer/pages/conversation/runtime/conversationRuntimeViewStore';
+import {
+  createConversationTurnIndex,
+  resolveConversationMessageTurnId,
+} from '@/renderer/services/runtime/conversationTurnIndex';
 import { groupMessageTurns, type TurnTimelineItem } from '@/renderer/pages/conversation/Messages/MessageList/turns';
 
 const user = (id: string) => ({ id, type: 'text', position: 'right', content: { content: 'q' } });
 const aiText = (id: string, content: string) => ({ id, type: 'text', position: 'left', content: { content } });
 const tool = (id: string) => ({ id, type: 'tool_call', position: 'left', content: {} });
 const thinking = (id: string) => ({ id, type: 'thinking', position: 'left', content: { content: 'hmm' } });
+
+const activityTool = (id: string, status = 'running', name = id): TurnTimelineItem => ({
+  id,
+  type: 'tool_call',
+  content: { call_id: id, name, status },
+});
+
+describe('getTurnActivity', () => {
+  it('keeps concurrent tools active when model text arrives', () => {
+    expect(
+      getTurnActivity([activityTool('search'), activityTool('read'), aiText('progress', 'Found a result')])
+    ).toEqual({
+      kind: 'tool',
+      tools: ['search', 'read'],
+    });
+  });
+
+  it('removes completed tool updates while retaining other active tools', () => {
+    expect(
+      getTurnActivity([activityTool('search'), activityTool('read'), activityTool('search', 'completed')])
+    ).toEqual({
+      kind: 'tool',
+      tools: ['read'],
+    });
+  });
+
+  it.each(['completed', 'error', 'canceled'])('waits for the model after a tool becomes %s', (status) => {
+    expect(getTurnActivity([aiText('progress', 'Checking'), activityTool('search', status)])).toEqual({
+      kind: 'waiting',
+    });
+  });
+
+  it('shows reply generation for meaningful text following earlier completed tools', () => {
+    expect(getTurnActivity([activityTool('search', 'completed'), aiText('reply', 'The result is ready')])).toEqual({
+      kind: 'responding',
+    });
+  });
+
+  it('waits after a file change summary instead of retaining the earlier text hint', () => {
+    expect(getTurnActivity([aiText('progress', 'Updating the file'), { id: 'files', type: 'file_summary' }])).toEqual({
+      kind: 'waiting',
+    });
+  });
+
+  it('normalizes pending ACP and grouped tool calls inside a summary', () => {
+    expect(
+      getTurnActivity([
+        {
+          id: 'summary',
+          type: 'tool_summary',
+          messages: [
+            {
+              id: 'acp',
+              type: 'acp_tool_call',
+              content: { update: { tool_call_id: 'read', title: 'Read file', status: 'pending', kind: 'read' } },
+            },
+            { id: 'group', type: 'tool_group', content: [{ call_id: 'search', name: 'Search', status: 'Executing' }] },
+          ],
+        },
+      ])
+    ).toEqual({ kind: 'tool', tools: ['Read file', 'Search'] });
+  });
+
+  it('shows thinking only while the latest thinking step is active', () => {
+    expect(getTurnActivity([{ id: 'active', type: 'thinking', content: { status: 'thinking' } }])).toEqual({
+      kind: 'thinking',
+    });
+    expect(
+      getTurnActivity([{ id: 'done', type: 'thinking', content: { status: 'done', content: 'Finished' } }])
+    ).toEqual({ kind: 'waiting' });
+  });
+
+  it('clears an earlier active thinking hint when its completion arrives', () => {
+    expect(
+      getTurnActivity([
+        { id: 'active', type: 'thinking', content: { status: 'thinking' } },
+        { id: 'done', type: 'thinking', content: { status: 'done' } },
+      ])
+    ).toEqual({ kind: 'waiting' });
+  });
+
+  it('does not mistake blank or hidden text for reply generation', () => {
+    expect(getTurnActivity([aiText('blank', ' '), aiText('hidden', '<think>Internal only</think>')])).toEqual({
+      kind: 'waiting',
+    });
+  });
+
+  it('uses explicit pending confirmation state and ignores historical permission cards', () => {
+    expect(getTurnActivity([activityTool('search')], true)).toEqual({ kind: 'confirmation' });
+    expect(getTurnActivity([{ id: 'old', type: 'permission' }, aiText('reply', 'Continuing')])).toEqual({
+      kind: 'responding',
+    });
+  });
+
+  it('ignores malformed tool payloads and waits when no activity is available', () => {
+    expect(
+      getTurnActivity([
+        { id: 'bad-call', type: 'tool_call', content: null },
+        { id: 'bad-acp', type: 'acp_tool_call', content: {} },
+        { id: 'bad-group', type: 'tool_group', content: [null, 'invalid'] },
+      ])
+    ).toEqual({ kind: 'waiting' });
+    expect(getTurnActivity([])).toEqual({ kind: 'waiting' });
+  });
+});
 
 describe('collectAiCopyRows', () => {
   it('puts the row on a simple single-text turn and carries its text', () => {
@@ -228,6 +339,186 @@ describe('groupMessageTurns', () => {
 
     expect(stopped[1]).toMatchObject({ state: 'stopped', finalItems: [] });
     expect(partial[1]).toMatchObject({ state: 'incomplete', finalItems: [] });
+  });
+
+  it.each([
+    { taggedFrames: true, withFollowup: false },
+    { taggedFrames: false, withFollowup: false },
+    { taggedFrames: false, withFollowup: true },
+  ])(
+    'honors stopped metadata while the backend is still cancelling (tagged=$taggedFrames, follow-up=$withFollowup)',
+    ({ taggedFrames, withFollowup }) => {
+      const conversationId = 'cancelled-conversation';
+      const turnId = 'cancelled-turn';
+      const runtime = {
+        state: 'cancelling' as const,
+        can_send_message: true,
+        has_task: true,
+        task_status: 'running' as const,
+        is_processing: false,
+        pending_confirmations: 0,
+        turn_id: turnId,
+        supports_midturn_delivery: false,
+      };
+      const { view } = hydrateSucceededConversationRuntimeView(undefined, conversationId, runtime);
+      const index = createConversationTurnIndex();
+      index.accepted(conversationId, turnId, 'accepted-message', 1);
+      if (withFollowup) index.accepted(conversationId, turnId, 'followup-message', 2);
+      index.completed({
+        session_id: conversationId,
+        turn_id: turnId,
+        status: 'finished',
+        state: 'stopped',
+        detail: 'Cancelled by user',
+        can_send_message: false,
+        runtime,
+        workspace: '',
+        model: { platform: '', name: '', use_model: '' },
+        last_message: { content: null, created_at: 3 },
+      });
+      const snapshot = index.getSnapshot(conversationId);
+      const assistantTurnId = taggedFrames ? turnId : undefined;
+      const items = [
+        { ...turnUser('question'), msg_id: 'accepted-message' },
+        text('progress', assistantTurnId),
+        turnTool('tool', assistantTurnId),
+        ...(withFollowup
+          ? [{ ...turnUser('followup'), msg_id: 'followup-message' }, text('more-progress', assistantTurnId)]
+          : []),
+      ];
+
+      const turns = groupMessageTurns(items, {
+        isProcessing: view.isProcessing,
+        activeTurnId: view.activeTurnId,
+        resolveTurnId: (item) => resolveConversationMessageTurnId(item, snapshot),
+        getTurnState: (id) => snapshot.records.get(id)?.state,
+      });
+      const assistantTurns = turns.filter((turn) => turn.kind === 'turn');
+
+      expect(view).toMatchObject({ state: 'cancelling', isProcessing: true, canSendMessage: false });
+      expect(assistantTurns).toEqual(
+        Array.from({ length: withFollowup ? 2 : 1 }, () =>
+          expect.objectContaining({ turnId, state: 'stopped', isRunning: false, finalItems: [] })
+        )
+      );
+      expect(ids(assistantTurns.flatMap((turn) => turn.processItems))).toEqual(
+        withFollowup ? ['progress', 'tool', 'more-progress'] : ['progress', 'tool']
+      );
+    }
+  );
+
+  it('keeps an empty stopped turn after its user row when cancelled before the first assistant event', () => {
+    const turns = groupMessageTurns([{ ...turnUser('question'), turn_id: 'cancelled-turn' }], {
+      isProcessing: false,
+      getTurnState: () => 'stopped',
+    });
+
+    expect(turns).toHaveLength(2);
+    expect(turns[1]).toEqual({
+      id: 'turn:cancelled-turn:stopped',
+      turnId: 'cancelled-turn',
+      kind: 'turn',
+      items: [],
+      processItems: [],
+      finalItems: [],
+      sourceMessageIds: [],
+      state: 'stopped',
+      isRunning: false,
+    });
+  });
+
+  it('retains the previous completed answer when the next turn is cancelled before its first output', () => {
+    const turns = groupMessageTurns(
+      [
+        { ...turnUser('first-question'), turn_id: 'first-turn' },
+        text('first-answer', 'first-turn'),
+        { ...turnUser('next-question'), turn_id: 'cancelled-turn' },
+      ],
+      {
+        isProcessing: false,
+        getTurnState: (id) => (id === 'cancelled-turn' ? 'stopped' : 'completed'),
+      }
+    );
+
+    expect(turns.map((turn) => turn.id)).toEqual([
+      'row:first-question',
+      'turn:first-turn:first-answer',
+      'row:next-question',
+      'turn:cancelled-turn:stopped',
+    ]);
+    expect(turns[1]).toMatchObject({ state: 'completed', finalItems: [text('first-answer', 'first-turn')] });
+  });
+
+  it('adds only one empty cancellation after the last same-turn user row', () => {
+    const turns = groupMessageTurns(
+      [
+        { ...turnUser('first'), turn_id: 'cancelled-turn' },
+        { ...turnUser('follow-up'), turn_id: 'cancelled-turn' },
+      ],
+      { isProcessing: false, getTurnState: () => 'stopped' }
+    );
+
+    expect(turns.map((turn) => turn.id)).toEqual(['row:first', 'row:follow-up', 'turn:cancelled-turn:stopped']);
+  });
+
+  it('does not add an empty cancellation when an untagged assistant group already belongs to the user boundary', () => {
+    const turns = groupMessageTurns([{ ...turnUser('question'), turn_id: 'cancelled-turn' }, text('progress')], {
+      isProcessing: false,
+      getTurnState: () => 'stopped',
+    });
+
+    expect(turns).toHaveLength(2);
+    expect(ids(turns[1].items)).toEqual(['progress']);
+  });
+
+  it('keeps a newly accepted turn running after a stopped legacy turn', () => {
+    const turns = groupMessageTurns(
+      [
+        { ...turnUser('first-question'), turn_id: 'stopped-turn' },
+        text('stopped-progress'),
+        { ...turnUser('next-question'), turn_id: 'next-turn' },
+        text('next-progress'),
+      ],
+      {
+        isProcessing: true,
+        activeTurnId: 'next-turn',
+        getTurnState: (id) => (id === 'stopped-turn' ? 'stopped' : 'running'),
+      }
+    );
+
+    expect(turns.filter((turn) => turn.kind === 'turn')).toEqual([
+      expect.objectContaining({ turnId: 'stopped-turn', state: 'stopped', isRunning: false }),
+      expect.objectContaining({ turnId: 'next-turn', state: 'running', isRunning: true }),
+    ]);
+  });
+
+  it('retains an explicit assistant identity when following frames omit their turn id', () => {
+    const assistantItems = [text('progress', 'explicit-turn'), turnTool('untagged-tool'), text('untagged-reply')];
+    const turns = groupMessageTurns([{ ...turnUser('question'), turn_id: 'accepted-turn' }, ...assistantItems], {
+      isProcessing: true,
+      activeTurnId: 'explicit-turn',
+    });
+
+    expect(turns.filter((turn) => turn.kind === 'turn')).toEqual([
+      expect.objectContaining({ turnId: 'explicit-turn', isRunning: true, items: assistantItems }),
+    ]);
+  });
+
+  it('folds every item of a stopped turn even when historical confirmation and error cards remain', () => {
+    const items: TurnTimelineItem[] = [
+      text('progress', 'cancelled-turn'),
+      { id: 'permission', type: 'permission', turn_id: 'cancelled-turn' },
+      { id: 'acp-permission', type: 'acp_permission', turn_id: 'cancelled-turn' },
+      { id: 'question', type: 'ask', turn_id: 'cancelled-turn' },
+      { id: 'warning', type: 'tips', turn_id: 'cancelled-turn', content: { type: 'warning' } },
+      { id: 'error', type: 'tips', turn_id: 'cancelled-turn', content: { type: 'error' } },
+      { id: 'agent-error', type: 'agent_status', turn_id: 'cancelled-turn', content: { status: 'error' } },
+    ];
+    const [turn] = groupMessageTurns(items, { isProcessing: false, getTurnState: () => 'stopped' });
+
+    expect(turn.state).toBe('stopped');
+    expect(turn.finalItems).toEqual([]);
+    expect(turn.processItems).toEqual(items);
   });
 
   it('does not treat cached completion as proof that an anchor window contains the final answer', () => {

@@ -5,7 +5,7 @@
  */
 
 import { act, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import { SWRConfig } from 'swr';
 import { BackendHttpError } from '@/common/adapter/httpBridge';
@@ -13,6 +13,19 @@ import type { MobileActionSheetEntry } from '@/renderer/components/chat/MobileAc
 import AcpSendBox from '@/renderer/pages/conversation/platforms/acp/AcpSendBox';
 import type { UseAcpMessageReturn } from '@/renderer/pages/conversation/platforms/acp/useAcpMessage';
 import type { TeamSendBoxRuntime } from '@/renderer/pages/team/components/teamSendRuntime';
+import type { IConversationTurnCompletedEvent, IResponseMessage } from '@/common/adapter/ipcBridge';
+import type { TConversationRuntimeSummary } from '@/common/config/storage';
+import {
+  getConversationRuntimeViewSnapshot,
+  localSendAccepted,
+  resetConversationRuntimeViewStoreForTest,
+} from '@/renderer/pages/conversation/runtime/conversationRuntimeViewStore';
+import {
+  getConversationTurnSnapshot,
+  observeConversationTurns,
+  resolveConversationMessageTurnId,
+} from '@/renderer/services/runtime/conversationTurnIndex';
+import { groupMessageTurns, type TurnTimelineItem } from '@/renderer/pages/conversation/Messages/MessageList/turns';
 
 const {
   sendMessageInvokeMock,
@@ -39,6 +52,10 @@ const {
   stopInvokeMock,
   listAvailableSkillsMock,
   useConversationContextMock,
+  runtimeViewHookMock,
+  runtimeGetMock,
+  streamListeners,
+  completionListeners,
 } = vi.hoisted(() => ({
   sendMessageInvokeMock: vi.fn(),
   addOrUpdateMessageMock: vi.fn(),
@@ -79,6 +96,10 @@ const {
   stopInvokeMock: vi.fn().mockResolvedValue(undefined),
   listAvailableSkillsMock: vi.fn(),
   useConversationContextMock: vi.fn(),
+  runtimeViewHookMock: vi.fn(),
+  runtimeGetMock: vi.fn(),
+  streamListeners: new Set<(message: IResponseMessage) => void>(),
+  completionListeners: new Set<(event: IConversationTurnCompletedEvent) => void>(),
 }));
 
 vi.mock('@/common', () => ({
@@ -91,6 +112,20 @@ vi.mock('@/common', () => ({
       },
     },
     conversation: {
+      get: { invoke: runtimeGetMock },
+      responseStream: {
+        on: (listener: (message: IResponseMessage) => void) => {
+          streamListeners.add(listener);
+          return () => streamListeners.delete(listener);
+        },
+      },
+      turnCompleted: {
+        on: (listener: (event: IConversationTurnCompletedEvent) => void) => {
+          completionListeners.add(listener);
+          return () => completionListeners.delete(listener);
+        },
+      },
+      listChanged: { on: () => () => {} },
       stop: {
         invoke: stopInvokeMock,
       },
@@ -115,6 +150,8 @@ vi.mock('@/renderer/components/chat/SendBox', () => ({
     onSelectedSessionsChange,
     crossSessionEnabled,
     isTeamConversation,
+    loading,
+    onStop,
   }: {
     onSend: (message: string) => Promise<void>;
     onChange?: (value: string) => void;
@@ -131,6 +168,8 @@ vi.mock('@/renderer/components/chat/SendBox', () => ({
     onSelectedSessionsChange?: (sessions: Array<{ id: string }>) => void;
     crossSessionEnabled?: boolean;
     isTeamConversation?: boolean;
+    loading?: boolean;
+    onStop?: () => Promise<void>;
   }) => {
     sendBoxPropsSpy({
       active,
@@ -148,6 +187,11 @@ vi.mock('@/renderer/components/chat/SendBox', () => ({
         {rightTools}
         {sendButtonPrefix}
         {topRightOverlay}
+        {loading && (
+          <button type='button' onClick={() => void onStop?.()}>
+            stop
+          </button>
+        )}
         <button type='button' onClick={() => onChange?.('hello')}>
           change
         </button>
@@ -194,7 +238,6 @@ vi.mock('@/renderer/components/chat/MobileActionSheet', () => ({
   },
   useAttachEntry: () => ({ entries: [], hiddenFileInput: null }),
 }));
-vi.mock('@/renderer/components/chat/ThoughtDisplay', () => ({ default: () => null }));
 vi.mock('@/renderer/components/media/FileAttachButton', () => ({ default: () => null }));
 vi.mock('@/renderer/components/media/FilePreview', () => ({ default: () => null }));
 vi.mock('@/renderer/components/media/HorizontalFileList', () => ({
@@ -273,7 +316,12 @@ vi.mock('@/renderer/pages/conversation/platforms/useConversationCommandQueue', (
   },
 }));
 vi.mock('@/renderer/pages/conversation/runtime/useConversationRuntimeView', () => ({
-  useConversationRuntimeView: () => runtimeViewMock,
+  useConversationRuntimeView: runtimeViewHookMock,
+}));
+vi.mock('@/renderer/pages/conversation/GroupedHistory/hooks/useConversationListSync', () => ({
+  reconcileGeneratingFromRuntime: vi.fn(),
+  reconcileWaitingConfirmationFromRuntime: vi.fn(),
+  reconcileRecoveredConversationRuntime: vi.fn(),
 }));
 vi.mock('@/renderer/pages/conversation/Preview', () => ({
   usePreviewContext: () => ({
@@ -303,6 +351,7 @@ vi.mock('@/renderer/pages/conversation/platforms/acp/useAcpInitialMessage', () =
   useAcpInitialMessage: vi.fn(),
 }));
 vi.mock('@arco-design/web-react', () => ({
+  Spin: () => <span data-testid='send-box-status-spinner' />,
   Message: {
     success: vi.fn(),
     error: vi.fn(),
@@ -344,6 +393,9 @@ const makeMessageState = (): UseAcpMessageReturn => ({
 describe('AcpSendBox', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    runtimeViewHookMock.mockImplementation(() => runtimeViewMock);
+    runtimeGetMock.mockResolvedValue(null);
+    stopInvokeMock.mockResolvedValue(undefined);
     isMobileMock.current = false;
     mobileActionSheetEntries.current = [];
     runtimeViewMock.hydrated = true;
@@ -755,6 +807,28 @@ describe('AcpSendBox', () => {
     });
   });
 
+  it('keeps the send-box status and recovery controls only for team conversations', async () => {
+    const messageState = { ...makeMessageState(), aiProcessing: true };
+    const view = render(<AcpSendBox conversation_id='conv-1' backend='claude' messageState={messageState} />);
+    expect(screen.queryByTestId('send-box-status-spinner')).not.toBeInTheDocument();
+
+    const onRetryStart = vi.fn().mockResolvedValue(undefined);
+    const teamRuntime: TeamSendBoxRuntime = {
+      runtimeGate: { hydrated: true, canSendMessage: true, isProcessing: false },
+      loading: false,
+      queuedCount: 0,
+      startedAtMs: null,
+      statusText: 'Team runtime failed',
+      onRetryStart,
+    };
+    view.rerender(
+      <AcpSendBox conversation_id='conv-1' backend='claude' messageState={messageState} teamRuntime={teamRuntime} />
+    );
+    expect(screen.getByText('Team runtime failed')).toBeInTheDocument();
+    await act(async () => screen.getByRole('button', { name: 'Retry start' }).click());
+    expect(onRetryStart).toHaveBeenCalledOnce();
+  });
+
   it('passes teamRuntime.isActive and onFocus down to SendBox as active/onFocused', () => {
     const onFocus = vi.fn();
     render(
@@ -931,6 +1005,122 @@ describe('AcpSendBox', () => {
       });
       expect(enqueueMock).not.toHaveBeenCalled();
       expect(messageWarningMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('stop button with the real runtime', () => {
+    const conversationId = 'stop-button-conversation';
+    const turnId = 'stop-button-turn';
+    const question: TurnTimelineItem = {
+      id: 'stop-question',
+      msg_id: 'stop-question-msg',
+      type: 'text',
+      position: 'right',
+      content: { content: 'Check this project' },
+    };
+    const runtime = (processing: boolean): TConversationRuntimeSummary => ({
+      state: processing ? 'running' : 'idle',
+      can_send_message: !processing,
+      has_task: true,
+      task_status: processing ? 'running' : 'finished',
+      is_processing: processing,
+      pending_confirmations: 0,
+      turn_id: processing ? turnId : null,
+    });
+    let stopObserving: (() => void) | undefined;
+
+    beforeEach(async () => {
+      const actualRuntime = await vi.importActual<
+        typeof import('@/renderer/pages/conversation/runtime/useConversationRuntimeView')
+      >('@/renderer/pages/conversation/runtime/useConversationRuntimeView');
+      runtimeViewHookMock.mockImplementation(actualRuntime.useConversationRuntimeView);
+      resetConversationRuntimeViewStoreForTest();
+      localStorage.removeItem('aionui.conversation-turns.v1:stop-button-regression');
+      stopObserving = observeConversationTurns('stop-button-regression');
+      localSendAccepted(conversationId, turnId, runtime(true), question.msg_id);
+      runtimeGetMock.mockResolvedValue({ id: conversationId, runtime: runtime(true) });
+    });
+
+    afterEach(() => {
+      stopObserving?.();
+      stopObserving = undefined;
+    });
+
+    it.each([
+      { phase: 'before the first assistant event', processItems: [] },
+      {
+        phase: 'during tool execution',
+        processItems: [
+          {
+            id: 'stop-draft',
+            type: 'text',
+            position: 'left',
+            turn_id: turnId,
+            content: { content: 'Checking the project' },
+          },
+          {
+            id: 'stop-tool',
+            type: 'tool_call',
+            turn_id: turnId,
+            content: { call_id: 'stop-tool-call', name: 'ReadFile', status: 'running' },
+          },
+        ],
+      },
+    ])('records cancellation after clicking Stop $phase without a stopped event', async ({ processItems }) => {
+      stopInvokeMock.mockResolvedValue({ runtime: runtime(false) });
+      render(<AcpSendBox conversation_id={conversationId} backend='claude' messageState={makeMessageState()} />);
+      await act(async () => screen.getByRole('button', { name: 'stop' }).click());
+
+      expect(stopInvokeMock).toHaveBeenCalledWith({ conversation_id: conversationId, turn_id: turnId });
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'stop' })).not.toBeInTheDocument());
+      const snapshot = getConversationTurnSnapshot(conversationId);
+      const view = getConversationRuntimeViewSnapshot(conversationId);
+      const turns = groupMessageTurns<TurnTimelineItem>([question, ...processItems], {
+        isProcessing: view.isProcessing,
+        activeTurnId: view.activeTurnId,
+        resolveTurnId: (item) => resolveConversationMessageTurnId(item, snapshot),
+        getTurnState: (id) => snapshot.records.get(id)?.state,
+      });
+      expect(turns.filter((turn) => turn.kind === 'turn')).toMatchObject([
+        { state: 'stopped', isRunning: false, processItems, finalItems: [] },
+      ]);
+
+      act(() => {
+        streamListeners.forEach((listener) =>
+          listener({
+            conversation_id: conversationId,
+            turn_id: turnId,
+            msg_id: 'late-finish',
+            type: 'finish',
+            data: {},
+          })
+        );
+        completionListeners.forEach((listener) =>
+          listener({
+            session_id: conversationId,
+            turn_id: turnId,
+            status: 'finished',
+            state: 'ai_waiting_input',
+            detail: '',
+            can_send_message: true,
+            runtime: runtime(false),
+            workspace: '',
+            model: { platform: '', name: '', use_model: '' },
+            last_message: { id: 'late-answer', type: 'text', content: null, created_at: Date.now() },
+          })
+        );
+      });
+      expect(getConversationTurnSnapshot(conversationId).records.get(turnId)?.state).toBe('stopped');
+    });
+
+    it('does not label the task cancelled when the Stop request fails', async () => {
+      stopInvokeMock.mockRejectedValue(new Error('Stop request unavailable'));
+      render(<AcpSendBox conversation_id={conversationId} backend='claude' messageState={makeMessageState()} />);
+      await act(async () => screen.getByRole('button', { name: 'stop' }).click());
+
+      expect(getConversationTurnSnapshot(conversationId).records.get(turnId)?.state).toBe('running');
+      expect(getConversationRuntimeViewSnapshot(conversationId).isProcessing).toBe(true);
+      expect(screen.getByRole('button', { name: 'stop' })).toBeInTheDocument();
     });
   });
 

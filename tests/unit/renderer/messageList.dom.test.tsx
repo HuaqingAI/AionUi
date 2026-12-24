@@ -5,7 +5,7 @@
  */
 
 import React, { type PropsWithChildren } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ipcBridge } from '@/common';
 import type { IMessageAcpToolCall, IMessageText, IMessageToolGroup, TMessage } from '@/common/chat/chatLib';
@@ -20,6 +20,16 @@ import {
 import MessageList from '@/renderer/pages/conversation/Messages/MessageList';
 import TurnProcess from '@/renderer/pages/conversation/Messages/MessageList/TurnProcess';
 import type { ConversationTurnSnapshot } from '@/renderer/services/runtime/conversationTurnIndex';
+import { getConversationTurnSnapshot } from '@/renderer/services/runtime/conversationTurnIndex';
+import {
+  getConversationRuntimeViewSnapshot,
+  localSendAccepted,
+  localSendStarted,
+  localStopAcknowledged,
+  localStopRequested,
+  resetConversationRuntimeViewStoreForTest,
+} from '@/renderer/pages/conversation/runtime/conversationRuntimeViewStore';
+import type { TConversationRuntimeSummary } from '@/common/config/storage';
 import zhMessages from '@/renderer/services/i18n/locales/zh-CN/messages.json';
 import { CHAT_MESSAGE_JUMP_EVENT } from '@/renderer/utils/chat/chatMinimapEvents';
 
@@ -41,7 +51,7 @@ let mockTurnSnapshot: ConversationTurnSnapshot;
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (_key: string, options?: { defaultValue?: string }) => {
+    t: (_key: string, options?: { defaultValue?: string; tool?: string }) => {
       const durationKey = _key.slice('messages.turnProcess.'.length);
       if (
         _key.startsWith('messages.turnProcess.') &&
@@ -49,6 +59,12 @@ vi.mock('react-i18next', () => ({
       ) {
         return zhMessages.turnProcess[durationKey as keyof typeof zhMessages.turnProcess];
       }
+      if (_key.startsWith('messages.turnProcess.activity.')) {
+        const key = _key.slice('messages.turnProcess.activity.'.length) as keyof typeof zhMessages.turnProcess.activity;
+        return zhMessages.turnProcess.activity[key].replace('{{tool}}', options?.tool ?? '');
+      }
+      if (_key === 'messages.turnProcess.cancelled') return zhMessages.turnProcess.cancelled;
+      if (_key === 'messages.turnProcess.userCancelled') return zhMessages.turnProcess.userCancelled;
       return options?.defaultValue ?? _key;
     },
   }),
@@ -77,8 +93,14 @@ vi.mock('@/renderer/pages/team/hooks/TeamPermissionContext', () => ({
 }));
 
 let mockIsProcessing = false;
+let mockPendingConfirmations = 0;
+let mockActiveTurnId: string | null = null;
 vi.mock('@/renderer/pages/conversation/runtime/useConversationRuntimeView', () => ({
-  useConversationRuntimeView: () => ({ isProcessing: mockIsProcessing }),
+  useConversationRuntimeView: () => ({
+    isProcessing: mockIsProcessing,
+    activeTurnId: mockActiveTurnId,
+    view: { pendingConfirmations: mockPendingConfirmations },
+  }),
 }));
 
 vi.mock('@/renderer/services/runtime/conversationTurnIndex', async (importOriginal) => ({
@@ -319,6 +341,8 @@ function ReplaceMessagesButton({ messages }: { messages: TMessage[] }): JSX.Elem
 describe('MessageList', () => {
   beforeEach(() => {
     mockIsProcessing = false;
+    mockPendingConfirmations = 0;
+    mockActiveTurnId = null;
     mockLocationState = {};
     mockTurnSnapshot = {
       records: new Map(),
@@ -340,6 +364,10 @@ describe('MessageList', () => {
     useTeamPermissionMock.mockReturnValue(null);
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it.each([
     [4830000, '1小时 20分钟 30秒'],
     [105000, '1分钟 45秒'],
@@ -358,6 +386,38 @@ describe('MessageList', () => {
     render(<TurnProcess id='duration' expanded={false} durationMs={durationMs} onExpandedChange={() => {}} />);
 
     expect(screen.getByRole('button')).toHaveTextContent(/^messages.turnProcess.title$/);
+  });
+
+  it('keeps elapsed time anchored when activity changes and stops it on completion', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-24T04:00:00Z'));
+    const startedAtMs = Date.now() - 5000;
+    const props = { id: 'live-clock', expanded: false, onExpandedChange: () => {}, startedAtMs };
+    const view = render(<TurnProcess {...props} isRunning activity={{ kind: 'waiting' }} />);
+    expect(screen.getByRole('button')).toHaveTextContent('· 5秒');
+
+    act(() => vi.advanceTimersByTime(2000));
+    view.rerender(<TurnProcess {...props} isRunning activity={{ kind: 'responding' }} />);
+    expect(screen.getByRole('button')).toHaveTextContent('· 7秒');
+
+    view.rerender(<TurnProcess {...props} durationMs={7000} />);
+    act(() => vi.advanceTimersByTime(3000));
+    expect(screen.getByRole('button')).toHaveTextContent('· 7秒');
+  });
+
+  it('rotates concurrent tool names without expanding their details', () => {
+    vi.useFakeTimers();
+    const props = { id: 'tools', expanded: false, onExpandedChange: () => {}, isRunning: true };
+    const view = render(<TurnProcess {...props} activity={{ kind: 'tool', tools: ['ReadFile', 'Search'] }} />);
+    const summary = within(screen.getByTestId('turn-process-tools'));
+    expect(summary.getByRole('status')).toHaveTextContent('正在调用工具：ReadFile');
+
+    act(() => vi.advanceTimersByTime(2000));
+    expect(summary.getByRole('status')).toHaveTextContent('正在调用工具：Search');
+
+    view.rerender(<TurnProcess {...props} activity={{ kind: 'tool', tools: ['ReadFile'] }} />);
+    expect(summary.getByRole('status')).toHaveTextContent('正在调用工具：ReadFile');
+    expect(summary.getByRole('button')).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('uses the recorded duration instead of the message timestamp estimate', () => {
@@ -399,7 +459,7 @@ describe('MessageList', () => {
     render(<MessageList />, { wrapper: ({ children }) => <Wrapper messages={messages}>{children}</Wrapper> });
 
     const durations = screen.getAllByTitle('根据消息时间估算');
-    expect(durations).toHaveLength(2);
+    expect(durations).toHaveLength(1);
     for (const duration of durations) expect(duration).toHaveTextContent('· ≈ 23秒');
   });
 
@@ -611,7 +671,7 @@ describe('MessageList', () => {
     expect(screen.queryByText('checking files')).not.toBeInTheDocument();
   });
 
-  it('shows the running process and automatically collapses it when the turn completes', () => {
+  it('keeps running tools folded and shows intermediate text until the turn completes', () => {
     mockIsProcessing = true;
     const messages = [
       { ...createTextMessage(), id: 'progress', content: { content: 'working' }, created_at: 1 },
@@ -622,6 +682,11 @@ describe('MessageList', () => {
       wrapper: ({ children }) => <Wrapper messages={messages}>{children}</Wrapper>,
     });
     expect(screen.getByText('working')).toBeInTheDocument();
+    expect(screen.queryByTestId('tool-summary')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'messages.turnProcess.running' })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
     mockIsProcessing = false;
     view.rerender(<MessageList />);
     expect(screen.queryByText('working')).not.toBeInTheDocument();
@@ -630,6 +695,236 @@ describe('MessageList', () => {
       'aria-expanded',
       'false'
     );
+  });
+
+  it('shows a waiting status before the first assistant event', () => {
+    mockIsProcessing = true;
+    mockActiveTurnId = 'accepted-turn';
+    mockTurnSnapshot.records = new Map([
+      ['accepted-turn', { turnId: 'accepted-turn', state: 'running', startedAt: Date.now() - 5000 }],
+    ]);
+    render(<MessageList emptySlot={<div>empty state</div>} />, {
+      wrapper: ({ children }) => <Wrapper messages={[]}>{children}</Wrapper>,
+    });
+
+    expect(screen.getByRole('status')).toHaveTextContent('等待模型响应');
+    expect(screen.getByTestId('turn-process-accepted-turn')).toHaveTextContent('· 5秒');
+    expect(screen.queryByText('empty state')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('keeps one user-controlled process as later tools arrive without duplicating prose', () => {
+    mockIsProcessing = true;
+    const first = createAcpToolCall({ id: 'first-tool', status: 'in_progress' });
+    const nextMessages = [
+      createAcpToolCall({ id: 'first-tool' }),
+      { ...createTextMessage(), id: 'progress', content: { content: 'found the files' }, created_at: 3 },
+      { ...createAcpToolCall({ id: 'next-tool', status: 'in_progress' }), created_at: 4 },
+    ];
+    render(
+      <Wrapper messages={[first]}>
+        <MessageList />
+        <ReplaceMessagesButton messages={nextMessages} />
+      </Wrapper>
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('正在调用工具：Edit file');
+    fireEvent.click(screen.getByRole('button', { name: 'messages.turnProcess.running' }));
+    fireEvent.click(screen.getByText('replace messages'));
+
+    expect(screen.getByText('found the files')).toBeInTheDocument();
+    expect(screen.getAllByTestId('tool-summary').map((item) => item.textContent)).toEqual(['first-tool', 'next-tool']);
+    expect(screen.getByRole('button', { name: 'messages.turnProcess.running' })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    );
+    expect(screen.getAllByText('found the files')).toHaveLength(1);
+  });
+
+  it.each([false, true])('uses one execution process for interleaved replies (follow-up=%s)', (withFollowup) => {
+    mockIsProcessing = true;
+    mockActiveTurnId = 'one-turn';
+    const messages = [
+      { ...createAcpToolCall({ id: 'first-tool' }), turn_id: 'one-turn' },
+      { ...createTextMessage(), id: 'progress', turn_id: 'one-turn', created_at: 3 },
+      ...(withFollowup
+        ? [{ ...createTextMessage(), id: 'follow-up', turn_id: 'one-turn', position: 'right', created_at: 4 }]
+        : []),
+      { ...createAcpToolCall({ id: 'second-tool', status: 'in_progress' }), turn_id: 'one-turn', created_at: 5 },
+    ] as TMessage[];
+    render(<MessageList />, {
+      wrapper: ({ children }) => <Wrapper messages={messages}>{children}</Wrapper>,
+    });
+
+    expect(screen.getAllByRole('button', { name: /messages.turnProcess.(running|title)/ })).toHaveLength(1);
+    expect(screen.getByTestId('msgtext-progress')).toBeInTheDocument();
+    if (withFollowup) expect(screen.getByTestId('msgtext-follow-up')).toBeInTheDocument();
+    expect(screen.queryByTestId('tool-summary')).not.toBeInTheDocument();
+  });
+
+  it('preserves an expanded running segment when an ACP update adds a file diff', () => {
+    mockIsProcessing = true;
+    const first = createAcpToolCall({ status: 'in_progress' });
+    const completed = createAcpToolCall({
+      content: [{ type: 'diff', path: '/workspace/file.ts', old_text: 'old', new_text: 'new' }],
+    });
+    render(
+      <Wrapper messages={[first]}>
+        <MessageList />
+        <ReplaceMessagesButton messages={[completed]} />
+      </Wrapper>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'messages.turnProcess.running' }));
+    fireEvent.click(screen.getByText('replace messages'));
+
+    expect(screen.getByTestId('acp-tool-call')).toHaveAttribute('data-message-id', completed.id);
+    expect(screen.getByRole('button', { name: 'messages.turnProcess.running' })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    );
+  });
+
+  it('opens a tool targeted by search while the turn is still running', async () => {
+    mockIsProcessing = true;
+    mockLocationState = { targetMessageId: 'searched-tool' };
+    render(<MessageList />, {
+      wrapper: ({ children }) => (
+        <Wrapper messages={[createAcpToolCall({ id: 'searched-tool', status: 'in_progress' })]}>{children}</Wrapper>
+      ),
+    });
+
+    await waitFor(() => expect(scrollElementIntoViewMock).toHaveBeenCalled());
+    expect(screen.getByTestId('tool-summary')).toHaveTextContent('searched-tool');
+  });
+
+  it('folds an expanded running process on cancellation and keeps its details available', () => {
+    mockIsProcessing = true;
+    mockActiveTurnId = 'cancelled-turn';
+    const startedAt = Date.now();
+    mockTurnSnapshot.records = new Map([['cancelled-turn', { turnId: 'cancelled-turn', state: 'running', startedAt }]]);
+    const messages = [
+      { ...createTextMessage(), turn_id: 'cancelled-turn', content: { content: 'checking the project' } },
+      { ...createAcpToolCall({ status: 'in_progress' }), turn_id: 'cancelled-turn' },
+    ];
+    const view = render(<MessageList />, {
+      wrapper: ({ children }) => <Wrapper messages={messages}>{children}</Wrapper>,
+    });
+    fireEvent.click(screen.getByRole('button', { name: /messages.turnProcess.running/ }));
+    mockIsProcessing = false;
+    mockActiveTurnId = null;
+    mockTurnSnapshot.records = new Map([
+      ['cancelled-turn', { turnId: 'cancelled-turn', state: 'stopped', startedAt, completedAt: startedAt + 8000 }],
+    ]);
+    view.rerender(<MessageList />);
+
+    const disclosure = screen.getByRole('button', { name: /已取消/ });
+    expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+    expect(disclosure).toHaveTextContent('· 8秒');
+    expect(screen.getByRole('status')).toHaveTextContent('用户已取消');
+    expect(screen.queryByText('checking the project')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('tool-summary')).not.toBeInTheDocument();
+
+    fireEvent.click(disclosure);
+    expect(screen.getByText('checking the project')).toBeInTheDocument();
+    expect(screen.getByTestId('tool-summary')).toBeInTheDocument();
+  });
+
+  it('shows cancellation when the user stops before the first assistant event', () => {
+    mockTurnSnapshot.records = new Map([
+      ['cancelled-turn', { turnId: 'cancelled-turn', state: 'stopped', startedAt: 1000, completedAt: 9000 }],
+    ]);
+    const user = { ...createTextMessage(), turn_id: 'cancelled-turn', position: 'right' } as IMessageText;
+    render(<MessageList />, {
+      wrapper: ({ children }) => <Wrapper messages={[user]}>{children}</Wrapper>,
+    });
+
+    expect(screen.getByText('streaming reply')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('用户已取消');
+    expect(screen.getByText('已取消')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('keeps late partial output inside the cancelled process', () => {
+    mockTurnSnapshot.records = new Map([['cancelled-turn', { turnId: 'cancelled-turn', state: 'stopped' }]]);
+    const tool = { ...createAcpToolCall(), turn_id: 'cancelled-turn' };
+    render(
+      <Wrapper messages={[tool]}>
+        <MessageList />
+        <ReplaceMessagesButton
+          messages={[tool, { ...createTextMessage(), id: 'late-draft', turn_id: 'cancelled-turn', created_at: 3 }]}
+        />
+      </Wrapper>
+    );
+    fireEvent.click(screen.getByText('replace messages'));
+
+    expect(screen.queryByTestId('msgtext-late-draft')).not.toBeInTheDocument();
+    expect(screen.getAllByText('用户已取消')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: /已取消/ })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('archives the real acknowledged stop while the backend is still cancelling', () => {
+    resetConversationRuntimeViewStoreForTest();
+    const running: TConversationRuntimeSummary = {
+      state: 'running',
+      can_send_message: false,
+      has_task: true,
+      task_status: 'running',
+      is_processing: true,
+      pending_confirmations: 0,
+      turn_id: 'real-stop-turn',
+    };
+    localSendStarted('conversation-1');
+    localSendAccepted('conversation-1', 'real-stop-turn', running, 'accepted-user');
+    mockTurnSnapshot = getConversationTurnSnapshot('conversation-1');
+    mockIsProcessing = true;
+    mockActiveTurnId = 'real-stop-turn';
+    // These legacy assistant frames have no per-frame turn id.
+    const messages = [
+      { ...createTextMessage(), id: 'user', msg_id: 'accepted-user', position: 'right', created_at: 0 },
+      createAcpToolCall({ id: 'first-tool' }),
+      { ...createTextMessage(), id: 'progress', content: { content: 'still researching' }, created_at: 3 },
+      { ...createAcpToolCall({ id: 'next-tool', status: 'in_progress' }), created_at: 4 },
+    ] as TMessage[];
+    const view = render(<MessageList />, {
+      wrapper: ({ children }) => <Wrapper messages={messages}>{children}</Wrapper>,
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('正在调用工具：Edit file');
+    expect(screen.getAllByRole('button', { name: /messages.turnProcess.running/ })).toHaveLength(1);
+
+    localStopRequested('conversation-1', 'real-stop-turn');
+    localStopAcknowledged('conversation-1', 'real-stop-turn', {
+      ...running,
+      state: 'cancelling',
+      is_processing: false,
+      can_send_message: true,
+    });
+    const runtime = getConversationRuntimeViewSnapshot('conversation-1');
+    mockIsProcessing = runtime.isProcessing;
+    mockActiveTurnId = runtime.activeTurnId;
+    mockTurnSnapshot = getConversationTurnSnapshot('conversation-1');
+    view.rerender(<MessageList />);
+
+    expect(runtime.isProcessing).toBe(true);
+    expect(screen.getAllByRole('button', { name: /已取消/ })).toHaveLength(1);
+    expect(screen.getByRole('status')).toHaveTextContent('用户已取消');
+    expect(screen.queryByText('still researching')).not.toBeInTheDocument();
+    expect(screen.queryByText('等待模型响应')).not.toBeInTheDocument();
+  });
+
+  it('does not offer empty cancelled history when earlier pages exist', () => {
+    mockTurnSnapshot.records = new Map([['empty-cancel', { turnId: 'empty-cancel', state: 'stopped' }]]);
+    render(<MessageList />, {
+      wrapper: ({ children }) => (
+        <Wrapper
+          messages={[{ ...createTextMessage(), turn_id: 'empty-cancel', position: 'right' }]}
+          pagination={{ hasMoreBefore: true, oldestCursor: 'older' }}
+        >
+          {children}
+        </Wrapper>
+      ),
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('用户已取消');
+    expect(screen.queryByRole('button', { name: /已取消/ })).not.toBeInTheDocument();
+    expect(loadMessagePageMock).not.toHaveBeenCalled();
   });
 
   it('opens a searched progress message before scrolling to its DOM node', async () => {
@@ -680,15 +975,23 @@ describe('MessageList', () => {
         />
       </>
     );
-    expect(screen.getByText('still checking')).toBeInTheDocument();
+    expect(screen.queryByText('still checking')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('tool-summary')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'replace messages' }));
     expect(screen.queryByText('still checking')).not.toBeInTheDocument();
     expect(screen.getByText('late result')).toBeInTheDocument();
   });
 
-  it.each([false, true])(
-    'loads a missing process from an answer page with a same-turn follow-up: %s',
-    async (withFollowup) => {
+  it.each([
+    { withFollowup: false, running: false },
+    { withFollowup: true, running: false },
+    { withFollowup: false, running: true },
+    { withFollowup: true, running: true },
+  ])(
+    'loads a missing process from an answer page (follow-up=$withFollowup, running=$running)',
+    async ({ withFollowup, running }) => {
+      mockIsProcessing = running;
+      mockActiveTurnId = running ? 'paged-turn' : null;
       const answer = {
         ...createTextMessage(),
         id: 'paged-answer',
@@ -704,44 +1007,76 @@ describe('MessageList', () => {
         content: { content: 'more detail' },
         created_at: 3,
       } as IMessageText;
+      const historyMessages: TMessage[] = [
+        {
+          ...createTextMessage(),
+          id: 'paged-user',
+          position: 'right',
+          content: { content: 'question' },
+          created_at: 0,
+        },
+        {
+          ...createTextMessage(),
+          id: 'paged-progress',
+          turn_id: 'paged-turn',
+          content: { content: 'earlier work' },
+          created_at: 1,
+        },
+        { ...createAcpToolCall(), turn_id: 'paged-turn' },
+      ];
       loadMessagePageMock.mockResolvedValueOnce({
-        items: [
-          {
-            ...createTextMessage(),
-            id: 'paged-user',
-            position: 'right',
-            content: { content: 'question' },
-            created_at: 0,
-          },
-          {
-            ...createTextMessage(),
-            id: 'paged-progress',
-            turn_id: 'paged-turn',
-            content: { content: 'earlier work' },
-            created_at: 1,
-          },
-          { ...createAcpToolCall(), turn_id: 'paged-turn' },
-        ],
+        items: historyMessages,
         oldest_cursor: null,
         newest_cursor: 'c2',
         has_more_before: false,
         has_more_after: true,
       });
-      render(<MessageList />, {
-        wrapper: ({ children }) => (
-          <Wrapper
-            messages={withFollowup ? [followup, answer] : [answer]}
-            pagination={{ oldestCursor: 'c1', hasMoreBefore: true }}
-          >
-            {children}
-          </Wrapper>
-        ),
-      });
+      render(
+        <>
+          <MessageList />
+          {running && (
+            <ReplaceMessagesButton
+              messages={[
+                ...historyMessages,
+                ...(withFollowup ? [followup] : []),
+                answer,
+                {
+                  ...createAcpToolCall({ id: 'live-tool', status: 'in_progress' }),
+                  turn_id: 'paged-turn',
+                  created_at: 5,
+                },
+              ]}
+            />
+          )}
+        </>,
+        {
+          wrapper: ({ children }) => (
+            <Wrapper
+              messages={withFollowup ? [followup, answer] : [answer]}
+              pagination={{ oldestCursor: 'c1', hasMoreBefore: true }}
+            >
+              {children}
+            </Wrapper>
+          ),
+        }
+      );
       expect(screen.queryByTitle('根据消息时间估算')).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: /messages.turnProcess.title/ }));
+      fireEvent.click(screen.getByRole('button', { name: /messages.turnProcess.(title|running)/ }));
       await waitFor(() => expect(screen.getByText('earlier work')).toBeInTheDocument());
       expect(screen.getByText('paged result')).toBeInTheDocument();
-      expect(screen.getAllByRole('button', { name: /messages.turnProcess.title/ })).toHaveLength(1);
+      expect(screen.getAllByRole('button', { name: /messages.turnProcess.(title|running)/ })).toHaveLength(1);
+      await waitFor(() => expect(screen.getByTestId('tool-summary')).toHaveTextContent('acp-edit-1'));
+      if (running) {
+        fireEvent.click(screen.getByRole('button', { name: 'replace messages' }));
+        expect(screen.getAllByTestId('tool-summary').map((item) => item.textContent)).toEqual([
+          'acp-edit-1',
+          'live-tool',
+        ]);
+        expect(screen.getByRole('button', { name: /messages.turnProcess.running/ })).toHaveAttribute(
+          'aria-expanded',
+          'true'
+        );
+      }
     }
   );
 
@@ -1138,23 +1473,29 @@ describe('MessageList', () => {
     expect(screen.getByText('jump target')).toBeInTheDocument();
   });
 
-  it('keeps a permission request outside a manually collapsed running process', () => {
+  it('keeps permission requests and streamed text visible while the running process is folded', () => {
     mockIsProcessing = true;
+    mockPendingConfirmations = 1;
     const messages = [
       createTextMessage(),
+      createAcpToolCall({ status: 'in_progress' }),
       {
         id: 'permission',
         type: 'permission',
         position: 'left',
         conversation_id: 'conversation-1',
         content: {},
-        created_at: 2,
+        created_at: 3,
       },
     ] as TMessage[];
     render(<MessageList />, { wrapper: ({ children }) => <Wrapper messages={messages}>{children}</Wrapper> });
-    fireEvent.click(screen.getByRole('button', { name: 'messages.turnProcess.running' }));
-    expect(screen.queryByText('streaming reply')).not.toBeInTheDocument();
+    const disclosure = screen.getByRole('button', { name: 'messages.turnProcess.running' });
+    fireEvent.click(disclosure);
+    fireEvent.click(disclosure);
+    expect(screen.queryByTestId('tool-summary')).not.toBeInTheDocument();
+    expect(screen.getByText('streaming reply')).toBeInTheDocument();
     expect(screen.getByText('permission')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('等待确认');
   });
 
   it('renders a skeleton while the initial message batch is loading', () => {

@@ -11,6 +11,7 @@
   border: 0;
 }
 
+.summary,
 .disclosure > :global(.arco-collapse-item) > :global(.arco-collapse-item-header) {
   display: flex;
   align-items: center;
@@ -20,6 +21,41 @@
   color: var(--color-text-3);
   font-size: 13px;
   line-height: 20px;
+}
+
+.activity {
+  height: 22px;
+  min-width: 0;
+  margin-inline: 8px;
+  overflow: hidden;
+  color: var(--color-text-3);
+  font-size: 13px;
+  line-height: 22px;
+}
+
+.activityText {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  animation: activity-enter 180ms ease-out;
+}
+
+@keyframes activity-enter {
+  from {
+    opacity: 0;
+    transform: translateY(80%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activityText {
+    animation: none;
+  }
 }
 
 .disclosure > :global(.arco-collapse-item) > :global(.arco-collapse-item-header:hover) {
