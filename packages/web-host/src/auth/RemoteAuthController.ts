@@ -50,16 +50,31 @@ export type RemoteSkillMarketOperation =
   | 'import-local'
   | 'delete-local';
 
+export type RemoteConnectorOperation =
+  | 'bundle-status'
+  | 'list'
+  | 'get'
+  | 'icon'
+  | 'credentials-schema'
+  | 'installed'
+  | 'install'
+  | 'update-credentials'
+  | 'uninstall'
+  | 'check-updates';
+
+type RemoteDesktopServiceHandler<Operation extends string> = (
+  operation: Operation,
+  params: Record<string, unknown> | undefined,
+  context: { identity: RemoteIdentity; assertActive: () => Promise<void> }
+) => Promise<unknown>;
+
 export type RemoteAuthControllerOptions = {
   localOrigins?: readonly string[];
   getIdentity: () => Promise<RemoteIdentity | null>;
   createBackendSession: (identity: RemoteIdentity) => Promise<RemoteBackendSession>;
   getDesktopInfo?: (operation: RemoteDesktopOperation, query: URLSearchParams) => Promise<unknown>;
-  skillMarket?: (
-    operation: RemoteSkillMarketOperation,
-    params: Record<string, unknown> | undefined,
-    context: { identity: RemoteIdentity; assertActive: () => Promise<void> }
-  ) => Promise<unknown>;
+  skillMarket?: RemoteDesktopServiceHandler<RemoteSkillMarketOperation>;
+  connectors?: RemoteDesktopServiceHandler<RemoteConnectorOperation>;
   checkin?: (identity: RemoteIdentity) => Promise<unknown>;
   syncAssistants?: (
     request: RemoteAssistantSyncRequest,
@@ -99,6 +114,7 @@ const MAX_PENDING_CSRF = 256;
 const MAX_PAIRING_FAILURES = 5;
 const PAIRING_RATE_WINDOW_MS = 60 * 1000;
 const MAX_REMOTE_BODY_BYTES = 1024;
+const MAX_CONNECTOR_BODY_BYTES = 64 * 1024;
 const MAX_DESKTOP_QUERY_BYTES = 8192;
 const SKILL_MARKET_METHODS: Record<RemoteSkillMarketOperation, 'GET' | 'POST'> = {
   capabilities: 'GET',
@@ -116,6 +132,18 @@ const SKILL_MARKET_METHODS: Record<RemoteSkillMarketOperation, 'GET' | 'POST'> =
   recover: 'POST',
   'import-local': 'POST',
   'delete-local': 'POST',
+};
+const CONNECTOR_METHODS: Record<RemoteConnectorOperation, 'GET' | 'POST'> = {
+  'bundle-status': 'GET',
+  list: 'GET',
+  get: 'GET',
+  icon: 'GET',
+  'credentials-schema': 'GET',
+  installed: 'GET',
+  install: 'POST',
+  'update-credentials': 'POST',
+  uninstall: 'POST',
+  'check-updates': 'POST',
 };
 const DESKTOP_OPERATIONS = new Set<RemoteDesktopOperation>([
   'account',
@@ -479,7 +507,25 @@ export class RemoteAuthController {
       return true;
     }
     if (path.startsWith('/api/remote/skill-market/')) {
-      await this.dispatchSkillMarket(req, res, path);
+      await this.dispatchDesktopService(req, res, path, {
+        prefix: '/api/remote/skill-market/',
+        methods: SKILL_MARKET_METHODS,
+        handler: this.options.skillMarket,
+        unavailableCode: 'REMOTE_SKILL_MARKET_UNAVAILABLE',
+        maxBodyBytes: MAX_REMOTE_BODY_BYTES,
+      });
+      return true;
+    }
+    if (path.startsWith('/api/remote/connectors/')) {
+      await this.dispatchDesktopService(req, res, path, {
+        prefix: '/api/remote/connectors/',
+        methods: CONNECTOR_METHODS,
+        handler: this.options.connectors,
+        unavailableCode: 'REMOTE_CONNECTORS_UNAVAILABLE',
+        maxBodyBytes: MAX_CONNECTOR_BODY_BYTES,
+        auditMutations: true,
+        requireSecureCredentials: true,
+      });
       return true;
     }
     if (path === '/api/remote' || path.startsWith('/api/remote/')) {
@@ -681,17 +727,30 @@ export class RemoteAuthController {
     }
   }
 
-  private async dispatchSkillMarket(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+  private async dispatchDesktopService<Operation extends string>(
+    req: IncomingMessage,
+    res: ServerResponse,
+    path: string,
+    service: {
+      prefix: string;
+      methods: Record<Operation, 'GET' | 'POST'>;
+      handler?: RemoteDesktopServiceHandler<Operation>;
+      unavailableCode: string;
+      maxBodyBytes: number;
+      auditMutations?: boolean;
+      requireSecureCredentials?: boolean;
+    }
+  ): Promise<void> {
     if (this.stopped) {
       this.respond(res, 503, { success: false, code: 'REMOTE_WEBUI_STOPPED' });
       return;
     }
-    const operation = path.slice('/api/remote/skill-market/'.length) as RemoteSkillMarketOperation;
-    if (!Object.hasOwn(SKILL_MARKET_METHODS, operation)) {
+    const operation = path.slice(service.prefix.length) as Operation;
+    if (!Object.hasOwn(service.methods, operation)) {
       this.respond(res, 404, { success: false, code: 'REMOTE_OPERATION_NOT_FOUND' });
       return;
     }
-    const method = SKILL_MARKET_METHODS[operation];
+    const method = service.methods[operation];
     if (req.method !== method) {
       res.setHeader('Allow', method);
       this.respond(res, 405, { success: false, code: 'METHOD_NOT_ALLOWED' });
@@ -722,7 +781,7 @@ export class RemoteAuthController {
         this.sessionsById.get(session.id) !== session ||
         this.findSession(req, currentIdentity) !== session
       ) {
-        throw new RemoteSessionInactiveError('Remote skill market session is no longer active');
+        throw new RemoteSessionInactiveError('Remote desktop service session is no longer active');
       }
     };
     const url = new URL(req.url ?? '/', 'http://localhost');
@@ -741,7 +800,7 @@ export class RemoteAuthController {
     try {
       const encoded = url.searchParams.get('params');
       let input: unknown;
-      if (method === 'POST') input = await this.readJsonBody(req);
+      if (method === 'POST') input = await this.readJsonBody(req, service.maxBodyBytes);
       else if (encoded !== null) input = JSON.parse(encoded) as unknown;
       if (input === undefined && method === 'GET') params = undefined;
       else if (input && typeof input === 'object' && !Array.isArray(input)) params = input as Record<string, unknown>;
@@ -753,27 +812,57 @@ export class RemoteAuthController {
       });
       return;
     }
-    if (!this.options.skillMarket) {
-      this.respond(res, 503, { success: false, code: 'REMOTE_SKILL_MARKET_UNAVAILABLE' });
+    if (
+      service.requireSecureCredentials &&
+      (operation === 'install' || operation === 'update-credentials') &&
+      params?.credentials &&
+      typeof params.credentials === 'object' &&
+      Object.keys(params.credentials).length > 0
+    ) {
+      const origin = this.ingressOrigin(req);
+      const target = origin ? new URL(origin) : null;
+      if (!target || (target.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(target.hostname))) {
+        this.respond(res, 403, { success: false, code: 'REMOTE_SECURE_TRANSPORT_REQUIRED' });
+        return;
+      }
+    }
+    if (!service.handler) {
+      this.respond(res, 503, { success: false, code: service.unavailableCode });
       return;
     }
     try {
       await assertActive();
-      const data = await this.options.skillMarket(operation, params, {
+      const data = await service.handler(operation, params, {
         identity: { ...session.identity },
         assertActive,
       });
       await assertActive();
+      if (method === 'POST' && service.auditMutations) {
+        console.info('[RemoteWebUI] desktop service mutation completed', {
+          service: service.prefix,
+          operation,
+          identityId: session.identity.id,
+          sessionId: session.id,
+        });
+      }
       this.respond(res, 200, { success: true, data });
     } catch {
+      if (method === 'POST' && service.auditMutations) {
+        console.warn('[RemoteWebUI] desktop service mutation failed', {
+          service: service.prefix,
+          operation,
+          identityId: session.identity.id,
+          sessionId: session.id,
+        });
+      }
       try {
         await assertActive();
       } catch {
         this.respond(res, 401, { success: false, code: 'REMOTE_AUTH_REQUIRED' });
         return;
       }
-      console.warn('[RemoteWebUI] skill market request failed', { operation });
-      this.respond(res, 502, { success: false, code: 'REMOTE_SKILL_MARKET_UNAVAILABLE' });
+      console.warn('[RemoteWebUI] desktop service request failed', { service: service.prefix, operation });
+      this.respond(res, 502, { success: false, code: service.unavailableCode });
     }
   }
 
@@ -1165,7 +1254,7 @@ export class RemoteAuthController {
     return typeof code === 'string' && /^[0-9]{6}$/.test(code.trim()) ? code.trim() : null;
   }
 
-  private readJsonBody(req: IncomingMessage): Promise<unknown> {
+  private readJsonBody(req: IncomingMessage, maxBytes = MAX_REMOTE_BODY_BYTES): Promise<unknown> {
     return new Promise((resolve, reject) => {
       let size = 0;
       const chunks: Buffer[] = [];
@@ -1186,7 +1275,7 @@ export class RemoteAuthController {
       const onData = (chunk: Buffer | string): void => {
         const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         size += buffer.length;
-        if (size > MAX_REMOTE_BODY_BYTES) {
+        if (size > maxBytes) {
           fail(new RemoteRequestBodyError(413));
           return;
         }

@@ -884,12 +884,15 @@ export class ConnectorService {
     return [...new Set(directories.filter((directory): directory is string => directory !== undefined))];
   }
 
-  install(request: ConnectorInstallRequest): Promise<ConnectorInstallResult> {
-    return this.withConnectorMutation(() => this.installConnector(request));
+  install(request: ConnectorInstallRequest, assertActive?: () => Promise<void>): Promise<ConnectorInstallResult> {
+    return this.withConnectorMutation(() => this.installConnector(request, assertActive), assertActive);
   }
 
-  private withConnectorMutation<T>(mutation: () => Promise<T>): Promise<T> {
-    const result = this.mutationQueue.then(mutation);
+  private withConnectorMutation<T>(mutation: () => Promise<T>, assertActive?: () => Promise<void>): Promise<T> {
+    const result = this.mutationQueue.then(async () => {
+      await assertActive?.();
+      return mutation();
+    });
     this.mutationQueue = result.then(
       (): void => undefined,
       (): void => undefined
@@ -897,7 +900,10 @@ export class ConnectorService {
     return result;
   }
 
-  private async installConnector(request: ConnectorInstallRequest): Promise<ConnectorInstallResult> {
+  private async installConnector(
+    request: ConnectorInstallRequest,
+    assertActive?: () => Promise<void>
+  ): Promise<ConnectorInstallResult> {
     await this.credentialsRestored;
     const id = request.connectorId.trim();
     const detail = await this.get(id);
@@ -912,10 +918,13 @@ export class ConnectorService {
     let mcpServers: string[] = [];
     let mcpInstallation: ConnectorMcpInstallation | undefined;
     let credentialsPersisted = false;
+    let cliInstallationStarted = false;
     const previousCredentials = this.credentialEnvironments.get(id) ?? this.legacyCredentialEnvironments.get(id);
     const { credentials, setupHeaderFields } = this.validateConnectorCredentials(detail, request.credentials);
+    await assertActive?.();
     try {
-      skillInstallation = await this.installSkills(id, installSkills ? detail.skillNames : []);
+      skillInstallation = await this.installSkills(id, installSkills ? detail.skillNames : [], assertActive);
+      await assertActive?.();
       skillsInstalled = skillInstallation.skillNames;
       const credentialsProvided = Object.keys(credentials).length > 0;
       const needsCredentials = installMcp && detail.hasTokenSchema && !credentialsProvided;
@@ -927,6 +936,7 @@ export class ConnectorService {
         warningCodes.push('credentials_required');
       }
       const credentialEnvironment = { ...credentials };
+      await assertActive?.();
       if (installMcp && detail.mcp && !needsCredentials) {
         mcpInstallation = await this.installMcp(
           id,
@@ -936,17 +946,31 @@ export class ConnectorService {
           hasStandardOAuth(detail.plugin),
           warnings,
           warningCodes,
-          credentialEnvironment
+          credentialEnvironment,
+          assertActive
         );
         mcpServers = mcpInstallation.names;
       }
+      await assertActive?.();
       if (Object.keys(credentialEnvironment).length > 0) {
         await this.persistCredentials(id, credentialEnvironment);
         credentialsPersisted = true;
       }
       let cliInstalled = false;
-      if (installCli && detail.cli)
-        cliInstalled = await this.installCli(id, detail.cli, detail.version, warnings, warningCodes);
+      await assertActive?.();
+      if (installCli && detail.cli) {
+        cliInstalled = await this.installCli(
+          id,
+          detail.cli,
+          detail.version,
+          warnings,
+          warningCodes,
+          assertActive,
+          () => {
+            cliInstallationStarted = true;
+          }
+        );
+      }
       const status: ConnectorInstallResult['status'] = needsCredentials
         ? 'needs_credentials'
         : warnings.length > 0
@@ -968,6 +992,7 @@ export class ConnectorService {
         status,
       };
       registry.items = [...registry.items.filter((item) => item.id !== id), next];
+      await assertActive?.();
       await saveRegistry(registry);
       await this.commitSkillInstallation(skillInstallation);
       return {
@@ -1005,7 +1030,8 @@ export class ConnectorService {
         rollbackErrors.push(rollbackError);
       }
       try {
-        await fs.rm(getConnectorCliVersionDirectory(id, detail.version), { recursive: true, force: true });
+        if (cliInstallationStarted)
+          await fs.rm(getConnectorCliVersionDirectory(id, detail.version), { recursive: true, force: true });
       } catch (rollbackError) {
         rollbackErrors.push(rollbackError);
       }
@@ -1025,7 +1051,10 @@ export class ConnectorService {
   }
 
   /** Replace credentials while retaining the installed connector version and owned assets. */
-  updateCredentials(request: ConnectorCredentialsUpdateRequest): Promise<ConnectorCredentialsUpdateResult> {
+  updateCredentials(
+    request: ConnectorCredentialsUpdateRequest,
+    assertActive?: () => Promise<void>
+  ): Promise<ConnectorCredentialsUpdateResult> {
     return this.withConnectorMutation(async () => {
       let auditId: string | undefined;
       try {
@@ -1045,6 +1074,7 @@ export class ConnectorService {
         const initializeMcp = record.status === 'needs_credentials' && record.hasMcp;
         let mcpInstallation: ConnectorMcpInstallation | undefined;
         let credentialsPersisted = false;
+        await assertActive?.();
         try {
           if (record.installedMcpServers.length > 0 || initializeMcp) {
             if (!detail.mcp) throw new ConnectorBundleError('Installed connector MCP configuration is unavailable');
@@ -1066,11 +1096,14 @@ export class ConnectorService {
               hasStandardOAuth(detail.plugin),
               warnings,
               warningCodes,
-              credentialEnvironment
+              credentialEnvironment,
+              assertActive
             );
           }
+          await assertActive?.();
           await this.persistCredentials(record.id, credentialEnvironment, true);
           credentialsPersisted = true;
+          await assertActive?.();
           if (initializeMcp && mcpInstallation) {
             const registry = await readRegistry();
             registry.items = registry.items.map((item) =>
@@ -1085,6 +1118,7 @@ export class ConnectorService {
                   }
                 : item
             );
+            await assertActive?.();
             await saveRegistry(registry);
           }
         } catch (error) {
@@ -1114,7 +1148,7 @@ export class ConnectorService {
         console.warn('[ConnectorService] credentials_update_failed', auditId);
         throw new ConnectorBundleError('Unable to update connector credentials');
       }
-    });
+    }, assertActive);
   }
 
   private async installedCredentialMetadata(
@@ -1220,10 +1254,10 @@ export class ConnectorService {
     return { credentials: { ...credentials }, setupHeaderFields };
   }
 
-  uninstall(id: string): Promise<ConnectorUninstallResult> {
+  uninstall(id: string, assertActive?: () => Promise<void>): Promise<ConnectorUninstallResult> {
     return this.withConnectorMutation<ConnectorUninstallResult>(async () => {
       try {
-        await this.uninstallConnector(id);
+        await this.uninstallConnector(id, assertActive);
         return { success: true };
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
@@ -1232,13 +1266,14 @@ export class ConnectorService {
         }
         throw error;
       }
-    });
+    }, assertActive);
   }
 
-  private async uninstallConnector(id: string): Promise<void> {
+  private async uninstallConnector(id: string, assertActive?: () => Promise<void>): Promise<void> {
     await this.credentialsRestored;
     const record = (await readRegistry()).items.find((item) => item.id === id);
     if (!record) return;
+    await assertActive?.();
     await fs.rm(path.join(getDataPath(), 'runtime', CONNECTOR_RUNTIME_DIRECTORY, 'cli', id), {
       recursive: true,
       force: true,
@@ -1258,11 +1293,12 @@ export class ConnectorService {
     await saveRegistry(registry);
   }
 
-  checkUpdates(): Promise<ConnectorUpdateCheckResult> {
+  checkUpdates(assertActive?: () => Promise<void>): Promise<ConnectorUpdateCheckResult> {
     return this.withConnectorMutation(async () => {
       const result = await this.bundle.refreshFromRemote();
       const snapshot = await this.bundle.loadSnapshot();
       const registry = await readRegistry();
+      await assertActive?.();
       const installedById = new Map(registry.items.map((item) => [item.id, item]));
       const updates = snapshot.connectors
         .filter((item) => {
@@ -1271,11 +1307,15 @@ export class ConnectorService {
         })
         .map((item) => Object.assign({}, item, { updateAvailable: true }));
       return { ...result, updates };
-    });
+    }, assertActive);
   }
 
   /** Stage and replace the complete owned skill trees, retaining backups until installation commits. */
-  private async installSkills(id: string, skillNames: string[]): Promise<ConnectorSkillInstallation> {
+  private async installSkills(
+    id: string,
+    skillNames: string[],
+    assertActive?: () => Promise<void>
+  ): Promise<ConnectorSkillInstallation> {
     const registry = await readRegistry();
     const previousNames = registry.items.find((item) => item.id === id)?.installedSkills ?? [];
     let roots = getSkillRoots().map((root) => path.resolve(root));
@@ -1371,6 +1411,7 @@ export class ConnectorService {
       if (stagedNames.size !== desired.size) throw new ConnectorBundleError('Connector skill files are unavailable');
     }
 
+    await assertActive?.();
     try {
       for (const root of roots) {
         await fs.mkdir(root, { recursive: true });
@@ -1406,6 +1447,7 @@ export class ConnectorService {
       }
       for (const transaction of installation.roots) {
         for (const change of transaction.changes) {
+          await assertActive?.();
           if (change.previousExisted) {
             await fs.rename(change.target, change.backup);
             change.previousMoved = true;
@@ -1487,7 +1529,8 @@ export class ConnectorService {
     useOAuth: boolean,
     warnings: string[],
     warningCodes: ConnectorInstallWarningCode[],
-    credentialEnvironment: Record<string, string>
+    credentialEnvironment: Record<string, string>,
+    assertActive?: () => Promise<void>
   ): Promise<ConnectorMcpInstallation> {
     const servers = normalizeMcpServers(payload);
     // Removed optional credentials must never resolve from this host's previous managed secrets.
@@ -1539,7 +1582,7 @@ export class ConnectorService {
     const names: string[] = [];
     for (const [name, source] of Object.entries(servers)) {
       if (!isRecord(source)) throw new ConnectorBundleError('Invalid connector MCP server configuration');
-      const input = await this.prepareMcpRuntime(id, source, warnings, warningCodes);
+      const input = await this.prepareMcpRuntime(id, source, warnings, warningCodes, assertActive);
       const headerFields = setupHeaderFields[name] ?? {};
       openCodeMcp[name] = toOpenCodeServer(input, credentials, headerFields, useOAuth);
       if (Array.isArray(input.disabledTools)) {
@@ -1583,8 +1626,10 @@ export class ConnectorService {
     codex.mcp_servers = codexMcp;
     this.assertCredentialEnvironmentAvailable(id, credentialEnvironment);
     const installation = { names, openCodeContent, codexContent, openCodeToolSettings };
+    await assertActive?.();
     try {
       await writeAtomically(getOpenCodeConfigPath(), `${JSON.stringify(openCode, null, 2)}\n`);
+      await assertActive?.();
       await writeAtomically(getCodexConfigPath(), stringifyCodexConnectorConfig(codex));
     } catch (error) {
       await this.restoreMcpConfiguration(installation);
@@ -1760,7 +1805,8 @@ export class ConnectorService {
     id: string,
     input: Record<string, unknown>,
     warnings: string[],
-    warningCodes: ConnectorInstallWarningCode[]
+    warningCodes: ConnectorInstallWarningCode[],
+    assertActive?: () => Promise<void>
   ): Promise<Record<string, unknown>> {
     const type = normalizeServerType(input.type);
     if (!['', 'stdio', 'local'].includes(type) || !isRecord(input.runtime) || input.runtime.type !== 'node') {
@@ -1770,6 +1816,7 @@ export class ConnectorService {
     const dataPath = getDataPath();
     let nodeExecutable = findManagedNodeExecutableSync(dataPath);
     if (!nodeExecutable) {
+      await assertActive?.();
       try {
         await ipcBridge.systemSettings.ensureNodeRuntime.invoke({
           scope: { kind: 'mcp', id: `connector:${id}` },
@@ -1844,16 +1891,20 @@ export class ConnectorService {
     cli: Record<string, unknown>,
     version: string | undefined,
     warnings: string[],
-    warningCodes: ConnectorInstallWarningCode[]
+    warningCodes: ConnectorInstallWarningCode[],
+    assertActive?: () => Promise<void>,
+    onInstallationStarted?: () => void
   ): Promise<boolean> {
     const dataPath = getDataPath();
     const installRoot = getConnectorCliVersionDirectory(id, version);
     const connectorRoot = path.join(installRoot, 'connector');
     const files = await this.bundle.listConnectorFiles(id);
+    await assertActive?.();
     await Promise.all(
       files.map(async (relative) => {
         if (!relative || relative.endsWith('/')) return;
         const target = path.join(connectorRoot, relative);
+        onInstallationStarted?.();
         await fs.mkdir(path.dirname(target), { recursive: true });
         await fs.writeFile(target, await this.bundle.readConnectorFile(id, relative));
       })
@@ -1865,6 +1916,7 @@ export class ConnectorService {
     );
     let nodeExecutable = findManagedNodeExecutableSync(dataPath);
     if (!nodeExecutable && cli.runtime && isRecord(cli.runtime) && cli.runtime.type === 'node') {
+      await assertActive?.();
       try {
         await ipcBridge.systemSettings.ensureNodeRuntime.invoke({
           scope: { kind: 'mcp', id: `connector:${id}` },
@@ -1942,15 +1994,13 @@ export class ConnectorService {
       .filter(Boolean)
       .join(path.delimiter);
     if (process.platform === 'win32') commandEnv.Path = commandEnv.PATH;
+    await assertActive?.();
+    onInstallationStarted?.();
     await fs.mkdir(prefix, { recursive: true });
-    await initCommands.reduce(
-      (previous, command) => previous.then(() => this.runConnectorCommand(command, installRoot, commandEnv)),
-      Promise.resolve()
-    );
-    await versionCheckCommands.reduce(
-      (previous, command) => previous.then(() => this.runConnectorCommand(command, installRoot, commandEnv)),
-      Promise.resolve()
-    );
+    for (const command of [...initCommands, ...versionCheckCommands]) {
+      await assertActive?.();
+      await this.runConnectorCommand(command, installRoot, commandEnv);
+    }
     return true;
   }
 

@@ -13,6 +13,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
+import marketStyles from '../SkillMarket/SkillMarket.module.css';
 import {
   getConnectorSearchText,
   getLocalizedConnectorDescription,
@@ -90,16 +91,16 @@ const ConnectorMarket: React.FC = () => {
   }, [error, filteredItems.length, hasMore, isLoading, visibleCount]);
 
   return (
-    <div className='h-full min-h-0 flex flex-col max-w-1600px mx-auto w-full box-border px-32px py-28px'>
-      <div className='flex-shrink-0 pb-20px'>
+    <div className={`${marketStyles.content} ${marketStyles.marketContent} h-full min-w-0`}>
+      <div className={`${marketStyles.toolbar} ${marketStyles.header}`}>
         <SettingsPageHeader
           title={t('settings.connectorMarket.title')}
           description={replaceConnectorBrand(t('settings.connectorMarket.description'))}
           sticky={false}
           actions={
-            <div className='flex min-w-0 flex-wrap items-center justify-end gap-10px'>
+            <div className={marketStyles.headerActions}>
               <AionSearchInput
-                className='w-260px max-w-full'
+                className={marketStyles.search}
                 value={keyword}
                 placeholder={t('settings.connectorMarket.searchPlaceholder')}
                 onChange={setKeyword}
@@ -132,11 +133,11 @@ const ConnectorMarket: React.FC = () => {
       ) : items.length === 0 ? (
         <Empty description={t('settings.connectorMarket.empty')} />
       ) : (
-        <div ref={resultsRef} className='flex-1 min-h-0 overflow-y-auto overscroll-contain pb-32px'>
+        <div ref={resultsRef} className={marketStyles.results}>
           <div className='flex items-center justify-end mb-16px text-12px text-t-secondary' aria-live='polite'>
             {t('settings.connectorMarket.total', { count: filteredItems.length, language: i18n.language })}
           </div>
-          <div className='grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-14px'>
+          <div className={styles.grid}>
             {items.map((item) => (
               <ConnectorCard
                 key={item.id}

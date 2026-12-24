@@ -12,6 +12,7 @@ export {
   type PersistedRemoteSession,
   type RemoteIdentity,
   type RemoteSkillMarketOperation,
+  type RemoteConnectorOperation,
 } from './auth/index.js';
 export { startStaticServer, stopStaticServer } from './static-server.js';
 export type { StaticServerOptions, StaticServerHandle } from './static-server.js';

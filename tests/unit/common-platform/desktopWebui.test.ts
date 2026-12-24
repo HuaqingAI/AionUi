@@ -9,7 +9,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { IncomingMessage } from 'node:http';
+import { IncomingMessage, type ServerResponse } from 'node:http';
 import { Socket } from 'node:net';
 import { FileRemoteSessionStore, type PersistedRemoteSession } from '@aionui/web-host';
 import type { WebHostHandle, WebHostOptions } from '@aionui/web-host';
@@ -162,6 +162,35 @@ describe('desktop WebUI lifecycle', () => {
       tunnelState: 'unavailable',
     });
     expect(statusChangedMock).toHaveBeenCalledWith(status);
+  });
+
+  it('routes paired browser connector requests to the configured desktop service', async () => {
+    const connectors = vi.fn(async () => [{ id: 'crm' }]);
+    webui.configureDesktopWebUIIdentity(
+      service,
+      async () => ({}),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      connectors
+    );
+    const store = new FileRemoteSessionStore(path.join(profile.directory, 'webui', 'sessions.json'));
+    await store.save([savedSession()]);
+    await webui.startDesktopWebUI({ allowRemote: true });
+    const req = browserRequest();
+    req.url = '/api/remote/connectors/installed';
+    const res = { statusCode: 0, setHeader: vi.fn(), end: vi.fn() };
+
+    await startWebHostMock.mock.calls[0][0].remoteAuth!.handleRequest(req, res as unknown as ServerResponse);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.end).toHaveBeenCalledWith(JSON.stringify({ success: true, data: [{ id: 'crm' }] }));
+    expect(connectors).toHaveBeenCalledWith(
+      'installed',
+      undefined,
+      expect.objectContaining({ identity: desktopIdentity, assertActive: expect.any(Function) })
+    );
   });
 
   it('rejects a listener failure, cleans up and permits a later start', async () => {

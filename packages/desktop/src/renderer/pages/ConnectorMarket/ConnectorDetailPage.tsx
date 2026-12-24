@@ -11,8 +11,9 @@ import React, { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import useSWR from 'swr';
-import styles from '../SkillMarket/SkillMarket.module.css';
+import skillMarketStyles from '../SkillMarket/SkillMarket.module.css';
 import ConnectorCredentialsModal from './ConnectorCredentialsModal';
+import styles from './ConnectorMarket.module.css';
 import {
   getConnectorInstallWarningKeys,
   getLocalizedConnectorDescription,
@@ -69,17 +70,17 @@ const ConnectorDetailPage: React.FC = () => {
   if (error || !data) return <Empty description={t('settings.connectorMarket.loadFailed')} />;
 
   return (
-    <div className='h-full overflow-y-auto px-24px py-20px'>
+    <div className={`${styles.detailPage} h-full overflow-y-auto`}>
       <Button
         type='text'
         icon={<ArrowLeft size={16} fill='currentColor' />}
-        className={styles.backButton}
+        className={skillMarketStyles.backButton}
         onClick={() => void navigate('/connectors-market')}
       >
         {t('settings.connectorMarket.back')}
       </Button>
       <Card className='mt-16px max-w-900px'>
-        <div className='flex items-start gap-14px'>
+        <div className={styles.detailHeader}>
           <div className='size-52px rd-12px bg-fill-2 flex items-center justify-center shrink-0'>
             {data.iconDataUrl ? (
               <img src={data.iconDataUrl} alt='' loading='lazy' decoding='async' className='size-40px object-contain' />
@@ -87,7 +88,7 @@ const ConnectorDetailPage: React.FC = () => {
               <Puzzle theme='outline' size='28' className='text-t-secondary' />
             )}
           </div>
-          <div className='flex-1 min-w-0'>
+          <div className={`${styles.detailText} min-w-0`}>
             <h1 className='text-22px font-600 m-0'>{getLocalizedConnectorName(data, i18n.language)}</h1>
             <p className='text-13px text-t-secondary mt-8px'>
               {getLocalizedConnectorDescription(data, i18n.language) || t('settings.connectorMarket.noDescription')}
@@ -105,7 +106,7 @@ const ConnectorDetailPage: React.FC = () => {
           <Button
             type='primary'
             size='small'
-            className='!h-32px !rounded-8px !px-14px !m-0'
+            className={`${styles.detailInstallButton} !h-32px !rounded-8px !px-14px !m-0`}
             loading={installing}
             disabled={installing}
             onClick={() => {
@@ -126,7 +127,7 @@ const ConnectorDetailPage: React.FC = () => {
             <div className='font-500 mb-8px'>{t('settings.connectorMarket.recommendedPrompts')}</div>
             <div className='flex flex-col gap-6px text-13px text-t-secondary'>
               {examples.map((example) => (
-                <div key={example} className='px-10px py-8px bg-fill-1 rd-8px'>
+                <div key={example} className={`${styles.detailText} px-10px py-8px bg-fill-1 rd-8px`}>
                   {example}
                 </div>
               ))}

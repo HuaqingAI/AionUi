@@ -6,9 +6,75 @@
   font-weight: 500;
 }
 
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
+  gap: 14px;
+}
+
+.detailPage {
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 20px 24px;
+}
+
+.detailHeader {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 14px;
+}
+
+.detailText {
+  overflow-wrap: anywhere;
+}
+
+.detailInstallButton {
+  align-self: start;
+  justify-self: end;
+}
+
+.credentialsModal:global(.arco-modal) {
+  max-width: calc(100vw - 32px);
+  overflow-wrap: anywhere;
+}
+
+.credentialsHelpLink:global(.arco-link) {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .credentialsHelpLink:global(.arco-link),
 .credentialsHelpLink:global(.arco-link):visited,
 .credentialsHelpLink:global(.arco-link):hover,
 .credentialsHelpLink:global(.arco-link):active {
   color: var(--info) !important;
+}
+
+@media (max-width: 640px) {
+  .detailPage {
+    padding: 16px;
+  }
+
+  .detailHeader {
+    grid-template-columns: 52px minmax(0, 1fr);
+  }
+
+  .detailInstallButton {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  .credentialsModal:global(.arco-modal) {
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+  }
+
+  .credentialsModal :global(.arco-modal-header) {
+    height: auto;
+    min-height: 48px;
+    padding-block: 12px;
+    padding-inline: 40px;
+  }
 }

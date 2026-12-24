@@ -1339,7 +1339,7 @@ export const dialog = {
   },
 };
 
-function desktopSkillProvider<Data, Params = void>(key: string, operation: string, method: 'GET' | 'POST' = 'GET') {
+function desktopRemoteProvider<Data, Params = void>(key: string, path: string, method: 'GET' | 'POST' = 'GET') {
   const native = bridge.buildProvider<Data, Params>(key);
   return {
     ...native,
@@ -1347,8 +1347,25 @@ function desktopSkillProvider<Data, Params = void>(key: string, operation: strin
       if (typeof window === 'undefined' || isElectronRenderer()) {
         return (native.invoke as (params?: Params) => Promise<Data>)(params);
       }
-      const path = `/api/remote/skill-market/${operation}`;
-      if (method === 'POST') return httpRequest<Data>('POST', path, params);
+      if (
+        (path === '/api/remote/connectors/install' || path === '/api/remote/connectors/update-credentials') &&
+        params &&
+        typeof params === 'object' &&
+        'credentials' in params &&
+        params.credentials &&
+        typeof params.credentials === 'object' &&
+        Object.keys(params.credentials).length > 0
+      ) {
+        const protocol = window.location?.protocol;
+        const hostname = window.location?.hostname;
+        if (
+          protocol !== 'https:' &&
+          !(protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(hostname ?? ''))
+        ) {
+          return Promise.reject(new Error('Connector credentials require HTTPS or a loopback connection'));
+        }
+      }
+      if (method === 'POST') return httpRequest<Data>('POST', path, params ?? {});
       const query = params === undefined ? '' : `?params=${encodeURIComponent(JSON.stringify(params))}`;
       return httpRequest<Data>('GET', `${path}${query}`);
     }) as typeof native.invoke,
@@ -1357,52 +1374,58 @@ function desktopSkillProvider<Data, Params = void>(key: string, operation: strin
 
 /** Electron and paired browsers share the desktop's marketplace service and installation queue. */
 export const skillMarket = {
-  capabilities: desktopSkillProvider<SkillMarketResult<SkillMarketCapabilities>>(
+  capabilities: desktopRemoteProvider<SkillMarketResult<SkillMarketCapabilities>>(
     'skill-market.capabilities',
-    'capabilities'
+    '/api/remote/skill-market/capabilities'
   ),
-  categories: desktopSkillProvider<SkillMarketResult<SkillMarketCategory[]>>('skill-market.categories', 'categories'),
-  list: desktopSkillProvider<SkillMarketResult<SkillMarketPage>, SkillMarketQuery>('skill-market.list', 'list'),
-  detail: desktopSkillProvider<SkillMarketResult<SkillMarketDetail>, SkillMarketDetailRequest>(
+  categories: desktopRemoteProvider<SkillMarketResult<SkillMarketCategory[]>>(
+    'skill-market.categories',
+    '/api/remote/skill-market/categories'
+  ),
+  list: desktopRemoteProvider<SkillMarketResult<SkillMarketPage>, SkillMarketQuery>(
+    'skill-market.list',
+    '/api/remote/skill-market/list'
+  ),
+  detail: desktopRemoteProvider<SkillMarketResult<SkillMarketDetail>, SkillMarketDetailRequest>(
     'skill-market.detail',
-    'detail'
+    '/api/remote/skill-market/detail'
   ),
-  files: desktopSkillProvider<SkillMarketResult<SkillMarketFile[]>, SkillMarketFilesRequest>(
+  files: desktopRemoteProvider<SkillMarketResult<SkillMarketFile[]>, SkillMarketFilesRequest>(
     'skill-market.files',
-    'files'
+    '/api/remote/skill-market/files'
   ),
-  file: desktopSkillProvider<SkillMarketResult<SkillMarketFileContent>, SkillMarketFileRequest>(
+  file: desktopRemoteProvider<SkillMarketResult<SkillMarketFileContent>, SkillMarketFileRequest>(
     'skill-market.file',
-    'file'
+    '/api/remote/skill-market/file'
   ),
-  download: desktopSkillProvider<SkillMarketResult<SkillMarketDownload>, SkillMarketFilesRequest>(
+  download: desktopRemoteProvider<SkillMarketResult<SkillMarketDownload>, SkillMarketFilesRequest>(
     'skill-market.download',
-    'download'
+    '/api/remote/skill-market/download'
   ),
-  versions: desktopSkillProvider<SkillMarketResult<SkillMarketVersion[]>, SkillMarketRef>(
+  versions: desktopRemoteProvider<SkillMarketResult<SkillMarketVersion[]>, SkillMarketRef>(
     'skill-market.versions',
-    'versions'
+    '/api/remote/skill-market/versions'
   ),
-  evaluation: desktopSkillProvider<SkillMarketResult<SkillMarketEvaluation | null>, SkillMarketRef>(
+  evaluation: desktopRemoteProvider<SkillMarketResult<SkillMarketEvaluation | null>, SkillMarketRef>(
     'skill-market.evaluation',
-    'evaluation'
+    '/api/remote/skill-market/evaluation'
   ),
-  install: desktopSkillProvider<SkillMarketResult<SkillMarketOperation>, SkillMarketInstallRequest>(
+  install: desktopRemoteProvider<SkillMarketResult<SkillMarketOperation>, SkillMarketInstallRequest>(
     'skill-market.install',
-    'install',
+    '/api/remote/skill-market/install',
     'POST'
   ),
-  status: desktopSkillProvider<SkillMarketResult<SkillMarketOperation>, SkillMarketOperationRequest>(
+  status: desktopRemoteProvider<SkillMarketResult<SkillMarketOperation>, SkillMarketOperationRequest>(
     'skill-market.install-status',
-    'status'
+    '/api/remote/skill-market/status'
   ),
-  active: desktopSkillProvider<SkillMarketResult<SkillMarketOperation[]>>(
+  active: desktopRemoteProvider<SkillMarketResult<SkillMarketOperation[]>>(
     'skill-market.active-installations',
-    'active'
+    '/api/remote/skill-market/active'
   ),
-  recover: desktopSkillProvider<SkillMarketResult<SkillMarketOperation>, SkillMarketOperationRequest>(
+  recover: desktopRemoteProvider<SkillMarketResult<SkillMarketOperation>, SkillMarketOperationRequest>(
     'skill-market.recover-registration',
-    'recover',
+    '/api/remote/skill-market/recover',
     'POST'
   ),
   localMetadata: desktopReadableProvider<SkillMarketResult<Record<string, SkillDisplayMetadata>>>(
@@ -1413,31 +1436,54 @@ export const skillMarket = {
 
 /** Coordinate desktop imports/deletes with market installs while retaining the WebUI HTTP API. */
 export const skillMutations = {
-  import: desktopSkillProvider<SkillMutationResult<SkillImportResult>, { skill_path: string }>(
+  import: desktopRemoteProvider<SkillMutationResult<SkillImportResult>, { skill_path: string }>(
     'skills.mutate.import',
-    'import-local',
+    '/api/remote/skill-market/import-local',
     'POST'
   ),
-  delete: desktopSkillProvider<SkillMutationResult<void>, { skill_name: string }>(
+  delete: desktopRemoteProvider<SkillMutationResult<void>, { skill_name: string }>(
     'skills.mutate.delete',
-    'delete-local',
+    '/api/remote/skill-market/delete-local',
     'POST'
   ),
 };
 
 export const connectors = {
-  bundleStatus: bridge.buildProvider<ConnectorBundleStatus, void>('connectors.bundle-status'),
-  list: bridge.buildProvider<ConnectorCatalogResponse, void>('connectors.list'),
-  get: bridge.buildProvider<ConnectorDetail, { id: string }>('connectors.get'),
-  icon: bridge.buildProvider<ConnectorIconResponse, { id: string }>('connectors.icon'),
-  install: bridge.buildProvider<ConnectorInstallResult, ConnectorInstallRequest>('connectors.install'),
-  credentialsSchema: bridge.buildProvider<Record<string, unknown>, { id: string }>('connectors.credentials-schema'),
-  updateCredentials: bridge.buildProvider<ConnectorCredentialsUpdateResult, ConnectorCredentialsUpdateRequest>(
-    'connectors.update-credentials'
+  bundleStatus: desktopRemoteProvider<ConnectorBundleStatus>(
+    'connectors.bundle-status',
+    '/api/remote/connectors/bundle-status'
   ),
-  uninstall: bridge.buildProvider<ConnectorUninstallResult, { id: string }>('connectors.uninstall'),
-  installed: bridge.buildProvider<ConnectorInstalledItem[], void>('connectors.installed'),
-  checkUpdates: bridge.buildProvider<ConnectorUpdateCheckResult, void>('connectors.check-updates'),
+  list: desktopRemoteProvider<ConnectorCatalogResponse>('connectors.list', '/api/remote/connectors/list'),
+  get: desktopRemoteProvider<ConnectorDetail, { id: string }>('connectors.get', '/api/remote/connectors/get'),
+  icon: desktopRemoteProvider<ConnectorIconResponse, { id: string }>('connectors.icon', '/api/remote/connectors/icon'),
+  install: desktopRemoteProvider<ConnectorInstallResult, ConnectorInstallRequest>(
+    'connectors.install',
+    '/api/remote/connectors/install',
+    'POST'
+  ),
+  credentialsSchema: desktopRemoteProvider<Record<string, unknown>, { id: string }>(
+    'connectors.credentials-schema',
+    '/api/remote/connectors/credentials-schema'
+  ),
+  updateCredentials: desktopRemoteProvider<ConnectorCredentialsUpdateResult, ConnectorCredentialsUpdateRequest>(
+    'connectors.update-credentials',
+    '/api/remote/connectors/update-credentials',
+    'POST'
+  ),
+  uninstall: desktopRemoteProvider<ConnectorUninstallResult, { id: string }>(
+    'connectors.uninstall',
+    '/api/remote/connectors/uninstall',
+    'POST'
+  ),
+  installed: desktopRemoteProvider<ConnectorInstalledItem[]>(
+    'connectors.installed',
+    '/api/remote/connectors/installed'
+  ),
+  checkUpdates: desktopRemoteProvider<ConnectorUpdateCheckResult>(
+    'connectors.check-updates',
+    '/api/remote/connectors/check-updates',
+    'POST'
+  ),
 };
 
 async function unwrapSkillMutation<T>(result: SkillMutationResult<T>, method: string, path: string): Promise<T> {

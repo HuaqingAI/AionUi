@@ -41,17 +41,19 @@ const ConnectorRow: React.FC<{
   return (
     <div
       role='listitem'
-      className={`${styles.row} flex items-start gap-12px sm:gap-16px p-14px bg-base rd-12px border border-transparent hover:border-border-2 transition-colors`}
+      className={`${styles.row} grid items-start gap-12px sm:gap-16px p-14px bg-base rd-12px border border-transparent hover:border-border-2 transition-colors`}
     >
       <div className='shrink-0 mt-2px'>
         <ConnectorIcon item={item} size={40} />
       </div>
       <div className='min-w-0 flex-1 flex flex-col justify-center gap-4px'>
-        <div className='flex min-w-0 items-center gap-8px'>
+        <div className={`${styles.identityHeader} flex min-w-0 items-center gap-8px`}>
           <h3 className='min-w-0 text-14px font-semibold text-t-primary/90 truncate m-0' title={name}>
             {name}
           </h3>
-          <div className='flex shrink-0 items-center gap-6px whitespace-nowrap text-12px text-t-secondary'>
+          <div
+            className={`${styles.metadata} flex shrink-0 items-center gap-6px whitespace-nowrap text-12px text-t-secondary`}
+          >
             <span>
               {version}
               {item.installedSkills.length > 0 &&
@@ -73,7 +75,7 @@ const ConnectorRow: React.FC<{
           {description}
         </p>
       </div>
-      <div className='flex shrink-0 self-center flex-col sm:flex-row items-center gap-8px'>
+      <div className={`${styles.rowActions} flex shrink-0 self-center items-center gap-8px`}>
         {item.hasTokenSchema && (
           <Button loading={configureLoading} disabled={configureDisabled} onClick={onConfigure}>
             {t('settings.connectorSettings.configure')}
@@ -214,7 +216,7 @@ const ConnectorSettings: React.FC = () => {
 
   return (
     <SettingsPageWrapper contentClassName='max-w-1200px'>
-      <div className='flex flex-col gap-16px'>
+      <div className={`${styles.page} flex flex-col gap-16px`}>
         <SettingsPageHeader
           data-testid='connectors-header'
           title={t('settings.connectorSettings.title')}

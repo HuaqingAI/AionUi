@@ -1,3 +1,53 @@
+.page {
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.row {
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+}
+
+.rowActions {
+  flex-direction: row;
+}
+
+@container (max-width: 620px) {
+  .page > div:first-child > div:first-child {
+    flex-wrap: wrap;
+  }
+
+  .page > div:first-child :global(h1),
+  .page > div:first-child :global(h1) + div {
+    flex-basis: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .row {
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+
+  .row .identityHeader {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+
+  .row .metadata {
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: wrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .rowActions {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}
+
 @media (hover: hover) and (pointer: fine) {
   .row .uninstallButton {
     opacity: 0;

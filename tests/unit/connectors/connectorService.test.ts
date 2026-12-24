@@ -1886,6 +1886,158 @@ describe('connector MCP configuration', () => {
     expect(JSON.parse(await readFile(registryPath, 'utf8')).items).toHaveLength(2);
   });
 
+  it.each(['install', 'updateCredentials', 'uninstall', 'checkUpdates'] as const)(
+    'rejects a revoked remote %s after waiting for the shared mutation queue',
+    async (operation) => {
+      let release!: () => void;
+      let started!: () => void;
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const queued = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const refresh = vi.spyOn(ConnectorBundleService.prototype, 'refreshFromRemote').mockResolvedValue({
+        checkedAt: 1,
+        changed: false,
+        bundleSha256: 'bundle',
+      });
+      const first = service.checkUpdates(async () => {
+        started();
+        await blocked;
+      });
+      await queued;
+      let active = true;
+      const assertActive = async () => {
+        if (!active) throw new Error('Remote session is no longer active');
+      };
+      const pending =
+        operation === 'install'
+          ? service.install({ connectorId }, assertActive)
+          : operation === 'updateCredentials'
+            ? service.updateCredentials({ connectorId, credentials: { CRM_API_KEY: 'new-key' } }, assertActive)
+            : operation === 'uninstall'
+              ? service.uninstall(connectorId, assertActive)
+              : service.checkUpdates(assertActive);
+      const rejected = expect(pending).rejects.toThrow('Remote session is no longer active');
+      active = false;
+      release();
+
+      await first;
+      await rejected;
+      expect(refresh).toHaveBeenCalledOnce();
+      await expect(readFile(registryPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+  );
+
+  it('rejects a remote install revoked while loading connector metadata before writing agent configuration', async () => {
+    let active = true;
+    vi.mocked(service.get).mockImplementationOnce(async () => {
+      active = false;
+      return detail;
+    });
+
+    await expect(
+      service.install({ connectorId, credentials: { CRM_API_KEY: 'test-crm-key' } }, async () => {
+        if (!active) throw new Error('Remote session is no longer active');
+      })
+    ).rejects.toThrow('Remote session is no longer active');
+    await expect(readFile(openCodePath)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(readFile(registryPath)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('rolls back both agent configurations when a remote installation is revoked during MCP setup', async () => {
+    let active = true;
+    const rename = fs.rename;
+    vi.spyOn(fs, 'rename').mockImplementation(async (source, destination) => {
+      await rename(source, destination);
+      if (destination === codexPath) active = false;
+    });
+
+    await expect(
+      service.install({ connectorId, credentials: { CRM_API_KEY: 'test-crm-key' } }, async () => {
+        if (!active) throw new Error('Remote session is no longer active');
+      })
+    ).rejects.toThrow('Remote session is no longer active');
+    await expect(readFile(openCodePath)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(readFile(codexPath)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('preserves the existing connector installation when a remote reinstall is revoked during skill staging', async () => {
+    const bundle = { files: { 'skills/crm/SKILL.md': 'Installed skill' } };
+    mockConnectorSkillBundle(bundle);
+    detail = { ...detail, hasSkills: true, skillNames: ['crm'] };
+    await service.install({ connectorId, credentials: { CRM_API_KEY: 'old-key' } });
+    const cliFile = path.join(fixture.root, 'runtime', 'connectors', 'cli', connectorId, '0.1.0', 'installed.txt');
+    await mkdir(path.dirname(cliFile), { recursive: true });
+    await writeFile(cliFile, 'Installed CLI');
+    let active = true;
+    vi.mocked(ConnectorBundleService.prototype.readConnectorFile).mockImplementationOnce(async () => {
+      active = false;
+      return Buffer.from('Replacement skill');
+    });
+
+    await expect(
+      service.install({ connectorId }, async () => {
+        if (!active) throw new Error('Remote session is no longer active');
+      })
+    ).rejects.toThrow('Remote session is no longer active');
+    await expectConnectorSkillFiles(path.join(fixture.root, 'runtime'), { 'crm/SKILL.md': 'Installed skill' });
+    expect(await readFile(cliFile, 'utf8')).toBe('Installed CLI');
+    expect(JSON.parse(await readFile(registryPath, 'utf8')).items[0].installedVersion).toBe('0.1.0');
+  });
+
+  it('restores the previous connector credentials when the remote session is revoked during replacement', async () => {
+    await service.install({ connectorId, credentials: { CRM_API_KEY: 'old-key' } });
+    const credentialsPath = path.join(fixture.root, 'runtime', 'connectors', 'credentials.json');
+    const previous = await readFile(credentialsPath, 'utf8');
+    let active = true;
+    const rename = fs.rename;
+    vi.spyOn(fs, 'rename').mockImplementation(async (source, destination) => {
+      await rename(source, destination);
+      if (destination === credentialsPath) active = false;
+    });
+
+    await expect(
+      service.updateCredentials({ connectorId, credentials: { CRM_API_KEY: 'new-key' } }, async () => {
+        if (!active) throw new Error('Remote session is no longer active');
+      })
+    ).rejects.toThrow('Unable to update connector credentials');
+    expect(await readFile(credentialsPath, 'utf8')).toBe(previous);
+    expect(process.env.CRM_API_KEY).toBe('old-key');
+  });
+
+  it('preserves the existing CLI when a same-version remote reinstall is revoked while listing its files', async () => {
+    detail = {
+      ...detail,
+      hasCli: true,
+      cli: {},
+      hasMcp: false,
+      mcp: undefined,
+      hasTokenSchema: false,
+      tokenSchema: undefined,
+      plugin: undefined,
+    };
+    const listFiles = vi.spyOn(ConnectorBundleService.prototype, 'listConnectorFiles').mockResolvedValue([]);
+    await service.install({ connectorId });
+    const cliFile = path.join(fixture.root, 'runtime', 'connectors', 'cli', connectorId, '0.1.0', 'installed.txt');
+    await writeFile(cliFile, 'Installed CLI');
+    const registry = await readFile(registryPath, 'utf8');
+    let active = true;
+    listFiles.mockImplementationOnce(async () => {
+      active = false;
+      return ['cli/replacement.js'];
+    });
+
+    await expect(
+      service.install({ connectorId }, async () => {
+        if (!active) throw new Error('Remote session is no longer active');
+      })
+    ).rejects.toThrow('Remote session is no longer active');
+    expect(await readFile(cliFile, 'utf8')).toBe('Installed CLI');
+    expect(await readFile(registryPath, 'utf8')).toBe(registry);
+  });
+
   it('keeps legacy credential aliases working when one raw field conflicts and restores subsequent connectors', async () => {
     for (const field of [
       'API_KEY',

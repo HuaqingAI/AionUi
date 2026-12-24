@@ -96,6 +96,7 @@ const ConnectorCredentialsModal: React.FC<{
     <Modal
       visible
       unmountOnExit
+      className={styles.credentialsModal}
       title={title || t('settings.connectorMarket.credentialsTitle')}
       confirmLoading={submitting}
       okText={submitText ?? t('common.save')}

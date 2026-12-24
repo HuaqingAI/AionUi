@@ -3,7 +3,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { assistants, conversation, fs, skillMarket } from '@/common/adapter/ipcBridge';
+import { assistants, connectors, conversation, fs, skillMarket } from '@/common/adapter/ipcBridge';
 import type { AssistantDetail } from '@/common/types/agent/assistantTypes';
 import { BackendHttpError } from '@/common/adapter/httpBridge';
 import { detachedAssistantSkillSettingKey } from '@/common/config/clientSettings';
@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   webSkillMetadata: vi.fn(),
   nativeSkillMetadata: vi.fn(),
   nativeMarket: vi.fn(),
+  nativeConnector: vi.fn(),
   nativeImportSkill: vi.fn(),
   nativeDeleteSkill: vi.fn(),
   httpRequest: vi.fn(),
@@ -43,7 +44,7 @@ vi.mock('@/common/platform/bridge', () => ({
           'skill-market.local-metadata': mocks.nativeSkillMetadata,
           'skills.mutate.import': mocks.nativeImportSkill,
           'skills.mutate.delete': mocks.nativeDeleteSkill,
-        }[channel] ?? mocks.nativeMarket;
+        }[channel] ?? (channel.startsWith('connectors.') ? mocks.nativeConnector : mocks.nativeMarket);
       return { provider: vi.fn(), invoke };
     }),
     buildEmitter: vi.fn(() => ({
@@ -103,12 +104,12 @@ vi.mock('@/common/adapter/httpBridge', async (importOriginal) => {
   };
 });
 
-type WindowWithElectron = { electronAPI?: unknown };
+type WindowWithElectron = { electronAPI?: unknown; location?: URL };
 
 const setElectron = (present: boolean): void => {
   // The production adapter detects Electron through the preload API exposed on window.
   const win = globalThis as unknown as { window?: WindowWithElectron };
-  if (!win.window) win.window = {};
+  if (!win.window) win.window = { location: new URL('https://remote.example.test') };
   if (present) win.window.electronAPI = { emit: vi.fn(), on: vi.fn() };
   else delete win.window.electronAPI;
   mocks.getBaseUrl.mockReturnValue(present ? 'http://127.0.0.1:13400' : '');
@@ -509,6 +510,124 @@ describe('installed skill selections', () => {
     await expect(assistants.update.invoke({ id: 'assistant-example', enabled_skills: ['installed'] })).rejects.toThrow(
       'Binding update failed'
     );
+  });
+});
+
+describe('ipcBridge connector platform dispatch', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.httpRequest.mockReset().mockResolvedValue({});
+    mocks.nativeConnector.mockReset();
+    setElectron(false);
+  });
+
+  afterEach(() => {
+    delete (globalThis as unknown as { window?: WindowWithElectron }).window;
+  });
+
+  it.each([
+    { operation: 'bundle-status', invoke: () => connectors.bundleStatus.invoke() },
+    { operation: 'list', invoke: () => connectors.list.invoke() },
+    { operation: 'installed', invoke: () => connectors.installed.invoke() },
+    { operation: 'get', invoke: () => connectors.get.invoke({ id: 'crm' }), params: { id: 'crm' } },
+    { operation: 'icon', invoke: () => connectors.icon.invoke({ id: 'crm' }), params: { id: 'crm' } },
+    {
+      operation: 'credentials-schema',
+      invoke: () => connectors.credentialsSchema.invoke({ id: 'crm' }),
+      params: { id: 'crm' },
+    },
+  ])(
+    'reads connector $operation through the desktop HTTP gateway in a browser',
+    async ({ operation, invoke, params }) => {
+      const result = { operation };
+      mocks.httpRequest.mockResolvedValueOnce(result);
+      await expect(invoke()).resolves.toEqual(result);
+      const query = params ? `?params=${encodeURIComponent(JSON.stringify(params))}` : '';
+      expect(mocks.httpRequest).toHaveBeenCalledWith('GET', `/api/remote/connectors/${operation}${query}`);
+      expect(mocks.nativeConnector).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    {
+      operation: 'install',
+      invoke: () => connectors.install.invoke({ connectorId: 'crm', credentials: { API_KEY: 'connector-secret' } }),
+      body: { connectorId: 'crm', credentials: { API_KEY: 'connector-secret' } },
+    },
+    {
+      operation: 'update-credentials',
+      invoke: () =>
+        connectors.updateCredentials.invoke({ connectorId: 'crm', credentials: { API_KEY: 'connector-secret' } }),
+      body: { connectorId: 'crm', credentials: { API_KEY: 'connector-secret' } },
+    },
+    {
+      operation: 'uninstall',
+      invoke: () => connectors.uninstall.invoke({ id: 'crm' }),
+      body: { id: 'crm' },
+    },
+    { operation: 'check-updates', invoke: () => connectors.checkUpdates.invoke(), body: {} },
+  ])(
+    'submits connector $operation as POST without putting credentials in the URL',
+    async ({ operation, invoke, body }) => {
+      await invoke();
+      expect(mocks.httpRequest).toHaveBeenCalledWith('POST', `/api/remote/connectors/${operation}`, body);
+      expect(mocks.nativeConnector).not.toHaveBeenCalled();
+    }
+  );
+
+  it('retains native connector installation inside Electron', async () => {
+    setElectron(true);
+    const request = { connectorId: 'crm', installMcp: true };
+    const result = { connectorId: 'crm', status: 'installed' };
+    mocks.nativeConnector.mockResolvedValueOnce(result);
+    await expect(connectors.install.invoke(request)).resolves.toEqual(result);
+    expect(mocks.nativeConnector).toHaveBeenCalledWith(request);
+    expect(mocks.httpRequest).not.toHaveBeenCalled();
+  });
+
+  it.each(['https://remote.example.test', 'http://localhost:25809', 'http://127.0.0.1:25809', 'http://[::1]:25809'])(
+    'allows connector credentials over %s',
+    async (origin) => {
+      (globalThis as unknown as { window: WindowWithElectron }).window.location = new URL(origin);
+      const request = { connectorId: 'crm', credentials: { TOKEN: 'connector-token' } };
+
+      await connectors.updateCredentials.invoke(request);
+
+      expect(mocks.httpRequest).toHaveBeenCalledWith('POST', '/api/remote/connectors/update-credentials', request);
+    }
+  );
+
+  it.each(['http://192.168.1.10:25809', 'http://localhost.evil.test', 'http://127.0.0.1.evil.test'])(
+    'blocks connector credential submission before sending over %s',
+    async (origin) => {
+      (globalThis as unknown as { window: WindowWithElectron }).window.location = new URL(origin);
+      const request = { connectorId: 'crm', credentials: { TOKEN: 'connector-token' } };
+
+      await expect(connectors.install.invoke(request)).rejects.toThrow('Connector credentials require HTTPS');
+      await expect(connectors.updateCredentials.invoke(request)).rejects.toThrow('Connector credentials require HTTPS');
+      expect(mocks.httpRequest).not.toHaveBeenCalled();
+    }
+  );
+
+  it('allows connector installation without submitted credentials on a local network', async () => {
+    (globalThis as unknown as { window: WindowWithElectron }).window.location = new URL('http://192.168.1.10:25809');
+    const request = { connectorId: 'crm', credentials: {} };
+
+    await connectors.install.invoke(request);
+
+    expect(mocks.httpRequest).toHaveBeenCalledWith('POST', '/api/remote/connectors/install', request);
+  });
+
+  it('propagates gateway failures instead of falling back to desktop IPC in a browser', async () => {
+    const error = new BackendHttpError({
+      method: 'POST',
+      path: '/api/remote/connectors/uninstall',
+      status: 403,
+      body: {},
+    });
+    mocks.httpRequest.mockRejectedValueOnce(error);
+    await expect(connectors.uninstall.invoke({ id: 'crm' })).rejects.toBe(error);
+    expect(mocks.nativeConnector).not.toHaveBeenCalled();
   });
 });
 

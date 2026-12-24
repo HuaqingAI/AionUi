@@ -34,6 +34,7 @@ let readDesktopInfo: RemoteAuthControllerOptions['getDesktopInfo'];
 let runAssistantSync: RemoteAuthControllerOptions['syncAssistants'];
 let runCheckin: RemoteAuthControllerOptions['checkin'];
 let runSkillMarket: RemoteAuthControllerOptions['skillMarket'];
+let runConnectors: RemoteAuthControllerOptions['connectors'];
 let tunnelService: RemoteTunnelService | undefined;
 
 /** Attach the authenticated desktop identity before WebUI can be enabled. */
@@ -43,13 +44,15 @@ export function configureDesktopWebUIIdentity(
   syncAssistants?: RemoteAuthControllerOptions['syncAssistants'],
   getTunnelAccess?: () => Promise<TunnelAccess | null>,
   checkin?: RemoteAuthControllerOptions['checkin'],
-  skillMarket?: RemoteAuthControllerOptions['skillMarket']
+  skillMarket?: RemoteAuthControllerOptions['skillMarket'],
+  connectors?: RemoteAuthControllerOptions['connectors']
 ): void {
   identityService = service;
   readDesktopInfo = getDesktopInfo;
   runAssistantSync = syncAssistants;
   runCheckin = checkin;
   runSkillMarket = skillMarket;
+  runConnectors = connectors;
   if (getTunnelAccess) {
     tunnelService = new RemoteTunnelService({
       getAccess: getTunnelAccess,
@@ -295,6 +298,7 @@ export function startDesktopWebUI(opts: { port?: number; allowRemote?: boolean }
       syncAssistants: runAssistantSync,
       checkin: runCheckin,
       skillMarket: runSkillMarket,
+      connectors: runConnectors,
       getDesktopInfo: (desktopOperation, query) => {
         if (!readDesktopInfo) throw new Error('Remote desktop information is unavailable');
         return readDesktopInfo(desktopOperation, query);

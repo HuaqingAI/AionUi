@@ -9,4 +9,5 @@ export {
   type RemoteDesktopOperation,
   type RemoteIdentity,
   type RemoteSkillMarketOperation,
+  type RemoteConnectorOperation,
 } from './RemoteAuthController.js';

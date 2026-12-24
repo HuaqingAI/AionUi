@@ -21,6 +21,7 @@ import { copyDirectoryRecursively, getConfigPath, getDataPath, resolveCliSafePat
 import { BackendHttpError, isBackendHttpError } from '@/common/adapter/httpBridge';
 import { deleteSkillAndDetachAssistants } from '@/common/adapter/ipcBridge';
 import { connectorService } from '@process/services/connectors';
+import type { ConnectorCredentialsUpdateRequest, ConnectorInstallRequest } from '@/common/types/agent/connector';
 import type {
   SkillDisplayMetadata,
   SkillImportResult,
@@ -38,6 +39,7 @@ import type { CoreRequestContext } from '@process/services/hth/coreIdentityServi
 import { createSkillMarketService, SkillMarketError, toSkillMarketError } from '@process/services/skills/market';
 
 type RemoteSkillMarketHandler = NonNullable<RemoteAuthControllerOptions['skillMarket']>;
+type RemoteConnectorHandler = NonNullable<RemoteAuthControllerOptions['connectors']>;
 
 const REMOTE_SKILL_MARKET_FIELDS: Record<Parameters<RemoteSkillMarketHandler>[0], readonly string[]> = {
   capabilities: [],
@@ -249,13 +251,10 @@ export function initSkillMarketBridge(options: {
   return { localMetadata: handlers.localMetadata, remoteRequest };
 }
 
-export function initApplicationBridgeCore(): void {
-  const skillFiles = createSkillFileService();
-  ipcBridge.fs.listSkillFiles.provider(({ skill_location }) => skillFiles.list(skill_location));
-  ipcBridge.fs.readSkillFile.provider(({ skill_location, relative_path }) =>
-    skillFiles.read(skill_location, relative_path)
-  );
-
+/** Share the desktop connector runtime with paired browsers through the authenticated WebUI gateway. */
+export function initConnectorBridge(options: { captureContext: () => Promise<CoreRequestContext> }): {
+  remoteRequest: RemoteConnectorHandler;
+} {
   ipcBridge.connectors.bundleStatus.provider(() => connectorService.bundleStatus());
   ipcBridge.connectors.list.provider(() => connectorService.list());
   ipcBridge.connectors.get.provider(({ id }) => connectorService.get(id));
@@ -266,6 +265,142 @@ export function initApplicationBridgeCore(): void {
   ipcBridge.connectors.uninstall.provider(({ id }) => connectorService.uninstall(id));
   ipcBridge.connectors.installed.provider(() => connectorService.installed());
   ipcBridge.connectors.checkUpdates.provider(() => connectorService.checkUpdates());
+
+  const remoteRequest: RemoteConnectorHandler = async (operation, params, context) => {
+    await context.assertActive();
+    const fields: Record<Parameters<RemoteConnectorHandler>[0], readonly string[]> = {
+      'bundle-status': [],
+      list: [],
+      get: ['id'],
+      icon: ['id'],
+      install: ['connectorId', 'installMcp', 'installCli', 'installSkills', 'credentials'],
+      'credentials-schema': ['id'],
+      'update-credentials': ['connectorId', 'credentials'],
+      uninstall: ['id'],
+      installed: [],
+      'check-updates': [],
+    };
+    if (
+      !Object.hasOwn(fields, operation) ||
+      (params !== undefined &&
+        (!params ||
+          Array.isArray(params) ||
+          ![Object.prototype, null].includes(Object.getPrototypeOf(params)) ||
+          Object.keys(params).some((key) => !fields[operation].includes(key))))
+    ) {
+      throw new Error('Invalid remote connector request');
+    }
+    const request = params ?? {};
+    const idField = fields[operation].includes('id')
+      ? 'id'
+      : fields[operation].includes('connectorId')
+        ? 'connectorId'
+        : undefined;
+    if (
+      idField &&
+      (!Object.hasOwn(request, idField) ||
+        typeof request[idField] !== 'string' ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/.test(request[idField]))
+    ) {
+      throw new Error('Invalid remote connector request');
+    }
+    for (const flag of ['installMcp', 'installCli', 'installSkills']) {
+      if (Object.hasOwn(request, flag) && typeof request[flag] !== 'boolean') {
+        throw new Error('Invalid remote connector request');
+      }
+    }
+    if (operation === 'update-credentials' && !Object.hasOwn(request, 'credentials')) {
+      throw new Error('Invalid remote connector request');
+    }
+    if (Object.hasOwn(request, 'credentials')) {
+      const credentials = request.credentials;
+      if (
+        !credentials ||
+        typeof credentials !== 'object' ||
+        Array.isArray(credentials) ||
+        ![Object.prototype, null].includes(Object.getPrototypeOf(credentials)) ||
+        Object.keys(credentials).length > 128 ||
+        Object.entries(credentials).some(
+          ([name, value]) =>
+            !/^[A-Za-z_][A-Za-z0-9_]{0,255}$/.test(name) ||
+            ['__proto__', 'prototype', 'constructor'].includes(name) ||
+            typeof value !== 'string' ||
+            value.length > 32768 ||
+            /[\r\n]/.test(value) ||
+            value.includes(String.fromCharCode(0))
+        )
+      ) {
+        throw new Error('Invalid remote connector request');
+      }
+    }
+
+    let bound: CoreRequestContext;
+    try {
+      bound = await options.captureContext();
+    } catch {
+      await context.assertActive();
+      throw new Error('Desktop connector service is unavailable');
+    }
+    const assertCurrent = async () => {
+      bound.assertCurrent();
+      if (bound.scope !== context.identity.id) throw new Error('Remote connector identity changed');
+      await context.assertActive();
+      bound.assertCurrent();
+    };
+    await assertCurrent();
+    let result: unknown;
+    try {
+      switch (operation) {
+        case 'bundle-status':
+          result = connectorService.bundleStatus();
+          break;
+        case 'list':
+          result = await connectorService.list();
+          break;
+        case 'get':
+          result = await connectorService.get(request.id as string);
+          break;
+        case 'icon':
+          result = await connectorService.icon(request.id as string);
+          break;
+        case 'credentials-schema':
+          result = await connectorService.credentialsSchema(request.id as string);
+          break;
+        case 'installed':
+          result = await connectorService.installed();
+          break;
+        case 'install':
+          result = await connectorService.install(request as ConnectorInstallRequest, assertCurrent);
+          break;
+        case 'update-credentials':
+          result = await connectorService.updateCredentials(
+            request as ConnectorCredentialsUpdateRequest,
+            assertCurrent
+          );
+          break;
+        case 'uninstall':
+          result = await connectorService.uninstall(request.id as string, assertCurrent);
+          break;
+        case 'check-updates':
+          result = await connectorService.checkUpdates(assertCurrent);
+          break;
+      }
+    } catch {
+      await assertCurrent();
+      throw new Error('Connector operation failed');
+    }
+    await assertCurrent();
+    return result;
+  };
+  return { remoteRequest };
+}
+
+export function initApplicationBridgeCore(): void {
+  const skillFiles = createSkillFileService();
+  ipcBridge.fs.listSkillFiles.provider(({ skill_location }) => skillFiles.list(skill_location));
+  ipcBridge.fs.readSkillFile.provider(({ skill_location, relative_path }) =>
+    skillFiles.read(skill_location, relative_path)
+  );
 
   // application.systemInfo is served by the backend via HTTP; updateSystemInfo
   // and getPath below remain buildProvider (true IPC) because they need

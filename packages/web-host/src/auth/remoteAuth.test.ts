@@ -176,6 +176,7 @@ describe('remote browser authorization', () => {
   let syncAssistants: ReturnType<typeof vi.fn<NonNullable<RemoteAuthControllerOptions['syncAssistants']>>>;
   let checkin: ReturnType<typeof vi.fn<NonNullable<RemoteAuthControllerOptions['checkin']>>>;
   let skillMarket: ReturnType<typeof vi.fn<NonNullable<RemoteAuthControllerOptions['skillMarket']>>>;
+  let connectors: ReturnType<typeof vi.fn<NonNullable<RemoteAuthControllerOptions['connectors']>>>;
 
   beforeEach(() => {
     randomIntMock.mockClear();
@@ -188,6 +189,7 @@ describe('remote browser authorization', () => {
     createBackendSession = vi.fn(async (user) => ({ identity: { ...user }, headers: { ...CORE_HEADERS } }));
     getDesktopInfo = vi.fn(async (operation) => ({ operation, available: true }));
     skillMarket = vi.fn(async (operation) => ({ success: true, data: { operation } }));
+    connectors = vi.fn(async (operation) => ({ operation }));
     syncAssistants = vi.fn(async () => ({ success: true, imported: 0, packages: [] }));
     checkin = vi.fn(async () => ({
       quota_awarded: 500000,
@@ -202,6 +204,7 @@ describe('remote browser authorization', () => {
       syncAssistants,
       checkin,
       skillMarket,
+      connectors,
     });
   });
 
@@ -1542,6 +1545,404 @@ describe('remote browser authorization', () => {
 
       expect([res.statusCode, JSON.parse(res.body).code]).toEqual([503, 'REMOTE_SKILL_MARKET_UNAVAILABLE']);
       expect(skillMarket).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('desktop-hosted connectors', () => {
+    it.each(['bundle-status', 'list', 'get', 'icon', 'credentials-schema', 'installed'] as const)(
+      'returns the authenticated %s result through the desktop service',
+      async (operation) => {
+        const paired = await pair(controller);
+        const params = ['get', 'icon', 'credentials-schema'].includes(operation) ? { id: 'crm' } : undefined;
+        const query = params ? `?params=${encodeURIComponent(JSON.stringify(params))}` : '';
+        const res = await handle(
+          controller,
+          request(`/api/remote/connectors/${operation}${query}`, { cookies: paired.cookies, origin: null })
+        );
+
+        expect([res.statusCode, JSON.parse(res.body), res.headers['cache-control']]).toEqual([
+          200,
+          { success: true, data: { operation } },
+          'no-store',
+        ]);
+        expect(connectors).toHaveBeenCalledWith(operation, params, { identity, assertActive: expect.any(Function) });
+        expect(
+          await controller.authorizeRequest(request(`/api/remote/connectors/${operation}`, { cookies: paired.cookies }))
+        ).toBeNull();
+      }
+    );
+
+    it.each(['install', 'update-credentials', 'uninstall', 'check-updates'] as const)(
+      'forwards authenticated %s JSON without returning the submitted credentials',
+      async (operation) => {
+        const paired = await pair(controller);
+        const body =
+          operation === 'check-updates'
+            ? {}
+            : operation === 'uninstall'
+              ? { id: 'crm' }
+              : { connectorId: 'crm', credentials: { API_KEY: 'private-connector-credential' } };
+        const res = await handle(
+          controller,
+          request(`/api/remote/connectors/${operation}`, {
+            method: 'POST',
+            cookies: paired.cookies,
+            csrf: paired.csrf,
+            body,
+          })
+        );
+
+        expect([res.statusCode, JSON.parse(res.body)]).toEqual([200, { success: true, data: { operation } }]);
+        expect(connectors).toHaveBeenCalledWith(operation, body, { identity, assertActive: expect.any(Function) });
+        expect(
+          JSON.stringify([res.body, vi.mocked(console.info).mock.calls, vi.mocked(console.warn).mock.calls])
+        ).not.toContain('private-connector-credential');
+      }
+    );
+
+    it.each([
+      { operation: 'list', method: 'GET', paired: false, origin: ORIGIN, csrf: 'valid', status: 401 },
+      { operation: 'install', method: 'POST', paired: false, origin: ORIGIN, csrf: 'valid', status: 401 },
+      {
+        operation: 'list',
+        method: 'GET',
+        paired: true,
+        origin: 'https://attacker.example',
+        csrf: 'valid',
+        status: 403,
+      },
+      { operation: 'install', method: 'POST', paired: true, origin: null, csrf: 'valid', status: 403 },
+      { operation: 'update-credentials', method: 'POST', paired: true, origin: ORIGIN, csrf: '', status: 403 },
+      { operation: 'uninstall', method: 'POST', paired: true, origin: ORIGIN, csrf: 'wrong', status: 403 },
+      {
+        operation: 'check-updates',
+        method: 'POST',
+        paired: true,
+        origin: 'https://attacker.example',
+        csrf: 'valid',
+        status: 403,
+      },
+    ])('rejects unsafe $method $operation with paired=$paired and CSRF=$csrf', async (input) => {
+      const paired = input.paired ? await pair(controller) : undefined;
+      const res = await handle(
+        controller,
+        request(`/api/remote/connectors/${input.operation}`, {
+          method: input.method,
+          cookies: paired?.cookies,
+          csrf: input.csrf === 'valid' ? paired?.csrf : input.csrf || undefined,
+          origin: input.origin,
+          body: {},
+        })
+      );
+
+      expect(res.statusCode).toBe(input.status);
+      expect(connectors).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { operation: 'constructor', method: 'GET', status: 404 },
+      { operation: '__proto__', method: 'GET', status: 404 },
+      { operation: 'install/extra', method: 'POST', status: 404 },
+      { operation: 'install', method: 'GET', status: 405 },
+      { operation: 'list', method: 'POST', status: 405 },
+      { operation: 'check-updates', method: 'GET', status: 405 },
+    ])('rejects $method $operation outside its allowlist', async ({ operation, method, status }) => {
+      const paired = await pair(controller);
+      const res = await handle(
+        controller,
+        request(`/api/remote/connectors/${operation}`, { method, cookies: paired.cookies, csrf: paired.csrf, body: {} })
+      );
+
+      expect(res.statusCode).toBe(status);
+      expect(connectors).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { method: 'GET', operation: 'get', query: '?params=[]', rawBody: undefined, status: 400 },
+      { method: 'GET', operation: 'get', query: '?params={}&params={}', rawBody: undefined, status: 400 },
+      { method: 'POST', operation: 'install', query: '?credentials=secret', rawBody: '{}', status: 400 },
+      { method: 'POST', operation: 'install', query: '', rawBody: 'null', status: 400 },
+      { method: 'POST', operation: 'install', query: '', rawBody: '{', status: 400 },
+    ])('rejects invalid $method $operation input before desktop dispatch', async (input) => {
+      const paired = await pair(controller);
+      const res = await handle(
+        controller,
+        request(`/api/remote/connectors/${input.operation}${input.query}`, {
+          method: input.method,
+          cookies: paired.cookies,
+          csrf: paired.csrf,
+          rawBody: input.rawBody,
+        })
+      );
+
+      expect(res.statusCode).toBe(input.status);
+      expect(connectors).not.toHaveBeenCalled();
+    });
+
+    it.each(['install', 'update-credentials'] as const)(
+      'rejects %s credentials over plain LAN HTTP without trusting forwarding headers',
+      async (operation) => {
+        const origin = 'http://192.168.1.20:25809';
+        const host = new URL(origin).host;
+        controller.setLocalOrigins([ORIGIN, origin]);
+        const paired = await pair(controller, { origin, host });
+        const res = await handle(
+          controller,
+          request(`/api/remote/connectors/${operation}`, {
+            origin,
+            host,
+            method: 'POST',
+            cookies: paired.cookies,
+            csrf: paired.csrf,
+            headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'localhost' },
+            body: { connectorId: 'crm', credentials: { API_KEY: 'private-connector-credential' } },
+          })
+        );
+
+        expect([res.statusCode, JSON.parse(res.body).code]).toEqual([403, 'REMOTE_SECURE_TRANSPORT_REQUIRED']);
+        expect(connectors).not.toHaveBeenCalled();
+        expect(JSON.stringify([res.body, vi.mocked(console.warn).mock.calls])).not.toContain(
+          'private-connector-credential'
+        );
+      }
+    );
+
+    it.each(['localhost', '127.0.0.1', '[::1]'])(
+      'accepts connector credentials on the exact loopback host %s',
+      async (hostname) => {
+        const origin = `http://${hostname}:25809`;
+        const host = new URL(origin).host;
+        controller.setLocalOrigins([ORIGIN, origin]);
+        const paired = await pair(controller, { origin, host });
+        const res = await handle(
+          controller,
+          request('/api/remote/connectors/update-credentials', {
+            origin,
+            host,
+            method: 'POST',
+            cookies: paired.cookies,
+            csrf: paired.csrf,
+            body: { connectorId: 'crm', credentials: { API_KEY: 'private-connector-credential' } },
+          })
+        );
+
+        expect(res.statusCode).toBe(200);
+        expect(connectors).toHaveBeenCalledOnce();
+      }
+    );
+
+    it('rejects a loopback hostname suffix when submitting connector credentials', async () => {
+      const origin = 'http://localhost.attacker.example:25809';
+      const host = new URL(origin).host;
+      controller.setLocalOrigins([ORIGIN, origin]);
+      const paired = await pair(controller, { origin, host });
+      const res = await handle(
+        controller,
+        request('/api/remote/connectors/install', {
+          origin,
+          host,
+          method: 'POST',
+          cookies: paired.cookies,
+          csrf: paired.csrf,
+          body: { connectorId: 'crm', credentials: { API_KEY: 'private-connector-credential' } },
+        })
+      );
+
+      expect([res.statusCode, JSON.parse(res.body).code]).toEqual([403, 'REMOTE_SECURE_TRANSPORT_REQUIRED']);
+      expect(connectors).not.toHaveBeenCalled();
+    });
+
+    it.each(['install', 'update-credentials'] as const)(
+      'accepts %s credentials through the authenticated HTTPS tunnel ingress',
+      async (operation) => {
+        controller.setPublicIngress(PUBLIC_INGRESS);
+        const paired = await pair(controller, PUBLIC_REQUEST);
+        const res = await handle(
+          controller,
+          request(`/api/remote/connectors/${operation}`, {
+            ...PUBLIC_REQUEST,
+            method: 'POST',
+            cookies: paired.cookies,
+            csrf: paired.csrf,
+            body: { connectorId: 'crm', credentials: { API_KEY: 'private-connector-credential' } },
+          })
+        );
+
+        expect(res.statusCode).toBe(200);
+        expect(connectors).toHaveBeenCalledOnce();
+      }
+    );
+
+    it.each(['install', 'uninstall', 'check-updates'] as const)(
+      'preserves credential-free %s over the existing LAN HTTP transport',
+      async (operation) => {
+        const origin = 'http://192.168.1.20:25809';
+        const host = new URL(origin).host;
+        controller.setLocalOrigins([ORIGIN, origin]);
+        const paired = await pair(controller, { origin, host });
+        const body =
+          operation === 'install'
+            ? { connectorId: 'crm', credentials: {} }
+            : operation === 'uninstall'
+              ? { id: 'crm' }
+              : {};
+        const res = await handle(
+          controller,
+          request(`/api/remote/connectors/${operation}`, {
+            origin,
+            host,
+            method: 'POST',
+            cookies: paired.cookies,
+            csrf: paired.csrf,
+            body,
+          })
+        );
+
+        expect(res.statusCode).toBe(200);
+        expect(connectors).toHaveBeenCalledOnce();
+      }
+    );
+
+    it('requires JSON for connector mutations', async () => {
+      const paired = await pair(controller);
+      const res = await handle(
+        controller,
+        request('/api/remote/connectors/update-credentials', {
+          method: 'POST',
+          cookies: paired.cookies,
+          csrf: paired.csrf,
+          rawBody: '{}',
+          headers: { 'content-type': 'text/plain' },
+        })
+      );
+
+      expect([res.statusCode, JSON.parse(res.body).code]).toEqual([415, 'JSON_REQUIRED']);
+      expect(connectors).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { size: 65536, status: 200 },
+      { size: 65537, status: 413 },
+    ])('bounds connector credential bodies at $size bytes with status $status', async ({ size, status }) => {
+      const paired = await pair(controller);
+      const empty = JSON.stringify({ connectorId: 'crm', credentials: { API_KEY: '' } });
+      const rawBody = JSON.stringify({ connectorId: 'crm', credentials: { API_KEY: 'x'.repeat(size - empty.length) } });
+      const res = await handle(
+        controller,
+        request('/api/remote/connectors/update-credentials', {
+          method: 'POST',
+          cookies: paired.cookies,
+          csrf: paired.csrf,
+          rawBody,
+        })
+      );
+
+      expect(res.statusCode).toBe(status);
+      expect(connectors).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    });
+
+    it('bounds connector read queries before dispatching to the desktop', async () => {
+      const paired = await pair(controller);
+      const res = await handle(
+        controller,
+        request(`/api/remote/connectors/get?params=${'x'.repeat(8193)}`, { cookies: paired.cookies })
+      );
+
+      expect([res.statusCode, JSON.parse(res.body).code]).toEqual([414, 'REMOTE_QUERY_TOO_LARGE']);
+      expect(connectors).not.toHaveBeenCalled();
+    });
+
+    it.each(['account change', 'logout', 'expiry', 'revocation', 'stop'])(
+      'prevents a deferred connector mutation after %s',
+      async (invalidation) => {
+        const paired = await pair(controller);
+        const ready = deferred<void>();
+        const mutation = vi.fn();
+        connectors.mockImplementationOnce(async (_operation, _params, context) => {
+          await ready.promise;
+          await context.assertActive();
+          mutation();
+          return { privateData: 'private-connector-data' };
+        });
+        const pending = handle(
+          controller,
+          request('/api/remote/connectors/install', {
+            method: 'POST',
+            cookies: paired.cookies,
+            csrf: paired.csrf,
+            body: {},
+          })
+        );
+        await vi.waitFor(() => expect(connectors).toHaveBeenCalledOnce());
+        if (invalidation === 'account change') identity = { id: 'account-b', username: 'Bob' };
+        else if (invalidation === 'logout')
+          await handle(controller, request('/logout', { method: 'POST', cookies: paired.cookies, csrf: paired.csrf }));
+        else if (invalidation === 'expiry') vi.setSystemTime(new Date('2027-03-01T00:00:00Z'));
+        else if (invalidation === 'stop') await controller.stop();
+        else await controller.revokeSessions();
+        ready.resolve();
+        const res = await pending;
+
+        expect([res.statusCode, JSON.parse(res.body).code]).toEqual([401, 'REMOTE_AUTH_REQUIRED']);
+        expect(mutation).not.toHaveBeenCalled();
+        expect(res.body).not.toContain('private-connector-data');
+      }
+    );
+
+    it('does not release a completed connector response after session revocation', async () => {
+      const paired = await pair(controller);
+      const completed = deferred<unknown>();
+      connectors.mockReturnValueOnce(completed.promise);
+      const pending = handle(controller, request('/api/remote/connectors/installed', { cookies: paired.cookies }));
+      await vi.waitFor(() => expect(connectors).toHaveBeenCalledOnce());
+      await controller.revokeSessions();
+      completed.resolve({ privateData: 'private-connector-data' });
+      const res = await pending;
+
+      expect([res.statusCode, JSON.parse(res.body).code]).toEqual([401, 'REMOTE_AUTH_REQUIRED']);
+      expect(res.body).not.toContain('private-connector-data');
+    });
+
+    it('audits the connector operation and server-owned identity without submitted credentials', async () => {
+      const paired = await pair(controller);
+      await handle(
+        controller,
+        request('/api/remote/connectors/update-credentials', {
+          method: 'POST',
+          cookies: paired.cookies,
+          csrf: paired.csrf,
+          body: { connectorId: 'crm', credentials: { API_KEY: 'private-connector-credential' } },
+        })
+      );
+
+      expect(console.info).toHaveBeenCalledWith('[RemoteWebUI] desktop service mutation completed', {
+        service: '/api/remote/connectors/',
+        operation: 'update-credentials',
+        identityId: 'account-a',
+        sessionId: expect.any(String),
+      });
+      expect(JSON.stringify(vi.mocked(console.info).mock.calls)).not.toContain('private-connector-credential');
+    });
+
+    it('hides connector dependency errors and credentials from transport errors and logs', async () => {
+      const paired = await pair(controller);
+      connectors.mockRejectedValueOnce(new Error('Bearer private-connector-credential'));
+      const res = await handle(controller, request('/api/remote/connectors/list', { cookies: paired.cookies }));
+
+      expect([res.statusCode, JSON.parse(res.body).code]).toEqual([502, 'REMOTE_CONNECTORS_UNAVAILABLE']);
+      expect(JSON.stringify([res.body, vi.mocked(console.warn).mock.calls])).not.toContain(
+        'private-connector-credential'
+      );
+    });
+
+    it('reports unavailable connector hosting when the desktop handler is missing', async () => {
+      await controller.stop();
+      controller = new RemoteAuthController({ localOrigins: [ORIGIN], getIdentity, createBackendSession });
+      const paired = await pair(controller);
+      const res = await handle(controller, request('/api/remote/connectors/list', { cookies: paired.cookies }));
+
+      expect([res.statusCode, JSON.parse(res.body).code]).toEqual([503, 'REMOTE_CONNECTORS_UNAVAILABLE']);
+      expect(connectors).not.toHaveBeenCalled();
     });
   });
 

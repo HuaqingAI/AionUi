@@ -234,6 +234,32 @@ describe('httpBridge', () => {
   });
 
   describe('httpPost', () => {
+    it.each(['install', 'update-credentials'])(
+      'keeps connector %s credentials out of debug logs without changing the submitted body',
+      async (operation) => {
+        vi.stubGlobal('window', { location: new URL('https://remote.example.test') });
+        vi.stubGlobal('document', {});
+        const fetchSpy = vi.fn().mockResolvedValue(Response.json({ success: true, data: {} }));
+        vi.stubGlobal('fetch', fetchSpy);
+        const debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {});
+        const body = {
+          connectorId: 'crm',
+          credentials: { TOKEN: 'connector-token', PASSWORD: 'connector-password', license: 'connector-license' },
+        };
+        const serializedBody = JSON.stringify(body);
+        const path = `/api/remote/connectors/${operation}`;
+
+        await httpRequest('POST', path, body);
+
+        expect(debugSpy).toHaveBeenCalledWith(
+          `[httpBridge] POST ${path}`,
+          JSON.stringify({ connectorId: 'crm', credentials: '[REDACTED]' })
+        );
+        expect(JSON.stringify(debugSpy.mock.calls)).not.toMatch(/connector-token|connector-password|connector-license/);
+        expect(fetchSpy.mock.calls[0][1]?.body).toBe(serializedBody);
+      }
+    );
+
     it('invoke serializes body and sends content-type header', async () => {
       const fetchSpy = vi.fn().mockResolvedValue(
         new Response(JSON.stringify({ data: { created: true } }), {
