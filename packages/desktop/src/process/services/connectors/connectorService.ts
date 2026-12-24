@@ -1771,22 +1771,9 @@ export class ConnectorService {
       managedCommand = { command: nodeExecutable, args };
     }
 
-    const hasConfiguredPath = [input.environment, input.env, input.staticEnv].some(
-      (environment) =>
-        isRecord(environment) &&
-        Object.keys(environment).some((key) =>
-          process.platform === 'win32' ? key.toUpperCase() === 'PATH' : key === 'PATH'
-        )
-    );
     return {
       ...input,
       ...managedCommand,
-      env: {
-        ...(!hasConfiguredPath
-          ? { PATH: [path.dirname(nodeExecutable), process.env.PATH ?? process.env.Path ?? ''].join(path.delimiter) }
-          : {}),
-        ...(isRecord(input.env) ? input.env : {}),
-      },
     };
   }
 

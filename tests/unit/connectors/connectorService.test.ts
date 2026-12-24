@@ -411,19 +411,17 @@ describe('connector MCP configuration', () => {
 
     expect({
       openCodeCommand: openCodeServer.command,
-      openCodeRegistry: openCodeServer.environment.npm_config_registry,
+      openCodeEnvironment: openCodeServer.environment,
       codexCommand: codexServer.command,
       codexArgs: codexServer.args,
       codexRegistry: (codexServer.env as Record<string, string>).npm_config_registry,
-      managedPath: openCodeServer.environment.PATH.startsWith(`${path.dirname(process.execPath)}${path.delimiter}`),
       runtimeWarnings: result.warningCodes.filter((code) => code.startsWith('managed_')),
     }).toEqual({
       openCodeCommand: [process.execPath, 'server.js'],
-      openCodeRegistry: 'https://first.test',
+      openCodeEnvironment: { npm_config_registry: 'https://first.test' },
       codexCommand: process.execPath,
       codexArgs: ['server.js'],
       codexRegistry: 'https://first.test',
-      managedPath: true,
       runtimeWarnings: [],
     });
   });
