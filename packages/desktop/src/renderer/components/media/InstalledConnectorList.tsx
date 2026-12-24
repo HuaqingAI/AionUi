@@ -36,13 +36,13 @@ const InstalledConnectorList: React.FC<{ items: ConnectorInstalledItem[]; showSe
       {items.map((item) => {
         const name = getLocalizedConnectorName(item, i18n.language);
         const label = (
-          <span className='flex min-w-0 items-center gap-8px text-13px text-t-primary' title={name}>
+          <span className='flex min-w-0 items-center gap-8px text-13px leading-20px text-t-primary' title={name}>
             <ConnectorIcon item={item} size={20} />
             <span className='truncate'>{name}</span>
           </span>
         );
         return (
-          <div key={item.id} className='flex min-h-36px items-center py-4px'>
+          <div key={item.id} className='box-border flex min-h-32px items-center py-4px'>
             {showSelection ? (
               <Checkbox
                 checked
