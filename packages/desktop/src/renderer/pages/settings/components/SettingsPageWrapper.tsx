@@ -10,6 +10,7 @@ import { type IExtensionSettingsTab } from '@/common/adapter/ipcBridge';
 import { useExtensionSettingsTabs } from '@/renderer/hooks/system/useExtensionSettingsTabs';
 import {
   Communication,
+  Connection,
   Computer,
   Earth,
   Info,
@@ -68,7 +69,7 @@ export function getBuiltinSettingsNavItems(t: TranslateFn): NavItem[] {
     connectors: {
       id: 'connectors',
       label: t('settings.connectors', { defaultValue: 'Connectors' }),
-      icon: <Puzzle theme='outline' size='16' />,
+      icon: <Connection theme='outline' size='16' />,
       path: 'connectors',
     },
     appearance: {

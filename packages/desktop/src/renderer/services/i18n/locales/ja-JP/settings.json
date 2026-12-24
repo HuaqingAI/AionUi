@@ -1750,7 +1750,7 @@
     "credentialsRequired": "Please fill in required credentials",
     "downloading": "コネクターをダウンロード中",
     "initializing": "コネクターを初期化中",
-    "firstDownloadHint": "初回は約 300 MB のコネクターをダウンロードします。しばらくお待ちください。",
+    "firstDownloadHint": "初回はコネクターをダウンロードします。しばらくお待ちください。",
     "downloadProgress": "ダウンロード済み {{downloaded}} / {{total}}",
     "downloadedSize": "ダウンロード済み {{downloaded}}",
     "credentialsUnavailable": "このコネクターの認証情報フォームは利用できません。認証手順を確認してください。"

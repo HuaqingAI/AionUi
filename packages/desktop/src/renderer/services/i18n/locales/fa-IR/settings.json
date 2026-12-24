@@ -1748,7 +1748,7 @@
     "credentialsRequired": "Please fill in required credentials",
     "downloading": "در حال دانلود اتصال‌دهنده‌ها",
     "initializing": "در حال راه‌اندازی اتصال‌دهنده‌ها",
-    "firstDownloadHint": "در اولین بازدید حدود ۳۰۰ مگابایت اتصال‌دهنده دانلود می‌شود. لطفاً منتظر بمانید.",
+    "firstDownloadHint": "در اولین بازدید اتصال‌دهنده‌ها دانلود می‌شوند. لطفاً منتظر بمانید.",
     "downloadProgress": "{{downloaded}} از {{total}} دانلود شد",
     "downloadedSize": "{{downloaded}} دانلود شد",
     "credentialsUnavailable": "فرم اطلاعات ورود این اتصال‌دهنده در دسترس نیست. راهنمای مجوزدهی آن را بررسی کنید."

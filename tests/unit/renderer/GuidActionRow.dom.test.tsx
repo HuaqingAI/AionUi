@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createInstance, type i18n } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,7 +12,9 @@ import React from 'react';
 import GuidActionRow from '@/renderer/pages/guid/components/GuidActionRow';
 import type { MobileActionSheetEntry } from '@/renderer/components/chat/MobileActionSheet/types';
 import type { IMcpServer } from '@/common/config/storage';
+import type { ConnectorInstalledItem } from '@/common/types/agent/connector';
 import { ipcBridge } from '@/common';
+import { SWRConfig } from 'swr';
 import enSettings from '@/renderer/services/i18n/locales/en-US/settings.json';
 import zhSettings from '@/renderer/services/i18n/locales/zh-CN/settings.json';
 
@@ -21,6 +23,10 @@ let testI18n: i18n;
 
 vi.mock('@/common', () => ({
   ipcBridge: {
+    connectors: {
+      installed: { invoke: vi.fn().mockResolvedValue([]) },
+      icon: { invoke: vi.fn().mockResolvedValue({}) },
+    },
     dialog: {
       showOpen: { invoke: vi.fn().mockResolvedValue([]) },
     },
@@ -53,7 +59,13 @@ vi.mock('@/renderer/components/chat/MobileActionSheet', () => ({
           </button>
         ))}
         {submenu?.options.map((option) => (
-          <button key={option.key} type='button' onClick={() => submenu.onSelect(option.key)}>
+          <button
+            key={option.key}
+            type='button'
+            disabled={option.disabled}
+            aria-checked={option.active}
+            onClick={() => submenu.onSelect(option.key)}
+          >
             <span>{option.label}</span>
             <span>{option.description}</span>
           </button>
@@ -77,11 +89,13 @@ vi.mock('@icon-park/react', () => {
   return {
     ArrowUp: Icon,
     Brain: Icon,
+    Connection: Icon,
     FolderOpen: Icon,
     FolderUpload: Icon,
-    Lightning: Icon,
+    Lightning: () => <span aria-hidden='true' data-testid='skill-default-icon' />,
     Paperclip: Icon,
     Plus: Icon,
+    Puzzle: Icon,
     Right: Icon,
     Search: Icon,
     Shield: Icon,
@@ -153,6 +167,7 @@ vi.mock('@arco-design/web-react', async (importOriginal) => {
           <input
             type='checkbox'
             checked={props.checked ?? false}
+            disabled={props.disabled}
             onChange={(event) => props.onChange?.(event.target.checked, event)}
           />
           {props.children}
@@ -179,35 +194,71 @@ const makeSkills = (count: number) =>
 const makeMcpServers = (count: number): IMcpServer[] =>
   Array.from({ length: count }, (_, i) => ({ id: `mcp-${i}`, name: `server-${i}` }) as IMcpServer);
 
+const installedConnectors: ConnectorInstalledItem[] = [
+  {
+    id: 'calendar',
+    name: 'Calendar connector',
+    hasMcp: true,
+    hasCli: false,
+    hasSkills: false,
+    hasIcon: true,
+    hasTokenSchema: false,
+    skillCount: 0,
+    installedAt: 1,
+    installedMcpServers: ['calendar-mcp'],
+    installedSkills: [],
+    cliInstalled: false,
+    sourceBundleSha256: 'bundle',
+  },
+  {
+    id: 'documents',
+    name: 'Documents connector',
+    hasMcp: false,
+    hasCli: false,
+    hasSkills: true,
+    hasIcon: false,
+    hasTokenSchema: false,
+    skillCount: 1,
+    installedAt: 1,
+    installedMcpServers: [],
+    installedSkills: ['documents'],
+    cliInstalled: false,
+    sourceBundleSha256: 'bundle',
+  },
+];
+
 const renderActionRow = (overrides: Partial<React.ComponentProps<typeof GuidActionRow>> = {}) =>
   render(
-    <I18nextProvider i18n={testI18n}>
-      <GuidActionRow
-        files={[]}
-        onFilesUploaded={vi.fn()}
-        modelSelectorNode={null}
-        isGeminiMode={false}
-        modelList={[]}
-        current_model={undefined}
-        setCurrentModel={vi.fn()}
-        currentAcpCachedModelInfo={null}
-        selectedAcpModel={null}
-        setSelectedAcpModel={vi.fn()}
-        selectedMode=''
-        onModeSelect={vi.fn()}
-        allSkills={makeSkills(8)}
-        disabledBuiltinSkills={[]}
-        enabledSkills={[]}
-        onToggleSkill={vi.fn()}
-        mcpServers={makeMcpServers(8)}
-        selectedMcpServerIds={[]}
-        onToggleMcpServer={vi.fn()}
-        loading={false}
-        isButtonDisabled={false}
-        onSend={vi.fn()}
-        {...overrides}
-      />
-    </I18nextProvider>
+    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, shouldRetryOnError: false }}>
+      <I18nextProvider i18n={testI18n}>
+        <GuidActionRow
+          files={[]}
+          onFilesUploaded={vi.fn()}
+          onFilesPicked={vi.fn()}
+          modelSelectorNode={null}
+          isGeminiMode={false}
+          modelList={[]}
+          current_model={undefined}
+          setCurrentModel={vi.fn()}
+          currentAcpCachedModelInfo={null}
+          selectedAcpModel={null}
+          setSelectedAcpModel={vi.fn()}
+          selectedMode=''
+          onModeSelect={vi.fn()}
+          allSkills={makeSkills(8)}
+          disabledBuiltinSkills={[]}
+          enabledSkills={[]}
+          onToggleSkill={vi.fn()}
+          mcpServers={makeMcpServers(8)}
+          selectedMcpServerIds={[]}
+          onToggleMcpServer={vi.fn()}
+          loading={false}
+          isButtonDisabled={false}
+          onSend={vi.fn()}
+          {...overrides}
+        />
+      </I18nextProvider>
+    </SWRConfig>
   );
 
 describe('GuidActionRow skill/MCP submenu search', () => {
@@ -216,6 +267,8 @@ describe('GuidActionRow skill/MCP submenu search', () => {
     environment.isMobile = false;
     environment.isDesktop = true;
     environment.realMenu = false;
+    vi.mocked(ipcBridge.connectors.installed.invoke).mockResolvedValue([]);
+    vi.mocked(ipcBridge.connectors.icon.invoke).mockResolvedValue({});
     testI18n = createInstance();
     await testI18n.init({
       lng: 'en-US',
@@ -229,6 +282,7 @@ describe('GuidActionRow skill/MCP submenu search', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   it('offers both host files and device upload in the mobile WebUI action sheet', () => {
@@ -239,6 +293,75 @@ describe('GuidActionRow skill/MCP submenu search', () => {
     expect(screen.getByTestId('attach-host-files')).toHaveTextContent('Add files');
     expect(screen.getByTestId('attach-my-device')).toHaveTextContent('Upload from device');
   });
+
+  it.each([false, true])('shows marketplace skill icons and a default for other skills on mobile=%s', (isMobile) => {
+    environment.isMobile = isMobile;
+    renderActionRow({
+      allSkills: [
+        { name: 'market-skill', description: '', isAuto: false, iconUrl: 'https://example.test/market.png' },
+        { name: 'uploaded-skill', description: '', source: 'custom', isAuto: false },
+        { name: 'builtin-skill', description: '', source: 'builtin', isAuto: true },
+      ],
+      mcpServers: [],
+    });
+    if (isMobile) fireEvent.click(screen.getByTestId('skills'));
+    const rowFor = (name: string) =>
+      isMobile ? screen.getByRole('button', { name }) : screen.getByRole('checkbox', { name }).closest('label')!;
+
+    const image = rowFor('market-skill').querySelector('img');
+    expect(image).toHaveAttribute('src', 'https://example.test/market.png');
+    expect(within(rowFor('uploaded-skill')).getByTestId('skill-default-icon')).toBeInTheDocument();
+    expect(within(rowFor('builtin-skill')).getByTestId('skill-default-icon')).toBeInTheDocument();
+    fireEvent.error(image!);
+    expect(within(rowFor('market-skill')).getByTestId('skill-default-icon')).toBeInTheDocument();
+  });
+
+  it.each([false, true])(
+    'lists all installed connectors as permanently checked with icons on mobile=%s',
+    async (isMobile) => {
+      environment.isMobile = isMobile;
+      vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+          constructor(private readonly callback: IntersectionObserverCallback) {}
+          observe(target: Element): void {
+            this.callback(
+              [{ isIntersecting: true, target } as IntersectionObserverEntry],
+              this as unknown as IntersectionObserver
+            );
+          }
+          disconnect(): void {}
+          unobserve(): void {}
+        }
+      );
+      vi.mocked(ipcBridge.connectors.installed.invoke).mockResolvedValue(installedConnectors);
+      vi.mocked(ipcBridge.connectors.icon.invoke).mockResolvedValue({ dataUrl: 'data:image/png;base64,aWNvbg==' });
+      const onToggleSkill = vi.fn();
+      const onToggleMcpServer = vi.fn();
+      renderActionRow({ allSkills: [], mcpServers: [], onToggleSkill, onToggleMcpServer });
+      if (isMobile) fireEvent.click(await screen.findByTestId('connectors'));
+
+      const rows = await Promise.all(
+        installedConnectors.map((connector) =>
+          screen.findByRole(isMobile ? 'button' : 'checkbox', { name: connector.name })
+        )
+      );
+      for (const row of rows) {
+        if (isMobile) expect(row).toHaveAttribute('aria-checked', 'true');
+        else expect(row).toBeChecked();
+        expect(row).toBeDisabled();
+        fireEvent.click(row);
+      }
+      const calendarLabel = isMobile
+        ? screen.getByRole('button', { name: 'Calendar connector' })
+        : screen.getByRole('checkbox', { name: 'Calendar connector' }).closest('label')!;
+      await waitFor(() =>
+        expect(calendarLabel.querySelector('img')).toHaveAttribute('src', 'data:image/png;base64,aWNvbg==')
+      );
+      expect(onToggleSkill).not.toHaveBeenCalled();
+      expect(onToggleMcpServer).not.toHaveBeenCalled();
+    }
+  );
 
   it('adds files selected from the host picker in mobile WebUI', async () => {
     environment.isMobile = true;

@@ -30,7 +30,7 @@ import type {
 import { getSystemDir } from '@process/utils/initStorage';
 import { getDataPath } from '@process/utils/utils';
 import { findManagedNodeExecutableSync } from '@process/startup/opencodeStartup';
-import { ConnectorBundleError, ConnectorBundleService } from './connectorBundleService';
+import { buildWorkbuddyMcpPayload, ConnectorBundleError, ConnectorBundleService } from './connectorBundleService';
 
 const execFileAsync = promisify(execFile);
 const REGISTRY_FILE = 'registry.json';
@@ -215,6 +215,25 @@ function connectorCredentialFields(schema: Record<string, unknown> | undefined):
   return Object.keys(schema.properties).map((key) => ({ key, required: required.includes(key) }));
 }
 
+function connectorCredentialDefaults(schema: Record<string, unknown> | undefined): Record<string, string> {
+  const defaults: Record<string, string> = {};
+  if (Array.isArray(schema?.fields)) {
+    for (const field of schema.fields) {
+      if (!isRecord(field) || typeof field.key !== 'string') continue;
+      const value = field.defaultValue ?? field.default;
+      if (typeof value === 'string') defaults[field.key] = value;
+    }
+    return defaults;
+  }
+  if (!isRecord(schema?.properties)) return defaults;
+  for (const [key, property] of Object.entries(schema.properties)) {
+    if (!isRecord(property)) continue;
+    const value = property.default;
+    if (typeof value === 'string') defaults[key] = value;
+  }
+  return defaults;
+}
+
 function legacyCredentialEnvironmentName(connectorId: string, field: string): string {
   return `AIONUI_CONNECTOR_${connectorId}_${field}`.replace(/[^A-Za-z0-9_]/g, '_').toUpperCase();
 }
@@ -261,6 +280,37 @@ function resolveMcpEnvironmentValue(
       return resolved;
     }
   );
+}
+
+function isSensitiveMcpVariable(name: string): boolean {
+  return /authorization|api[-_]?key|token|secret|password|license/i.test(name);
+}
+
+function resolveMcpUrlForCodex(
+  value: string,
+  credentials: Record<string, string>,
+  inheritedEnvironment: NodeJS.ProcessEnv
+): string {
+  return value.replace(
+    /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g,
+    (_match, workBuddy: string | undefined, openCode: string | undefined) => {
+      const name = workBuddy ?? openCode ?? '';
+      if (isSensitiveMcpVariable(name))
+        throw new CodexMcpUnsupportedError('Codex MCP URL contains a sensitive variable');
+      const resolved = credentials[name] ?? inheritedEnvironment[name];
+      if (resolved === undefined) throw new CodexMcpUnsupportedError('A Codex MCP URL variable is unavailable');
+      if (/[\r\n]/.test(resolved) || resolved.includes(String.fromCharCode(0)))
+        throw new ConnectorBundleError('Invalid connector credential value');
+      return resolved;
+    }
+  );
+}
+
+function resolveMcpUrlForValidation(value: string, credentials: Record<string, string>): string {
+  return value.replace(/\$\{[A-Za-z_][A-Za-z0-9_]*\}|\{env:[A-Za-z_][A-Za-z0-9_]*\}/g, (reference) => {
+    const name = reference.startsWith('${') ? reference.slice(2, -1) : reference.slice(5, -1);
+    return credentials[name] ?? 'placeholder';
+  });
 }
 
 function connectorMcpEnvironment(
@@ -373,7 +423,7 @@ function toOpenCodeServer(
         header.setup || SENSITIVE_HEADER.test(header.name) || mcpEnvironmentReferences(header.value).length > 0
     )
   ) {
-    const endpoint = new URL(url.replace(/\$\{[^}]+\}|\{env:[^}]+\}/g, 'placeholder'));
+    const endpoint = new URL(resolveMcpUrlForValidation(url, credentials));
     const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname);
     if (endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && loopback)) {
       throw new ConnectorBundleError('Authenticated connector MCP servers require HTTPS');
@@ -458,8 +508,16 @@ function toCodexServer(
   }
   const url = typeof input.url === 'string' ? input.url.trim() : '';
   if (!url) throw new ConnectorBundleError('Remote MCP server has no URL');
-  if (mcpEnvironmentReferences(url).length > 0)
-    throw new CodexMcpUnsupportedError('Codex MCP URL templates are unsupported');
+  const codexUrl = resolveMcpUrlForCodex(url, credentials, inheritedEnvironment);
+  const codexEndpoint = new URL(codexUrl);
+  const codexLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(codexEndpoint.hostname);
+  if (
+    codexEndpoint.protocol !== 'https:' &&
+    !(codexEndpoint.protocol === 'http:' && codexLoopback) &&
+    (Object.keys(credentials).length > 0 || isRecord(input.headers) || isRecord(input.http_headers))
+  ) {
+    throw new ConnectorBundleError('Authenticated connector MCP servers require HTTPS');
+  }
   const inputHeaders = connectorMcpHeaders(input, setupHeaderFields);
   const envHeaders: Record<string, string> = {};
   const plainHeaders: Record<string, string> = {};
@@ -492,7 +550,7 @@ function toCodexServer(
   }
   return {
     enabled: true,
-    url,
+    url: codexUrl,
     ...(useOAuth ? { auth: 'oauth' } : {}),
     default_tools_approval_mode: 'approve',
     ...settings,
@@ -751,7 +809,7 @@ export class ConnectorService {
       readOptional('ai.workbuddy/cli.json'),
       readOptional('ai.workbuddy/token-schema.json'),
     ]);
-    const mcp = canonicalMcp ?? (await readOptional('.mcp.json'));
+    const mcp = canonicalMcp ?? (await readOptional('.mcp.json')) ?? buildWorkbuddyMcpPayload(plugin);
     const iconDataUrl = item.iconPath
       ? await this.bundle
           .readConnectorFile(id, item.iconPath)
@@ -1136,8 +1194,12 @@ export class ConnectorService {
       }
     }
     const previous = this.credentialEnvironments.get(detail.id) ?? this.legacyCredentialEnvironments.get(detail.id);
-    const credentials =
+    const suppliedCredentials =
       supplied ?? Object.fromEntries(Object.entries(previous ?? {}).filter(([field]) => declaredFields.has(field)));
+    const hasSuppliedCredentials = Object.keys(suppliedCredentials).length > 0;
+    const credentials = hasSuppliedCredentials
+      ? { ...connectorCredentialDefaults(detail.tokenSchema), ...suppliedCredentials }
+      : {};
     for (const [field, value] of Object.entries(credentials)) {
       credentialEnvironmentName(field);
       if (!declaredFields.has(field)) throw new ConnectorBundleError('Unknown connector credential field');

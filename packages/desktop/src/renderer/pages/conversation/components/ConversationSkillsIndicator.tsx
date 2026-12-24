@@ -7,6 +7,7 @@
 import { ipcBridge } from '@/common';
 import type { TChatConversation } from '@/common/config/storage';
 import { iconColors } from '@/renderer/styles/colors';
+import SkillAvatar from '@/renderer/pages/settings/SkillsSettings/SkillAvatar';
 import { filterVisibleSkills, getSkillDisplayName, isAionUiInternalResource } from '@/renderer/utils/internalResources';
 import { Popover } from '@arco-design/web-react';
 import { Lightning } from '@icon-park/react';
@@ -58,7 +59,14 @@ const ConversationSkillsIndicator: React.FC<ConversationSkillsIndicatorProps> = 
             onClick={() => handleSkillClick(name)}
             title={descriptionByName.get(name) ?? ''}
           >
-            {getSkillDisplayName(skillByName.get(name) ?? { name }, t)}
+            <SkillAvatar
+              name={name}
+              iconUrl={skillByName.get(name)?.iconUrl}
+              builtin={skillByName.get(name)?.source === 'builtin'}
+              fallback='icon'
+              size={20}
+            />
+            <span className='truncate'>{getSkillDisplayName(skillByName.get(name) ?? { name }, t)}</span>
           </div>
         ))}
       </div>

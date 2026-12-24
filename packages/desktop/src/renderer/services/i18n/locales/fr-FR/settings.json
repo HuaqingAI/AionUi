@@ -1748,7 +1748,7 @@
     "credentialsRequired": "Please fill in required credentials",
     "downloading": "Téléchargement des connecteurs",
     "initializing": "Initialisation des connecteurs",
-    "firstDownloadHint": "La première visite télécharge environ 300 Mo de connecteurs. Veuillez patienter.",
+    "firstDownloadHint": "La première visite télécharge des connecteurs. Veuillez patienter.",
     "downloadProgress": "Téléchargé {{downloaded}} / {{total}}",
     "downloadedSize": "Téléchargé {{downloaded}}",
     "credentialsUnavailable": "Le formulaire des identifiants de ce connecteur est indisponible. Consultez les instructions d’autorisation."

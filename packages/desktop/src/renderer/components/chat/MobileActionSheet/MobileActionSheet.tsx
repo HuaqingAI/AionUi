@@ -5,6 +5,7 @@
  */
 
 import { Left, Right } from '@icon-park/react';
+import { Checkbox } from '@arco-design/web-react';
 import React, { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -109,7 +110,7 @@ const MobileActionSheet: React.FC<MobileActionSheetProps> = ({ open, onClose, ti
   };
 
   const handleSubSelect = (key: string) => {
-    if (!activeSub) return;
+    if (!activeSub || activeSub.options.find((option) => option.key === key)?.disabled) return;
     activeSub.onSelect(key);
     // Multi-select (skills / MCP on the home page): toggle and stay so the user
     // can pick several in a row.
@@ -195,10 +196,27 @@ const MobileActionSheet: React.FC<MobileActionSheetProps> = ({ open, onClose, ti
                   renderedSub.options.map((option) => {
                     const showRadio = renderedSub.multiSelect !== true && renderedSub.selectable !== false;
                     const showCheckbox = renderedSub.multiSelect === true;
+                    if (showCheckbox && option.disabled) {
+                      return (
+                        <Checkbox
+                          key={option.key}
+                          checked={option.active}
+                          disabled
+                          className={`${styles.item} ${styles.disabled} !flex !w-full !flex-row-reverse [&_.arco-checkbox-text]:min-w-0 [&_.arco-checkbox-text]:flex-1 [&_.arco-checkbox-text]:!p-0`}
+                          data-testid={`mobile-action-sheet-option-${option.key}`}
+                        >
+                          <span className={styles.body}>
+                            <span className={styles.label}>{option.label}</span>
+                            {option.description && <span className={styles.desc}>{option.description}</span>}
+                          </span>
+                        </Checkbox>
+                      );
+                    }
                     return (
                       <div
                         key={option.key}
-                        className={styles.item}
+                        className={`${styles.item} ${option.disabled ? styles.disabled : ''}`}
+                        aria-disabled={option.disabled || undefined}
                         onClick={() => handleSubSelect(option.key)}
                         data-testid={`mobile-action-sheet-option-${option.key}`}
                       >

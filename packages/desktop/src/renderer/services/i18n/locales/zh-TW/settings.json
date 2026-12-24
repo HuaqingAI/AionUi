@@ -1750,7 +1750,7 @@
     "credentialsRequired": "請填寫必填憑據",
     "downloading": "正在下載連接器",
     "initializing": "正在初始化連接器",
-    "firstDownloadHint": "首次使用需要下載約 300 MB 的連接器資源，請耐心等候。",
+    "firstDownloadHint": "首次使用需要下載連接器資源，請耐心等候。",
     "downloadProgress": "已下載 {{downloaded}} / {{total}}",
     "downloadedSize": "已下載 {{downloaded}}",
     "credentialsUnavailable": "此連接器暫無可用的憑據表單，請查看連接器的授權說明。"

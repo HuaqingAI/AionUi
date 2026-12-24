@@ -3,7 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ConnectorBundleError, ConnectorBundleService } from '@process/services/connectors/connectorBundleService';
+import {
+  buildWorkbuddyMcpPayload,
+  ConnectorBundleError,
+  ConnectorBundleService,
+  hasWorkbuddyMcp,
+} from '@process/services/connectors/connectorBundleService';
 import { getConnectorSearchText, getLocalizedConnectorName } from '@/renderer/pages/ConnectorMarket/localization';
 
 const bundleUrl = 'https://hq-public-read.oss-cn-hangzhou.aliyuncs.com/hqbuddy-connectors/connectors.zip';
@@ -85,6 +90,56 @@ describe('ConnectorBundleService', () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     await rm(dataPath, { recursive: true, force: true });
+  });
+
+  it('recognizes and normalizes WorkBuddy plugin-only MCP declarations', () => {
+    const plugin = {
+      extensions: {
+        'ai.workbuddy': {
+          policy: { mcpServers: { templated: { timeout: 15_000, disabledTools: ['dangerous'] } } },
+          urlTemplatedMcpServers: {
+            templated: {
+              type: 'streamable-http',
+              urlTemplate: '${SCHEME}://${HOST}:${PORT}/mcp',
+              auth: { headers: { Authorization: { field: 'API_KEY', prefix: 'Bearer ' } } },
+            },
+          },
+        },
+      },
+    };
+
+    expect(hasWorkbuddyMcp(plugin)).toBe(true);
+    expect(buildWorkbuddyMcpPayload(plugin)).toEqual({
+      mcpServers: {
+        templated: {
+          type: 'streamable-http',
+          url: '${SCHEME}://${HOST}:${PORT}/mcp',
+          headers: { Authorization: 'Bearer ${API_KEY}' },
+          timeout: 15_000,
+          disabledTools: ['dangerous'],
+        },
+      },
+    });
+  });
+
+  it('marks plugin-only WorkBuddy MCP connectors as MCP capabilities', async () => {
+    mockDownload(
+      createConnectorArchive([
+        {
+          name: 'connectors/plugin-only/.codebuddy-plugin/plugin.json',
+          content: JSON.stringify({
+            name: 'plugin-only',
+            extensions: {
+              'ai.workbuddy': { urlTemplatedMcpServers: { plugin: { urlTemplate: 'https://example.test/mcp' } } },
+            },
+          }),
+        },
+        { name: 'connectors/plugin-only/ai.workbuddy/token-schema.json', content: '{"fields":[]}' },
+      ])
+    );
+
+    const snapshot = await service.loadSnapshot();
+    expect(snapshot.connectors[0]).toMatchObject({ hasMcp: true, hasCli: false, hasTokenSchema: true });
   });
 
   it('keeps status and installed-catalog reads offline before the market is opened', async () => {

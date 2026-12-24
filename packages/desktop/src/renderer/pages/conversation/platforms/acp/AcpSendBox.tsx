@@ -14,6 +14,10 @@ import MobileActionSheet, {
 import SendBox from '@/renderer/components/chat/SendBox';
 import ThoughtDisplay from '@/renderer/components/chat/ThoughtDisplay';
 import FileAttachButton from '@/renderer/components/media/FileAttachButton';
+import { useInstalledConnectors } from '@/renderer/components/media/InstalledConnectorList';
+import ConnectorIcon from '@/renderer/pages/ConnectorMarket/ConnectorIcon';
+import { getLocalizedConnectorName } from '@/renderer/pages/ConnectorMarket/localization';
+import SkillAvatar from '@/renderer/pages/settings/SkillsSettings/SkillAvatar';
 import { audioExts, getFileExtension, imageExts } from '@/renderer/services/FileService';
 import FilePreview from '@/renderer/components/media/FilePreview';
 import HorizontalFileList from '@/renderer/components/media/HorizontalFileList';
@@ -50,7 +54,7 @@ import { assertManagedEnvironmentReady, ManagedEnvironmentNotReadyError } from '
 import { formatAgentModeDescription } from '@/renderer/utils/model/agentTypes';
 import type { ChatFileRef } from '@/common/types/chatFile';
 import { Button, Message, Tag } from '@arco-design/web-react';
-import { Brain, Lightning, MagicHat, Shield } from '@icon-park/react';
+import { Brain, Connection, Lightning, MagicHat, Shield } from '@icon-park/react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import useSWR from 'swr';
@@ -128,7 +132,7 @@ const AcpSendBox: React.FC<{
     tokenUsage,
     context_limit,
   } = messageState;
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const teamPermission = useTeamPermission();
   // In team mode, all agents show the permission mode selector (members don't propagate)
   const showModeSelector = true;
@@ -139,6 +143,7 @@ const AcpSendBox: React.FC<{
   const isMobile = Boolean(layout?.isMobile);
   const conversationContext = useConversationContextSafe();
   const loadedSkills = conversationContext?.loadedSkills ?? [];
+  const installedConnectors = useInstalledConnectors();
   const { data: skillIndex } = useSWR(isMobile && loadedSkills.length > 0 ? 'skills-index' : null, () =>
     ipcBridge.fs.listAvailableSkills.invoke().then(filterVisibleSkills)
   );
@@ -676,7 +681,18 @@ Please check your local CLI tool authentication status`,
       const skillByName = new Map((skillIndex ?? []).map((skill) => [skill.name, skill]));
       const skillOptions: MobileActionSheetOption[] = loadedSkills.map((name) => ({
         key: name,
-        label: getSkillDisplayName(skillByName.get(name) ?? { name }, t),
+        label: (
+          <span className='inline-flex min-w-0 items-center gap-8px'>
+            <SkillAvatar
+              name={name}
+              iconUrl={skillByName.get(name)?.iconUrl}
+              builtin={skillByName.get(name)?.source === 'builtin'}
+              fallback='icon'
+              size={20}
+            />
+            <span className='truncate'>{getSkillDisplayName(skillByName.get(name) ?? { name }, t)}</span>
+          </span>
+        ),
       }));
       entries.push({
         key: 'skills',
@@ -690,6 +706,30 @@ Please check your local CLI tool authentication status`,
           onSelect: (name) => {
             setContent(`/${name} `);
           },
+        },
+      });
+    }
+
+    if (installedConnectors.length > 0) {
+      entries.push({
+        key: 'connectors',
+        icon: <Connection theme='outline' size='16' />,
+        label: t('settings.connectors'),
+        meta: installedConnectors.length,
+        variant: 'muted',
+        submenu: {
+          title: t('settings.connectors'),
+          selectable: false,
+          options: installedConnectors.map((item) => ({
+            key: item.id,
+            label: (
+              <span className='inline-flex min-w-0 items-center gap-8px'>
+                <ConnectorIcon item={item} size={20} />
+                <span className='truncate'>{getLocalizedConnectorName(item, i18n.language)}</span>
+              </span>
+            ),
+          })),
+          onSelect: () => undefined,
         },
       });
     }
@@ -727,6 +767,8 @@ Please check your local CLI tool authentication status`,
     handleSheetModeChange,
     handleThoughtLevelSetOption,
     isMobile,
+    installedConnectors,
+    i18n.language,
     loadedMcpStatuses,
     loadedSkills,
     model_info,

@@ -51,10 +51,17 @@ const ConnectorCredentialsModal: React.FC<{
   submitError?: string;
 }> = ({ schema, onCancel, onSubmit, submitText, submitError }) => {
   const { t, i18n } = useTranslation();
-  const [values, setValues] = useState<Record<string, string>>({});
+  const fields = useMemo(() => getConnectorCredentialFields(schema), [schema]);
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      fields.flatMap((field) => {
+        const value = field.defaultValue ?? field.default;
+        return typeof value === 'string' ? [[field.key, value]] : [];
+      })
+    )
+  );
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
-  const fields = useMemo(() => getConnectorCredentialFields(schema), [schema]);
   const title = localizedSchemaText(schema, 'title', i18n.language);
   const description = localizedSchemaText(schema, 'description', i18n.language);
   const docLabel = localizedSchemaText(schema, 'docLabel', i18n.language);

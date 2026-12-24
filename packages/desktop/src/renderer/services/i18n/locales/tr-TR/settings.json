@@ -1748,7 +1748,7 @@
     "credentialsRequired": "Please fill in required credentials",
     "downloading": "Bağlayıcılar indiriliyor",
     "initializing": "Bağlayıcılar başlatılıyor",
-    "firstDownloadHint": "İlk ziyarette yaklaşık 300 MB bağlayıcı indirilir. Lütfen bekleyin.",
+    "firstDownloadHint": "İlk ziyarette bağlayıcılar indirilir. Lütfen bekleyin.",
     "downloadProgress": "İndirilen {{downloaded}} / {{total}}",
     "downloadedSize": "{{downloaded}} indirildi",
     "credentialsUnavailable": "Bu bağlayıcının kimlik bilgisi formu kullanılamıyor. Yetkilendirme talimatlarını kontrol edin."

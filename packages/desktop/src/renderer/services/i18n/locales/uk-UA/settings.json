@@ -1763,7 +1763,7 @@
     "credentialsRequired": "Please fill in required credentials",
     "downloading": "Завантаження конекторів",
     "initializing": "Ініціалізація конекторів",
-    "firstDownloadHint": "Під час першого відвідування завантажується близько 300 МБ конекторів. Зачекайте.",
+    "firstDownloadHint": "Під час першого відвідування завантажуються конектори. Зачекайте.",
     "downloadProgress": "Завантажено {{downloaded}} / {{total}}",
     "downloadedSize": "Завантажено {{downloaded}}",
     "credentialsUnavailable": "Форма облікових даних для цього конектора недоступна. Перевірте інструкції з авторизації."

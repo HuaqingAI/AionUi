@@ -89,6 +89,7 @@ const GuidPage: React.FC = () => {
           visibleAvailableSkills.map((s) => ({
             name: s.name,
             displayName: s.displayName,
+            iconUrl: s.iconUrl,
             description: s.description,
             source: s.source,
             isAuto: s.source === 'builtin' && s.is_auto_inject,

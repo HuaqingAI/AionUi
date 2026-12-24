@@ -1751,7 +1751,7 @@
     "credentialsRequired": "Please fill in required credentials",
     "downloading": "Baixando conectores",
     "initializing": "Inicializando conectores",
-    "firstDownloadHint": "A primeira visita baixa cerca de 300 MB de conectores. Aguarde.",
+    "firstDownloadHint": "A primeira visita baixa conectores. Aguarde.",
     "downloadProgress": "Baixado {{downloaded}} / {{total}}",
     "downloadedSize": "Baixado {{downloaded}}",
     "credentialsUnavailable": "O formulário de credenciais deste conector não está disponível. Confira as instruções de autorização."

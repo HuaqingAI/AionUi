@@ -86,6 +86,65 @@ export class ConnectorBundleError extends Error {
   }
 }
 
+function workbuddyExtension(plugin: unknown): Record<string, unknown> | undefined {
+  if (!isObject(plugin) || !isObject(plugin.extensions)) return undefined;
+  const extension = plugin.extensions['ai.workbuddy'];
+  return isObject(extension) ? extension : undefined;
+}
+
+function workbuddyMcpSources(plugin: unknown): Record<string, unknown>[] {
+  const extension = workbuddyExtension(plugin);
+  if (!extension) return [];
+  const entries = extension.urlTemplatedMcpServers;
+  return isObject(entries) ? [entries] : [];
+}
+
+export function hasWorkbuddyMcp(plugin: unknown): boolean {
+  return workbuddyMcpSources(plugin).some((entries) => Object.keys(entries).length > 0);
+}
+
+/** Convert WorkBuddy plugin-only MCP declarations into the common connector MCP shape. */
+export function buildWorkbuddyMcpPayload(
+  plugin: unknown
+): { mcpServers: Record<string, Record<string, unknown>> } | undefined {
+  const extension = workbuddyExtension(plugin);
+  const sources = workbuddyMcpSources(plugin);
+  if (!extension || sources.length === 0) return undefined;
+  const policy = isObject(extension.policy) && isObject(extension.policy.mcpServers) ? extension.policy.mcpServers : {};
+  const mcpServers: Record<string, Record<string, unknown>> = {};
+  for (const entries of sources) {
+    for (const [name, raw] of Object.entries(entries)) {
+      if (!isObject(raw) || Object.hasOwn(mcpServers, name))
+        throw new ConnectorBundleError(`Invalid WorkBuddy MCP server: ${name}`);
+      const url = typeof raw.urlTemplate === 'string' ? raw.urlTemplate : raw.url;
+      if (typeof url !== 'string' || !url.trim())
+        throw new ConnectorBundleError(`WorkBuddy MCP server has no URL: ${name}`);
+      const type = typeof raw.type === 'string' ? raw.type : 'streamable-http';
+      const server: Record<string, unknown> = {
+        type,
+        url: url.trim(),
+      };
+      const auth = isObject(raw.auth) ? raw.auth : undefined;
+      const authHeaders = auth && isObject(auth.headers) ? auth.headers : undefined;
+      if (authHeaders) {
+        const headers: Record<string, string> = {};
+        for (const [header, descriptor] of Object.entries(authHeaders)) {
+          if (!isObject(descriptor) || typeof descriptor.field !== 'string' || !descriptor.field.trim())
+            throw new ConnectorBundleError(`Invalid WorkBuddy MCP auth header: ${name}/${header}`);
+          const prefix = typeof descriptor.prefix === 'string' ? descriptor.prefix : '';
+          headers[header] = `${prefix}\${${descriptor.field.trim()}}`;
+        }
+        if (Object.keys(headers).length > 0) server.headers = headers;
+      }
+      const serverPolicy = isObject(policy[name]) ? policy[name] : undefined;
+      if (serverPolicy?.timeout !== undefined) server.timeout = serverPolicy.timeout;
+      if (Array.isArray(serverPolicy?.disabledTools)) server.disabledTools = serverPolicy.disabledTools;
+      mcpServers[name] = server;
+    }
+  }
+  return Object.keys(mcpServers).length > 0 ? { mcpServers } : undefined;
+}
+
 function normalizeArchivePath(value: string): string {
   const normalized = value.replace(/\\/g, '/').replace(/\/$/, '');
   const parts = normalized.split('/');
@@ -616,7 +675,7 @@ export class ConnectorBundleService {
         id,
         display: readPluginDisplay(content, file),
         iconPath,
-        hasMcp: hasEntry('mcp.json') || hasEntry('.mcp.json'),
+        hasMcp: hasEntry('mcp.json') || hasEntry('.mcp.json') || hasWorkbuddyMcp(manifest),
         hasCli: hasEntry('ai.workbuddy/cli.json'),
         hasSkills: skillNames.size > 0,
         skillCount: skillNames.size,

@@ -84,6 +84,7 @@ const {
 vi.mock('@/common', () => ({
   ipcBridge: {
     fs: { listAvailableSkills: { invoke: listAvailableSkillsMock } },
+    connectors: { installed: { invoke: vi.fn().mockResolvedValue([]) } },
     acpConversation: {
       sendMessage: {
         invoke: sendMessageInvokeMock,

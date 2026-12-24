@@ -52,6 +52,7 @@ const {
 vi.mock('@/common', () => ({
   ipcBridge: {
     fs: { listAvailableSkills: { invoke: listAvailableSkillsMock } },
+    connectors: { installed: { invoke: vi.fn().mockResolvedValue([]) } },
     conversation: {
       sendMessage: {
         invoke: sendMessageInvokeMock,
@@ -294,10 +295,12 @@ vi.mock('@arco-design/web-react', () => ({
 vi.mock('@icon-park/react', () => ({
   Brain: () => null,
   MagicHat: () => null,
+  Lightning: () => null,
+  Connection: () => null,
   Shield: () => null,
 }));
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: translateMock }),
+  useTranslation: () => ({ t: translateMock, i18n: { language: 'zh-CN' } }),
 }));
 vi.mock('@/renderer/pages/conversation/platforms/aionrs/useAionrsMessage', () => ({
   useAionrsMessage: () => ({

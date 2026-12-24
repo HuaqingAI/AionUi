@@ -9,6 +9,7 @@ import type { IMcpServer, IProvider, TProviderWithModel } from '@/common/config/
 import AgentModeSelector from '@/renderer/components/agent/AgentModeSelector';
 import { DROPDOWN_SEARCH_THRESHOLD } from '@/renderer/components/agent/runtimeSelectorOptions';
 import AionInlineSearchInput from '@/renderer/components/base/AionInlineSearchInput';
+import InstalledConnectorList, { useInstalledConnectors } from '@/renderer/components/media/InstalledConnectorList';
 import MobileActionSheet from '@/renderer/components/chat/MobileActionSheet';
 import type {
   MobileActionSheetEntry,
@@ -21,6 +22,9 @@ import { getCleanFileNames, FileService } from '@/renderer/services/FileService'
 import { iconColors } from '@/renderer/styles/colors';
 import { isElectronDesktop } from '@/renderer/utils/platform';
 import { getSkillDisplayDescription, getSkillDisplayName } from '@/renderer/utils/internalResources';
+import SkillAvatar from '@/renderer/pages/settings/SkillsSettings/SkillAvatar';
+import ConnectorIcon from '@/renderer/pages/ConnectorMarket/ConnectorIcon';
+import { getLocalizedConnectorName } from '@/renderer/pages/ConnectorMarket/localization';
 import type { AcpModelInfo } from '../types';
 import type { GuidSessionSkill } from '../utils/sessionSkills';
 import { getAvailableModels } from '../utils/modelUtils';
@@ -28,6 +32,7 @@ import { Button, Checkbox, Dropdown, Menu, Message, Tooltip } from '@arco-design
 import {
   ArrowUp,
   Brain,
+  Connection,
   FolderOpen,
   FolderUpload,
   Lightning,
@@ -150,7 +155,8 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
   speechInputNode,
   onSend,
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const installedConnectors = useInstalledConnectors();
   const layout = useLayoutContext();
   const isMobile = layout?.isMobile ?? false;
   const [isPlusDropdownOpen, setIsPlusDropdownOpen] = useState(false);
@@ -372,7 +378,18 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
           multiSelect: true,
           options: allSkills.map((skill) => ({
             key: skill.name,
-            label: getSkillDisplayName(skill, t),
+            label: (
+              <span className='flex min-w-0 items-center gap-8px'>
+                <SkillAvatar
+                  name={skill.name}
+                  iconUrl={skill.iconUrl}
+                  builtin={skill.source === 'builtin'}
+                  fallback='icon'
+                  size={20}
+                />
+                <span className='min-w-0 truncate'>{getSkillDisplayName(skill, t)}</span>
+              </span>
+            ),
             description: getSkillDisplayDescription(skill, t) || undefined,
             active: isSkillChecked(skill),
           })),
@@ -380,6 +397,35 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
             const skill = allSkills.find((s) => s.name === name);
             if (skill) onToggleSkill(skill.name, skill.isAuto);
           },
+        },
+      });
+    }
+
+    if (installedConnectors.length > 0) {
+      entries.push({
+        key: 'connectors',
+        icon: <Connection theme='outline' size={16} />,
+        label: t('settings.connectors'),
+        variant: 'muted',
+        meta: t('common.selectedCount', {
+          count: installedConnectors.length,
+          defaultValue: `Selected ${installedConnectors.length}`,
+        }),
+        submenu: {
+          title: t('settings.connectors'),
+          multiSelect: true,
+          options: installedConnectors.map((connector) => ({
+            key: connector.id,
+            label: (
+              <span className='flex min-w-0 items-center gap-8px'>
+                <ConnectorIcon item={connector} size={20} />
+                <span className='min-w-0 truncate'>{getLocalizedConnectorName(connector, i18n.language)}</span>
+              </span>
+            ),
+            active: true,
+            disabled: true,
+          })),
+          onSelect: () => undefined,
         },
       });
     }
@@ -433,6 +479,8 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
     onToggleMcpServer,
     activeSkillCount,
     activeMcpCount,
+    installedConnectors,
+    i18n.language,
     isWebUI,
     openHostFilePicker,
     t,
@@ -513,15 +561,42 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
                 }}
               >
                 <Checkbox
+                  className={styles.capabilityCheckbox}
                   checked={isSkillChecked(skill)}
                   onClick={(e: React.MouseEvent) => e.stopPropagation()}
                   onChange={() => onToggleSkill(skill.name, skill.isAuto)}
                 >
-                  <span className='text-13px'>{getSkillDisplayName(skill, t)}</span>
+                  <span className='flex min-w-0 items-center gap-8px text-13px'>
+                    <SkillAvatar
+                      name={skill.name}
+                      iconUrl={skill.iconUrl}
+                      builtin={skill.source === 'builtin'}
+                      fallback='icon'
+                      size={20}
+                    />
+                    <span className='min-w-0 truncate'>{getSkillDisplayName(skill, t)}</span>
+                  </span>
                 </Checkbox>
               </Menu.Item>
             ))}
           </SubmenuSearchList>
+        </GuidSearchableSubMenu>
+      )}
+      {installedConnectors.length > 0 && (
+        <GuidSearchableSubMenu
+          key='connectors'
+          title={
+            <div className='flex items-center gap-8px'>
+              <Connection theme='outline' size={16} fill={iconColors.primary} style={{ lineHeight: 0 }} />
+              <span>
+                {t('settings.connectors')} ({installedConnectors.length})
+              </span>
+            </div>
+          }
+          popupStyle={{ overflowX: 'hidden' }}
+          onSelect={() => handlePlusDropdownVisibleChange(false)}
+        >
+          <InstalledConnectorList items={installedConnectors} />
         </GuidSearchableSubMenu>
       )}
       {mcpServers.length > 0 && (
@@ -556,13 +631,17 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
                 }}
               >
                 <Checkbox
+                  className={styles.capabilityCheckbox}
                   checked={selectedMcpIdSet.has(server.id)}
                   onClick={(e: React.MouseEvent) => e.stopPropagation()}
                   onChange={() => onToggleMcpServer(server.id)}
                 >
-                  <span className='text-13px'>
-                    {server.name}
-                    {server.tools?.length ? ` (${server.tools.length} ${t('mcp.tools')})` : ''}
+                  <span className='flex min-w-0 items-center gap-8px text-13px'>
+                    <Shield theme='outline' size={20} className='shrink-0 text-t-tertiary' />
+                    <span className='min-w-0 truncate'>
+                      {server.name}
+                      {server.tools?.length ? ` (${server.tools.length} ${t('mcp.tools')})` : ''}
+                    </span>
                   </span>
                 </Checkbox>
               </Menu.Item>

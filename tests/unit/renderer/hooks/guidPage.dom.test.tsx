@@ -607,7 +607,7 @@ describe('GuidPage', () => {
     });
   });
 
-  it('omits aionui-prefixed internal skills from the Guid new-conversation skill menu', async () => {
+  it('omits internal skills while retaining the visible skill display metadata in the new-conversation menu', async () => {
     listAvailableSkillsInvokeMock.mockResolvedValue([
       {
         name: 'aionui-config',
@@ -623,6 +623,8 @@ describe('GuidPage', () => {
       },
       {
         name: 'pdf-reader',
+        displayName: 'PDF 阅读',
+        iconUrl: 'https://example.test/pdf-reader.png',
         description: 'Read PDFs',
         source: 'builtin',
         is_auto_inject: false,
@@ -633,8 +635,13 @@ describe('GuidPage', () => {
 
     await waitFor(() => {
       const latestProps = capturedGuidActionRowProps.at(-1);
-      const skillNames = (latestProps?.allSkills as Array<{ name: string }> | undefined)?.map((skill) => skill.name);
-      expect(skillNames).toEqual(['pdf-reader']);
+      expect(latestProps?.allSkills).toEqual([
+        expect.objectContaining({
+          name: 'pdf-reader',
+          displayName: 'PDF 阅读',
+          iconUrl: 'https://example.test/pdf-reader.png',
+        }),
+      ]);
     });
   });
 

@@ -97,4 +97,32 @@ describe('MobileActionSheet', () => {
     expect(onClick).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps disabled multi-select options checked without selecting them or closing the sheet', () => {
+    const onSelect = vi.fn();
+    const onClose = vi.fn();
+    const entries: MobileActionSheetEntry[] = [
+      {
+        key: 'connectors',
+        label: 'Connectors',
+        submenu: {
+          title: 'Connectors',
+          multiSelect: true,
+          options: [{ key: 'installed', label: 'Installed connector', active: true, disabled: true }],
+          onSelect,
+        },
+      },
+    ];
+    render(<MobileActionSheet open onClose={onClose} entries={entries} />);
+    fireEvent.click(screen.getByTestId('mobile-action-sheet-connectors'));
+    const checkbox = screen.getByLabelText('Installed connector');
+
+    fireEvent.click(screen.getByTestId('mobile-action-sheet-option-installed'));
+    fireEvent.keyDown(checkbox, { key: ' ' });
+
+    expect(checkbox).toBeChecked();
+    expect(checkbox).toBeDisabled();
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });

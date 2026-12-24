@@ -5,23 +5,43 @@
  */
 
 import React from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWRConfig } from 'swr';
 import type { TChatConversation } from '@/common/config/storage';
 import FileAttachButton from '@/renderer/components/media/FileAttachButton';
 import ConversationSkillsIndicator from '@/renderer/pages/conversation/components/ConversationSkillsIndicator';
 
-const mocks = vi.hoisted(() => ({ listSkills: vi.fn(), emit: vi.fn(), navigate: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  listSkills: vi.fn(),
+  installedConnectors: vi.fn(),
+  connectorIcon: vi.fn(),
+  emit: vi.fn(),
+  navigate: vi.fn(),
+}));
 
-vi.mock('@/common', () => ({ ipcBridge: { fs: { listAvailableSkills: { invoke: mocks.listSkills } } } }));
+vi.mock('@/common', () => ({
+  ipcBridge: {
+    fs: { listAvailableSkills: { invoke: mocks.listSkills } },
+    connectors: {
+      installed: { invoke: mocks.installedConnectors },
+      icon: { invoke: mocks.connectorIcon },
+    },
+  },
+}));
 vi.mock('@/renderer/hooks/context/ConversationContext', () => ({ useConversationContextSafe: () => null }));
 vi.mock('@/renderer/utils/platform', () => ({ isElectronDesktop: () => true }));
 vi.mock('@/renderer/utils/emitter', () => ({ emitter: { emit: mocks.emit } }));
 vi.mock('@/renderer/services/FileService', () => ({ FileService: {} }));
 vi.mock('react-router-dom', () => ({ useNavigate: () => mocks.navigate }));
-vi.mock('@arco-design/web-react', () => ({
-  Button: ({ children }: { children?: React.ReactNode }) => <button>{children}</button>,
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: { defaultValue?: string }) => options?.defaultValue ?? key,
+    i18n: { language: 'zh-CN' },
+  }),
+}));
+vi.mock('@arco-design/web-react', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@arco-design/web-react')>()),
   Message: { error: vi.fn() },
   Trigger: ({ children, popup }: { children: React.ReactNode; popup: () => React.ReactNode }) => (
     <>
@@ -47,12 +67,18 @@ const renderSkillDisplay = (element: React.ReactElement) =>
 describe('conversation skill display names', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubGlobal('IntersectionObserver', undefined);
+    mocks.installedConnectors.mockResolvedValue([]);
+    mocks.connectorIcon.mockResolvedValue({ dataUrl: 'data:image/png;base64,Y29ubmVjdG9y' });
     mocks.listSkills.mockResolvedValue([
       { name: 'parenting-expert', displayName: '育儿专家', description: 'Parenting support', source: 'custom' },
       { name: 'unknown-skill', displayName: 'English display name', description: '', source: 'custom' },
     ]);
   });
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
 
   it('uses Chinese labels in the selected-skills menu and inserts the internal slash command', async () => {
     renderSkillDisplay(
@@ -81,5 +107,59 @@ describe('conversation skill display names', () => {
     fireEvent.click(await screen.findByText('parenting-expert'));
 
     expect(mocks.emit).toHaveBeenCalledWith('sendbox.fill', '/parenting-expert ');
+  });
+
+  it.each(['menu', 'indicator'] as const)('shows marketplace icons and default icons in the %s', async (view) => {
+    const iconUrl = 'data:image/png;base64,c2tpbGw=';
+    mocks.listSkills.mockResolvedValue([
+      { name: 'market-skill', description: '', source: 'custom', iconUrl },
+      { name: 'builtin-fixture', description: '', source: 'builtin' },
+      { name: 'uploaded-fixture', description: '', source: 'custom' },
+    ]);
+    const names = ['market-skill', 'builtin-fixture', 'uploaded-fixture'];
+    const { container } = renderSkillDisplay(
+      view === 'menu' ? (
+        <FileAttachButton openFileSelector={vi.fn()} loadedSkills={names} />
+      ) : (
+        <ConversationSkillsIndicator conversation={{ extra: { skills: names } } as TChatConversation} />
+      )
+    );
+
+    await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', iconUrl));
+    for (const name of ['builtin-fixture', 'uploaded-fixture']) {
+      expect(screen.getByText(name).closest('div')?.querySelector('svg')).toBeInTheDocument();
+    }
+    fireEvent.error(container.querySelector('img')!);
+    expect(container.querySelector('img')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('market-skill'));
+    expect(view === 'menu' ? mocks.emit : mocks.navigate).toHaveBeenCalled();
+  });
+
+  it('lists every installed connector with its icon and name without selection controls', async () => {
+    mocks.installedConnectors.mockResolvedValue([
+      { id: 'calendar', name: 'Calendar', hasIcon: true, hasMcp: true, hasCli: false, hasSkills: false },
+      { id: 'cli-only', name: 'CLI connector', hasIcon: false, hasMcp: false, hasCli: true, hasSkills: false },
+    ]);
+    const { container } = renderSkillDisplay(<FileAttachButton openFileSelector={vi.fn()} />);
+
+    const calendar = await screen.findByText('Calendar');
+    expect(screen.getByText('CLI connector')).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    fireEvent.click(calendar);
+    await waitFor(() =>
+      expect(container.querySelector('img')).toHaveAttribute('src', 'data:image/png;base64,Y29ubmVjdG9y')
+    );
+    expect(mocks.emit).not.toHaveBeenCalled();
+  });
+
+  it('keeps file attachment usable when installed connectors cannot be loaded', async () => {
+    mocks.installedConnectors.mockRejectedValue(new Error('Offline'));
+    const openFileSelector = vi.fn();
+    renderSkillDisplay(<FileAttachButton openFileSelector={openFileSelector} />);
+
+    fireEvent.click(screen.getByTestId('aionrs-attach-folder-btn'));
+
+    expect(openFileSelector).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
   });
 });

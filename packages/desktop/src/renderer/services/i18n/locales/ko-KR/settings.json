@@ -1750,7 +1750,7 @@
     "credentialsRequired": "Please fill in required credentials",
     "downloading": "커넥터 다운로드 중",
     "initializing": "커넥터 초기화 중",
-    "firstDownloadHint": "처음 방문하면 약 300 MB의 커넥터를 다운로드합니다. 잠시 기다려 주세요.",
+    "firstDownloadHint": "처음 방문하면 커넥터를 다운로드합니다. 잠시 기다려 주세요.",
     "downloadProgress": "{{downloaded}} / {{total}} 다운로드됨",
     "downloadedSize": "{{downloaded}} 다운로드됨",
     "credentialsUnavailable": "이 커넥터의 자격 증명 양식을 사용할 수 없습니다. 인증 안내를 확인하세요."

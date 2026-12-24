@@ -324,6 +324,48 @@ describe('connector MCP configuration', () => {
     }).toEqual({ hasPlaintext: false, hostMode: 'host', hostNodeOptions: undefined });
   });
 
+  it('installs a plugin-only URL-templated MCP using token-schema defaults and policy', async () => {
+    detail.plugin = undefined;
+    detail.mcp = {
+      mcpServers: {
+        [connectorId]: {
+          type: 'streamable-http',
+          url: '${APEMIND_SCHEME}://${APEMIND_HOST}:${APEMIND_PORT}/mcp',
+          headers: { Authorization: 'Bearer ${APEMIND_API_KEY}' },
+          timeout: 30_000,
+          disabledTools: ['dangerous'],
+        },
+      },
+    };
+    detail.tokenSchema = {
+      fields: [
+        { key: 'APEMIND_SCHEME', required: true, defaultValue: 'https' },
+        { key: 'APEMIND_HOST', required: true, defaultValue: 'apemind.ai' },
+        { key: 'APEMIND_PORT', required: true, defaultValue: '443' },
+        { key: 'APEMIND_API_KEY', required: true, type: 'password' },
+      ],
+    };
+
+    await service.install({ connectorId, credentials: { APEMIND_API_KEY: 'apemind-test-key' } });
+    const openCodeContent = await readFile(openCodePath, 'utf8');
+    const codexContent = await readFile(codexPath, 'utf8');
+    const openCodeServer = JSON.parse(openCodeContent).mcp[connectorId];
+    const codexServer = (parseToml(codexContent).mcp_servers as Record<string, Record<string, unknown>>)[connectorId];
+
+    expect(openCodeServer).toMatchObject({
+      type: 'remote',
+      url: '{env:APEMIND_SCHEME}://{env:APEMIND_HOST}:{env:APEMIND_PORT}/mcp',
+      headers: { Authorization: 'Bearer {env:APEMIND_API_KEY}' },
+      timeout: 30_000,
+    });
+    expect(codexServer).toMatchObject({
+      url: 'https://apemind.ai:443/mcp',
+      bearer_token_env_var: 'APEMIND_API_KEY',
+      disabled_tools: ['dangerous'],
+    });
+    expect(openCodeContent + codexContent).not.toContain('apemind-test-key');
+  });
+
   it('preserves a stdio working directory and converts connection timeout milliseconds to seconds for Codex', async () => {
     const cwd = path.join(fixture.root, 'mcp-workdir');
     detail.plugin = undefined;

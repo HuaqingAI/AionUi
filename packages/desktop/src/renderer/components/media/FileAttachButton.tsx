@@ -7,7 +7,9 @@
 import type { IConversationMcpStatus, IConversationMcpStatusKind } from '@/common/config/storage';
 import { ipcBridge } from '@/common';
 import { Button, Message, Trigger } from '@arco-design/web-react';
-import { FolderOpen, Lightning, Paperclip, Plus, Right, Shield } from '@icon-park/react';
+import { Connection, FolderOpen, Lightning, Paperclip, Plus, Right, Shield } from '@icon-park/react';
+import InstalledConnectorList, { useInstalledConnectors } from './InstalledConnectorList';
+import SkillAvatar from '@/renderer/pages/settings/SkillsSettings/SkillAvatar';
 import { useConversationContextSafe } from '@/renderer/hooks/context/ConversationContext';
 import { iconColors } from '@/renderer/styles/colors';
 import { isElectronDesktop } from '@/renderer/utils/platform';
@@ -87,6 +89,8 @@ const FileAttachButton: React.FC<FileAttachButtonProps> = ({
   const [open, setOpen] = useState(false);
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
+  const [connectorsOpen, setConnectorsOpen] = useState(false);
+  const installedConnectors = useInstalledConnectors();
 
   const skillNames = (loadedSkills ?? conversationContext?.loadedSkills ?? []).filter(
     (name) => !isAionUiInternalResource(name)
@@ -133,9 +137,10 @@ const FileAttachButton: React.FC<FileAttachButtonProps> = ({
   const isDesktop = isElectronDesktop();
   const hasSkills = skillNames.length > 0;
   const hasMcpServers = mcpStatuses.length > 0;
+  const hasConnectors = installedConnectors.length > 0;
   const plusIcon = <Plus theme='outline' size='14' strokeWidth={2} fill={iconColors.primary} />;
 
-  if (isDesktop && !hasSkills && !hasMcpServers) {
+  if (isDesktop && !hasSkills && !hasMcpServers && !hasConnectors) {
     return (
       <Button
         type='secondary'
@@ -158,11 +163,23 @@ const FileAttachButton: React.FC<FileAttachButtonProps> = ({
   };
 
   const skillsPanel = (
-    <div style={{ ...cardStyle, minWidth: 180 }} onClick={(e) => e.stopPropagation()}>
+    <div
+      style={{ ...cardStyle, minWidth: 180 }}
+      className='max-h-320px overflow-y-auto'
+      onClick={(e) => e.stopPropagation()}
+    >
       {skillNames.map((name) => (
         <MenuItem
           key={name}
-          icon={<Lightning theme='outline' size={15} strokeWidth={2.5} />}
+          icon={
+            <SkillAvatar
+              name={name}
+              iconUrl={skillByName.get(name)?.iconUrl}
+              builtin={skillByName.get(name)?.source === 'builtin'}
+              fallback='icon'
+              size={20}
+            />
+          }
           label={getSkillDisplayName(skillByName.get(name) ?? { name }, t)}
           onClick={() => handleSkillClick(name)}
           className='mx-6px'
@@ -224,10 +241,16 @@ const FileAttachButton: React.FC<FileAttachButtonProps> = ({
     </div>
   );
 
+  const connectorsPanel = (
+    <div style={cardStyle} onClick={(e) => e.stopPropagation()}>
+      <InstalledConnectorList items={installedConnectors} showSelection={false} />
+    </div>
+  );
+
   const menu = (
     <div style={cardStyle} onClick={(e) => e.stopPropagation()}>
       {/* Loaded items stay above file actions so the session snapshot is visible */}
-      {(hasMcpServers || hasSkills) && (
+      {(hasMcpServers || hasSkills || hasConnectors) && (
         <>
           {hasMcpServers && (
             <div className='px-6px'>
@@ -267,6 +290,30 @@ const FileAttachButton: React.FC<FileAttachButtonProps> = ({
                   <MenuItem
                     icon={<Lightning theme='outline' size={15} strokeWidth={2.5} />}
                     label={`${t('common.selectedSkills', { defaultValue: 'Selected skills' })} · ${skillNames.length}`}
+                    suffix={
+                      <Right theme='outline' size={12} strokeWidth={3} style={{ color: 'var(--text-disabled)' }} />
+                    }
+                  />
+                </div>
+              </Trigger>
+            </div>
+          )}
+          {hasConnectors && (
+            <div className='px-6px'>
+              <Trigger
+                popup={() => connectorsPanel}
+                trigger='hover'
+                position='right'
+                popupVisible={connectorsOpen}
+                onVisibleChange={setConnectorsOpen}
+                mouseEnterDelay={100}
+                mouseLeaveDelay={150}
+              >
+                <div>
+                  <MenuItem
+                    icon={<Connection theme='outline' size={15} strokeWidth={2.5} />}
+                    label={`${t('settings.connectors')} · ${installedConnectors.length}`}
+                    onClick={() => setConnectorsOpen(true)}
                     suffix={
                       <Right theme='outline' size={12} strokeWidth={3} style={{ color: 'var(--text-disabled)' }} />
                     }

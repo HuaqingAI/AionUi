@@ -1762,7 +1762,7 @@
     "credentialsRequired": "Please fill in required credentials",
     "downloading": "Загрузка коннекторов",
     "initializing": "Инициализация коннекторов",
-    "firstDownloadHint": "При первом посещении загружается около 300 МБ коннекторов. Пожалуйста, подождите.",
+    "firstDownloadHint": "При первом посещении загружаются коннекторы. Пожалуйста, подождите.",
     "downloadProgress": "Загружено {{downloaded}} / {{total}}",
     "downloadedSize": "Загружено {{downloaded}}",
     "credentialsUnavailable": "Форма учётных данных для этого коннектора недоступна. Проверьте инструкции по авторизации."

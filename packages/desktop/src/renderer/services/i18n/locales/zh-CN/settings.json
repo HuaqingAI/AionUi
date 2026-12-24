@@ -1749,7 +1749,7 @@
     "credentialsRequired": "请填写必填凭据",
     "downloading": "正在下载连接器",
     "initializing": "正在初始化连接器",
-    "firstDownloadHint": "首次使用需要下载约 300 MB 的连接器资源，请耐心等待。",
+    "firstDownloadHint": "首次使用需要下载连接器资源，请耐心等待。",
     "downloadProgress": "已下载 {{downloaded}} / {{total}}",
     "downloadedSize": "已下载 {{downloaded}}",
     "credentialsUnavailable": "此连接器暂无可用的凭据表单，请查看连接器的授权说明。"

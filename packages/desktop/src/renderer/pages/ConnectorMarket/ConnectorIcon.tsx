@@ -6,7 +6,7 @@
 
 import { ipcBridge } from '@/common';
 import type { ConnectorCatalogItem } from '@/common/types/agent/connector';
-import { Puzzle } from '@icon-park/react';
+import { Connection } from '@icon-park/react';
 import React, { useEffect, useState } from 'react';
 
 const iconCache = new Map<string, string>();
@@ -87,7 +87,7 @@ const ConnectorIcon: React.FC<{ item: ConnectorCatalogItem; size?: number }> = (
           }}
         />
       ) : (
-        <Puzzle theme='outline' size={(size * 24) / 42} className='text-t-secondary' />
+        <Connection theme='outline' size={(size * 24) / 42} className='text-t-secondary' />
       )}
     </div>
   );

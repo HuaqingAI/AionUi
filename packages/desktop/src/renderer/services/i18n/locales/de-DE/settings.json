@@ -1748,7 +1748,7 @@
     "credentialsRequired": "Please fill in required credentials",
     "downloading": "Konnektoren werden heruntergeladen",
     "initializing": "Konnektoren werden initialisiert",
-    "firstDownloadHint": "Beim ersten Besuch werden etwa 300 MB Konnektoren heruntergeladen. Bitte warten Sie.",
+    "firstDownloadHint": "Beim ersten Besuch werden Konnektoren heruntergeladen. Bitte warten Sie.",
     "downloadProgress": "{{downloaded}} / {{total}} heruntergeladen",
     "downloadedSize": "{{downloaded}} heruntergeladen",
     "credentialsUnavailable": "Das Zugangsdatenformular für diesen Konnektor ist nicht verfügbar. Prüfen Sie die Autorisierungsanleitung."

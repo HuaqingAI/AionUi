@@ -88,6 +88,7 @@ vi.mock('@icon-park/react', () => {
     LinkCloud: Icon,
     Logout: Icon,
     Puzzle: Icon,
+    Connection: Icon,
     Robot: Icon,
     Speed: Icon,
     System: Icon,

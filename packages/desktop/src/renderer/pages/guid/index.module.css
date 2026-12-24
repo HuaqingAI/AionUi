@@ -163,6 +163,26 @@
   margin-inline-end: 0;
 }
 
+.capabilityCheckbox:global(.arco-checkbox) {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  width: 100%;
+  gap: 8px;
+  padding: 0;
+}
+
+.capabilityCheckbox :global(.arco-checkbox-text) {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.capabilityCheckbox :global(.arco-checkbox-icon-hover) {
+  flex-shrink: 0;
+}
+
 /* 方案E：模型 + 权限各自独立 tb-btn，中间有竖线分隔 */
 .actionConfigGroup {
   display: inline-flex;

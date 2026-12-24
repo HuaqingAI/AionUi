@@ -6,6 +6,7 @@ import { useExtI18n } from '@/renderer/hooks/system/useExtI18n';
 import { useExtensionSettingsTabs } from '@/renderer/hooks/system/useExtensionSettingsTabs';
 import {
   Communication,
+  Connection,
   Computer,
   Earth,
   Info,
@@ -113,7 +114,7 @@ const SettingsSider: React.FC<{ collapsed?: boolean; tooltipEnabled?: boolean }>
       connectors: {
         id: 'connectors',
         label: t('settings.connectors', { defaultValue: 'Connectors' }),
-        icon: <Puzzle />,
+        icon: <Connection />,
         path: 'connectors',
       },
       appearance: { id: 'appearance', label: t('settings.appearancePanel'), icon: <Computer />, path: 'appearance' },
