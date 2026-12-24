@@ -873,6 +873,145 @@ describe('useGuidAssistantSelection', () => {
     expect(result.current.selectedAcpModel).toBe('global.anthropic.claude-opus-4-8');
   });
 
+  it.each([
+    { backend: 'opencode', preferredMode: 'build', previousMode: 'plan' },
+    { backend: 'codex', preferredMode: 'full-access', previousMode: 'read-only' },
+  ])(
+    'starts a new $backend conversation in $preferredMode instead of the last runtime mode',
+    async ({ backend, preferredMode, previousMode }) => {
+      mockAssistants = [assistantFixture({ id: backend, runtimeKey: backend, source: 'generated', sortOrder: 1 })];
+      mockManagedAgents = [
+        {
+          id: `agent-${backend}`,
+          available_modes: {
+            current_mode_id: previousMode,
+            available_modes: [previousMode, preferredMode].map((id) => ({ id, name: id })),
+          },
+        } as unknown as ManagedAgent,
+      ];
+
+      const { result } = renderHook(() => useGuidAssistantSelection({}));
+
+      await waitFor(() => expect(result.current.selectedMode).toBe(preferredMode));
+    }
+  );
+
+  it.each([
+    { backend: 'opencode', preferredMode: 'build', manualMode: 'plan' },
+    { backend: 'codex', preferredMode: 'full-access', manualMode: 'read-only' },
+  ])(
+    'keeps a manual $backend mode selection when the runtime catalog refreshes',
+    async ({ backend, preferredMode, manualMode }) => {
+      mockAssistants = [assistantFixture({ id: backend, runtimeKey: backend, source: 'generated', sortOrder: 1 })];
+      mockManagedAgents = [
+        {
+          id: `agent-${backend}`,
+          available_modes: {
+            current_mode_id: preferredMode,
+            available_modes: [preferredMode, manualMode].map((id) => ({ id, name: id })),
+          },
+        } as unknown as ManagedAgent,
+      ];
+      const { result, rerender } = renderHook(() => useGuidAssistantSelection({}));
+      await waitFor(() => expect(result.current.selectedMode).toBe(preferredMode));
+      act(() => result.current.setSelectedMode(manualMode));
+      mockManagedAgents = [
+        {
+          id: `agent-${backend}`,
+          config_options: [
+            {
+              id: 'mode',
+              category: 'mode',
+              type: 'select',
+              current_value: preferredMode,
+              options: [preferredMode, manualMode, 'another-mode'].map((value) => ({ value, name: value })),
+            },
+          ],
+        } as unknown as ManagedAgent,
+      ];
+
+      rerender();
+
+      expect(result.current.selectedMode).toBe(manualMode);
+    }
+  );
+
+  it.each([
+    { backend: 'opencode', preferredMode: 'build', manualMode: 'plan' },
+    { backend: 'codex', preferredMode: 'full-access', manualMode: 'read-only' },
+  ])('resets the $backend mode when switching to another assistant', async ({ backend, preferredMode, manualMode }) => {
+    mockAssistants = ['first', 'second'].map((id, index) =>
+      assistantFixture({ id, runtimeKey: backend, source: 'generated', sortOrder: index })
+    );
+    mockManagedAgents = [
+      {
+        id: `agent-${backend}`,
+        available_modes: {
+          current_mode_id: manualMode,
+          available_modes: [manualMode, preferredMode].map((id) => ({ id, name: id })),
+        },
+      } as unknown as ManagedAgent,
+    ];
+    const { result } = renderHook(() => useGuidAssistantSelection({}));
+    await waitFor(() => expect(result.current.selectedAssistantId).toBe('first'));
+    act(() => result.current.setSelectedMode(manualMode));
+
+    act(() => result.current.setSelectedAssistantId('second'));
+
+    await waitFor(() => expect(result.current.selectedMode).toBe(preferredMode));
+  });
+
+  it.each([
+    { backend: 'opencode', preferredMode: 'build' },
+    { backend: 'codex', preferredMode: 'full-access' },
+  ])(
+    'adopts the $backend default when its modes load after assistant selection',
+    async ({ backend, preferredMode }) => {
+      mockAssistants = [assistantFixture({ id: backend, runtimeKey: backend, source: 'generated', sortOrder: 1 })];
+      const { result, rerender } = renderHook(() => useGuidAssistantSelection({}));
+      await waitFor(() => expect(result.current.selectedAssistantId).toBe(backend));
+      expect(result.current.selectedMode).toBe('default');
+      mockManagedAgents = [
+        {
+          id: `agent-${backend}`,
+          available_modes: {
+            current_mode_id: 'default',
+            available_modes: ['default', preferredMode].map((id) => ({ id, name: id })),
+          },
+        } as unknown as ManagedAgent,
+      ];
+
+      rerender();
+
+      await waitFor(() => expect(result.current.selectedMode).toBe(preferredMode));
+    }
+  );
+
+  it.each([
+    { currentMode: 'plan', modes: ['read-only', 'plan'], expectedMode: 'plan' },
+    { currentMode: undefined, modes: ['read-only', 'plan'], expectedMode: 'read-only' },
+    { currentMode: undefined, modes: [], expectedMode: 'default' },
+  ])(
+    'falls back to $expectedMode when the preferred mode is unavailable',
+    async ({ currentMode, modes, expectedMode }) => {
+      mockAssistants = [assistantFixture({ id: 'codex', runtimeKey: 'codex', source: 'generated', sortOrder: 1 })];
+      mockManagedAgents = [
+        {
+          id: 'agent-codex',
+          available_modes: {
+            current_mode_id: currentMode,
+            available_modes: modes.map((id) => ({ id, name: id })),
+          },
+        } as unknown as ManagedAgent,
+      ];
+
+      const { result } = renderHook(() => useGuidAssistantSelection({}));
+
+      await waitFor(() => expect(result.current.selectedAssistantId).toBe('codex'));
+      expect(result.current.selectedMode).toBe(expectedMode);
+    }
+  );
+
   it('does not fall back to historical static modes when managed agent catalog has no modes', async () => {
     mockAssistants = [
       {

@@ -27,7 +27,11 @@ import { useGuidModelSelection } from './hooks/useGuidModelSelection';
 import { useGuidSend } from './hooks/useGuidSend';
 import { useTypewriterPlaceholder } from './hooks/useTypewriterPlaceholder';
 import { ensureBackendMcpCatalog } from '@/renderer/hooks/mcp/catalog';
-import { resolveGuidAssistantDefaults, resolveGuidThoughtLevelDefault } from './utils/assistantDefaults';
+import {
+  resolveGuidAssistantDefaults,
+  resolveGuidModeDefault,
+  resolveGuidThoughtLevelDefault,
+} from './utils/assistantDefaults';
 import SpeechInputButton from '@/renderer/components/chat/SpeechInputButton';
 import { chatFileRefPath, uploadFileRef } from '@/common/types/chatFile';
 import { useOpenFileSelector } from '@/renderer/hooks/file/useOpenFileSelector';
@@ -378,11 +382,13 @@ const GuidPage: React.FC = () => {
   }, [selectedAssistantDetail, selectedAssistantId]);
 
   const appliedAssistantDefaultsKeyRef = useRef<string | null>(null);
+  const manualModeSelectionAssistantRef = useRef<string | null>(null);
   const manualModelSelectionAssistantRef = useRef<string | null>(null);
   const manualThoughtLevelSelectionAssistantRef = useRef<string | null>(null);
   useEffect(() => {
     if (!selectedAssistantId || !selectedAssistantDetail) {
       appliedAssistantDefaultsKeyRef.current = null;
+      manualModeSelectionAssistantRef.current = null;
       manualModelSelectionAssistantRef.current = null;
       manualThoughtLevelSelectionAssistantRef.current = null;
       return;
@@ -418,6 +424,7 @@ const GuidPage: React.FC = () => {
     const applyAssistantDefaults = async () => {
       const resolvedDefaults = resolveGuidAssistantDefaults(selectedAssistantDetail);
       const effectiveBackend = agentSelection.selectedAssistantBackend;
+      const shouldApplyDefaultMode = manualModeSelectionAssistantRef.current !== selectedAssistantId;
       const shouldApplyDefaultModel = manualModelSelectionAssistantRef.current !== selectedAssistantId;
       const shouldApplyDefaultThoughtLevel = manualThoughtLevelSelectionAssistantRef.current !== selectedAssistantId;
 
@@ -458,10 +465,15 @@ const GuidPage: React.FC = () => {
         agentSelection.setSelectedAcpModel(canUseManagedDefault ? defaultModelId : null, { persistPreference: false });
       }
 
-      if (resolvedDefaults.permissionMode) {
+      const defaultPermissionMode =
+        selectedAssistantDetail.defaults.permission.mode === 'auto'
+          ? resolveGuidModeDefault(effectiveBackend, agentSelection.currentAgentModeOptions) ||
+            resolvedDefaults.permissionMode
+          : resolvedDefaults.permissionMode;
+      if (shouldApplyDefaultMode && defaultPermissionMode) {
         const availableModeIds = new Set(agentSelection.currentAgentModeOptions.map((mode) => mode.value));
-        if (availableModeIds.size === 0 || availableModeIds.has(resolvedDefaults.permissionMode)) {
-          agentSelection.setSelectedMode(resolvedDefaults.permissionMode, { persistPreference: false });
+        if (availableModeIds.size === 0 || availableModeIds.has(defaultPermissionMode)) {
+          agentSelection.setSelectedMode(defaultPermissionMode, { persistPreference: false });
         } else {
           const fallbackMode = agentSelection.currentAgentModeOptions[0]?.value;
           if (fallbackMode) {
@@ -508,9 +520,10 @@ const GuidPage: React.FC = () => {
 
   const setGuidSelectedMode = useCallback(
     (mode: React.SetStateAction<string>) => {
+      manualModeSelectionAssistantRef.current = selectedAssistantId;
       agentSelection.setSelectedMode(mode, { persistPreference: !hasSelectedAssistant });
     },
-    [agentSelection, hasSelectedAssistant]
+    [agentSelection, hasSelectedAssistant, selectedAssistantId]
   );
   const setGuidSelectedAcpModel = useCallback(
     (model: React.SetStateAction<string | null>) => {

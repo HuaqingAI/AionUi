@@ -1,5 +1,12 @@
 import { assistantRuntimeKey, type Assistant, type AssistantDetail } from '@/common/types/agent/assistantTypes';
 import type { AgentRuntimeDerivedOption } from '@/renderer/utils/model/agentRuntimeCatalog';
+import type { AgentModeOption } from '@/renderer/utils/model/agentTypes';
+
+/** Prefer the product default for a new conversation when the runtime supports it. */
+export const resolveGuidModeDefault = (backend: string, modes: AgentModeOption[]): string | undefined => {
+  const preferredMode = backend === 'opencode' ? 'build' : backend === 'codex' ? 'full-access' : undefined;
+  return modes.some(({ value }) => value === preferredMode) ? preferredMode : undefined;
+};
 
 /** Resolve a new conversation's default independently of the last runtime session's current value. */
 export const resolveGuidThoughtLevelDefault = (

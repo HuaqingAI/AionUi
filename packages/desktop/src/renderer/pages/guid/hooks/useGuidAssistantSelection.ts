@@ -20,7 +20,7 @@ import type { SlashCommandItem } from '@/common/chat/slash/types';
 import { useAssistantRuntimeCatalog } from '@/renderer/hooks/assistant/useAssistantRuntimeCatalog';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useCustomAgentsLoader } from './useCustomAgentsLoader';
-import { resolveGuidThoughtLevelDefault } from '../utils/assistantDefaults';
+import { resolveGuidModeDefault, resolveGuidThoughtLevelDefault } from '../utils/assistantDefaults';
 
 export {
   buildAgentRuntimeModeState,
@@ -271,11 +271,23 @@ export const useGuidAssistantSelection = ({
     selectedAgentRuntimeModelInfo,
   ]);
 
+  const modeSelectionScopeRef = useRef<string | null>(null);
   useEffect(() => {
     const fallbackMode =
-      selectedAgentRuntimeModeState.currentMode || selectedAgentRuntimeModeState.options[0]?.value || 'default';
-    _setSelectedMode(fallbackMode);
-  }, [selectedAgentRuntimeModeState]);
+      resolveGuidModeDefault(selectedAssistantBackend, currentAgentModeOptions) ||
+      selectedAgentRuntimeModeState.currentMode ||
+      currentAgentModeOptions[0]?.value ||
+      'default';
+    const selectionScope = selectedAssistantId ?? '';
+    const scopeChanged = modeSelectionScopeRef.current !== selectionScope;
+    modeSelectionScopeRef.current = currentAgentModeOptions.length > 0 ? selectionScope : null;
+    _setSelectedMode((previousMode) => {
+      if (!scopeChanged && currentAgentModeOptions.some(({ value }) => value === previousMode)) {
+        return previousMode;
+      }
+      return fallbackMode;
+    });
+  }, [selectedAssistantId, selectedAssistantBackend, selectedAgentRuntimeModeState, currentAgentModeOptions]);
 
   const thoughtLevelSelectionScopeRef = useRef<string | null>(null);
   useEffect(() => {

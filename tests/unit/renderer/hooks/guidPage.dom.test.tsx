@@ -718,6 +718,70 @@ describe('GuidPage', () => {
   });
 
   it.each([
+    { backend: 'opencode' as const, preferredMode: 'build', rememberedMode: 'plan' },
+    { backend: 'codex' as const, preferredMode: 'full-access', rememberedMode: 'auto' },
+  ])(
+    'defaults new $backend conversations independently of the remembered permission',
+    ({ backend, preferredMode, rememberedMode }) => {
+      const detail = buildManagedAssistantDetail(backend);
+      swrMock.useSWRMock.mockReturnValue({
+        data: { ...detail, preferences: { ...detail.preferences, last_permission_value: rememberedMode } },
+      });
+      resolveGuidAssistantDefaultsMock.mockReturnValue({
+        permissionMode: rememberedMode,
+        disabledBuiltinSkillIds: [],
+        skillIds: [],
+        mcpIds: [],
+      });
+      agentSelectionMock.selectedAssistantBackend = backend;
+      agentSelectionMock.currentAgentModeOptions = [rememberedMode, preferredMode].map((value) => ({
+        value,
+        label: value,
+      }));
+
+      render(<GuidPage />);
+
+      expect(agentSelectionMock.setSelectedMode).toHaveBeenLastCalledWith(preferredMode, { persistPreference: false });
+    }
+  );
+
+  it.each([
+    { mode: 'fixed', availableModes: ['plan', 'build'] },
+    { mode: 'auto', availableModes: ['plan'] },
+  ])('retains the resolved $mode permission when the product default does not apply', ({ mode, availableModes }) => {
+    const detail = buildManagedAssistantDetail('opencode');
+    swrMock.useSWRMock.mockReturnValue({
+      data: { ...detail, defaults: { ...detail.defaults, permission: { mode, value: 'plan' } } },
+    });
+    resolveGuidAssistantDefaultsMock.mockReturnValue({
+      permissionMode: 'plan',
+      disabledBuiltinSkillIds: [],
+      skillIds: [],
+      mcpIds: [],
+    });
+    agentSelectionMock.selectedAssistantBackend = 'opencode';
+    agentSelectionMock.currentAgentModeOptions = availableModes.map((value) => ({ value, label: value }));
+
+    render(<GuidPage />);
+
+    expect(agentSelectionMock.setSelectedMode).toHaveBeenLastCalledWith('plan', { persistPreference: false });
+  });
+
+  it('keeps a manual permission choice when assistant details and mode options arrive later', () => {
+    agentSelectionMock.selectedAssistantBackend = 'opencode';
+    const { rerender } = render(<GuidPage />);
+    const onModeSelect = capturedGuidActionRowProps.at(-1)?.onModeSelect as (value: string) => void;
+    onModeSelect('plan');
+    agentSelectionMock.setSelectedMode.mockClear();
+    swrMock.useSWRMock.mockReturnValue({ data: buildManagedAssistantDetail('opencode') });
+    agentSelectionMock.currentAgentModeOptions = ['plan', 'build'].map((value) => ({ value, label: value }));
+
+    rerender(<GuidPage />);
+
+    expect(agentSelectionMock.setSelectedMode).not.toHaveBeenCalled();
+  });
+
+  it.each([
     { backend: 'codex' as const, available: true },
     { backend: 'opencode' as const, available: true },
     { backend: 'codex' as const, available: false },
