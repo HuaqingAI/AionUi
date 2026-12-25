@@ -1,6 +1,7 @@
 {
   "turnProcess": {
     "title": "実行過程",
+    "completed": "完了",
     "running": "実行中…",
     "cancelled": "キャンセル済み",
     "userCancelled": "ユーザーがキャンセルしました",

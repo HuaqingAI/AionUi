@@ -17,7 +17,7 @@ type TurnProcessProps = React.PropsWithChildren<{
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
   isRunning?: boolean;
-  outcome?: 'stopped';
+  outcome?: 'completed' | 'stopped';
   startedAtMs?: number;
   activity?: TurnActivity;
   collapsible?: boolean;
@@ -105,7 +105,9 @@ const TurnProcess: React.FC<TurnProcessProps> = ({
             ? 'messages.turnProcess.running'
             : outcome === 'stopped'
               ? 'messages.turnProcess.cancelled'
-              : 'messages.turnProcess.title'
+              : outcome === 'completed'
+                ? 'messages.turnProcess.completed'
+                : 'messages.turnProcess.title'
         )}
       </span>
       {duration !== undefined && (

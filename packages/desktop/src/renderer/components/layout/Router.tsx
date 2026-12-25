@@ -10,7 +10,10 @@ import {
   seedAgentModelCatalog,
   setAgentModelCatalogScope,
 } from '@/renderer/services/runtime/agentModelCatalog';
-import { observeConversationTurns } from '@/renderer/services/runtime/conversationTurnIndex';
+import {
+  createConversationTurnScope,
+  observeConversationTurns,
+} from '@/renderer/services/runtime/conversationTurnIndex';
 import {
   setHTHAssistantSyncScope,
   startHTHAssistantBackgroundSync,
@@ -114,14 +117,15 @@ const ProtectedLayout: React.FC<{ layout: React.ReactElement }> = ({ layout }) =
 
   React.useEffect(() => {
     if (status !== 'authenticated') return;
-    const scope = JSON.stringify([
-      getBaseUrl() || window.location.origin,
-      user?.id ?? 'desktop',
-      hthAuthStatus?.baseUrl ?? '',
-      hthAuthStatus?.email ?? '',
-    ]);
+    const scope = createConversationTurnScope({
+      desktop: isDesktop,
+      backendUrl: getBaseUrl() || window.location.origin,
+      userId: user?.id,
+      accountBaseUrl: hthAuthStatus?.baseUrl,
+      accountEmail: hthAuthStatus?.email,
+    });
     return observeConversationTurns(scope);
-  }, [status, user?.id, hthAuthStatus?.baseUrl, hthAuthStatus?.email]);
+  }, [isDesktop, status, user?.id, hthAuthStatus?.baseUrl, hthAuthStatus?.email]);
 
   React.useEffect(() => {
     if (status !== 'authenticated') {

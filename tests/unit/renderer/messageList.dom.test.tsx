@@ -394,15 +394,15 @@ describe('MessageList', () => {
     const startedAtMs = Date.now() - 5000;
     const props = { id: 'live-clock', expanded: false, onExpandedChange: () => {}, startedAtMs };
     const view = render(<TurnProcess {...props} isRunning activity={{ kind: 'waiting' }} />);
-    expect(screen.getByRole('button')).toHaveTextContent('· 5秒');
+    expect(screen.getByRole('button', { name: /messages.turnProcess.running/ })).toHaveTextContent('· 5秒');
 
     act(() => vi.advanceTimersByTime(2000));
     view.rerender(<TurnProcess {...props} isRunning activity={{ kind: 'responding' }} />);
     expect(screen.getByRole('button')).toHaveTextContent('· 7秒');
 
-    view.rerender(<TurnProcess {...props} durationMs={7000} />);
+    view.rerender(<TurnProcess {...props} outcome='completed' durationMs={7000} />);
     act(() => vi.advanceTimersByTime(3000));
-    expect(screen.getByRole('button')).toHaveTextContent('· 7秒');
+    expect(screen.getByRole('button', { name: /messages.turnProcess.completed/ })).toHaveTextContent('· 7秒');
   });
 
   it('rotates concurrent tool names without expanding their details', () => {
@@ -432,7 +432,7 @@ describe('MessageList', () => {
     ] as TMessage[];
     render(<MessageList />, { wrapper: ({ children }) => <Wrapper messages={messages}>{children}</Wrapper> });
 
-    expect(screen.getByRole('button', { name: /messages.turnProcess.title/ })).toHaveTextContent('· 1分钟 45秒');
+    expect(screen.getByRole('button', { name: /messages.turnProcess.completed/ })).toHaveTextContent('· 1分钟 45秒');
     expect(screen.queryByTitle('根据消息时间估算')).not.toBeInTheDocument();
   });
 
@@ -484,8 +484,8 @@ describe('MessageList', () => {
     const messages = [createAcpToolCall(), { ...createTextMessage(), id: 'answer', created_at: 24000 }];
     render(<MessageList />, { wrapper: ({ children }) => <Wrapper messages={messages}>{children}</Wrapper> });
 
-    expect(screen.getByRole('button', { name: 'messages.turnProcess.title' })).toHaveTextContent(
-      /^messages.turnProcess.title$/
+    expect(screen.getByRole('button', { name: 'messages.turnProcess.completed' })).toHaveTextContent(
+      /^messages.turnProcess.completed$/
     );
   });
 
@@ -611,7 +611,7 @@ describe('MessageList', () => {
     });
 
     expect(screen.queryByTestId('msgtext-text-a')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'messages.turnProcess.title' }));
+    fireEvent.click(screen.getByRole('button', { name: 'messages.turnProcess.completed' }));
     // Expanding the process does not add an answer-level copy row to progress.
     expect(screen.getByTestId('msgtext-text-a').getAttribute('data-copy-row')).toBe('false');
     // Last AI text of turn 1 (after the tool block) keeps the row — fallback strategy.
@@ -662,7 +662,7 @@ describe('MessageList', () => {
 
     expect(screen.queryByText('checking files')).not.toBeInTheDocument();
     expect(screen.getByTestId('msgtext-answer-b')).toHaveAttribute('data-copy-texts', 'result one|result two');
-    const disclosure = screen.getByRole('button', { name: 'messages.turnProcess.title' });
+    const disclosure = screen.getByRole('button', { name: 'messages.turnProcess.completed' });
     expect(disclosure).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(disclosure);
     expect(screen.getByText('checking files')).toBeInTheDocument();
@@ -691,11 +691,43 @@ describe('MessageList', () => {
     view.rerender(<MessageList />);
     expect(screen.queryByText('working')).not.toBeInTheDocument();
     expect(screen.getByText('finished result')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'messages.turnProcess.title' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'messages.turnProcess.completed' })).toHaveAttribute(
       'aria-expanded',
       'false'
     );
   });
+
+  it.each(['completed', 'error', 'incomplete'] as const)(
+    'labels a shared process using the outcome of all follow-up segments: %s',
+    (state) => {
+      const messages: TMessage[] = [
+        { ...createAcpToolCall({ id: 'first-tool' }), turn_id: 'shared-turn', created_at: 1 },
+        { ...createTextMessage(), id: 'follow-up', turn_id: 'shared-turn', position: 'right', created_at: 2 },
+        { ...createAcpToolCall({ id: 'last-tool' }), turn_id: 'shared-turn', created_at: 3 },
+        { ...createTextMessage(), id: 'answer', turn_id: 'shared-turn', created_at: 4 },
+      ];
+      if (state === 'error') {
+        messages.push({
+          ...createTextMessage(),
+          id: 'error',
+          turn_id: 'shared-turn',
+          type: 'tips',
+          content: { type: 'error', content: 'Request failed' },
+          created_at: 5,
+        });
+      }
+      render(<MessageList />, {
+        wrapper: ({ children }) => (
+          <Wrapper messages={messages} pagination={{ hasMoreAfter: state === 'incomplete' }}>
+            {children}
+          </Wrapper>
+        ),
+      });
+
+      const label = state === 'completed' ? /messages.turnProcess.completed/ : /messages.turnProcess.title/;
+      expect(screen.getAllByRole('button', { name: label })).toHaveLength(1);
+    }
+  );
 
   it('shows a waiting status before the first assistant event', () => {
     mockIsProcessing = true;
@@ -1061,10 +1093,10 @@ describe('MessageList', () => {
         }
       );
       expect(screen.queryByTitle('根据消息时间估算')).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: /messages.turnProcess.(title|running)/ }));
+      fireEvent.click(screen.getByRole('button', { name: /messages.turnProcess.(completed|running)/ }));
       await waitFor(() => expect(screen.getByText('earlier work')).toBeInTheDocument());
       expect(screen.getByText('paged result')).toBeInTheDocument();
-      expect(screen.getAllByRole('button', { name: /messages.turnProcess.(title|running)/ })).toHaveLength(1);
+      expect(screen.getAllByRole('button', { name: /messages.turnProcess.(completed|running)/ })).toHaveLength(1);
       await waitFor(() => expect(screen.getByTestId('tool-summary')).toHaveTextContent('acp-edit-1'));
       if (running) {
         fireEvent.click(screen.getByRole('button', { name: 'replace messages' }));
@@ -1313,8 +1345,8 @@ describe('MessageList', () => {
           ),
         });
         await waitFor(() => expect(loadMessagePageMock).toHaveBeenCalledTimes(1));
-        fireEvent.click(screen.getByRole('button', { name: /messages.turnProcess.title/ }));
-        if (cancelled) fireEvent.click(screen.getByRole('button', { name: /messages.turnProcess.title/ }));
+        fireEvent.click(screen.getByRole('button', { name: /messages.turnProcess.completed/ }));
+        if (cancelled) fireEvent.click(screen.getByRole('button', { name: /messages.turnProcess.completed/ }));
         expect(loadMessagePageMock).toHaveBeenCalledTimes(1);
 
         contentHeight = () => 900;
@@ -1364,7 +1396,7 @@ describe('MessageList', () => {
       });
       await waitFor(() => expect(loadMessagePageMock).toHaveBeenCalledTimes(1));
       expect(preserveScrollAnchorMock).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole('button', { name: /messages.turnProcess.title/ }));
+      fireEvent.click(screen.getByRole('button', { name: /messages.turnProcess.completed/ }));
       preserveScrollAnchorMock.mockClear();
 
       await act(async () => finishPage());

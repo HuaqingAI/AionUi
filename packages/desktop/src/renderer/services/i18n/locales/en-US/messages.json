@@ -1,6 +1,7 @@
 {
   "turnProcess": {
     "title": "Execution process",
+    "completed": "Completed",
     "running": "Working…",
     "cancelled": "Cancelled",
     "userCancelled": "Cancelled by user",

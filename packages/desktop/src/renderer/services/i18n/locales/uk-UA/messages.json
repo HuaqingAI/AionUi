@@ -1,6 +1,7 @@
 {
   "turnProcess": {
     "title": "Хід виконання",
+    "completed": "Завершено",
     "running": "Виконується…",
     "cancelled": "Скасовано",
     "userCancelled": "Скасовано користувачем",

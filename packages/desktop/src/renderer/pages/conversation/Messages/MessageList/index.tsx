@@ -522,16 +522,17 @@ const MessageList: React.FC<{
 
   // Follow-up user messages split display rows, but share one execution disclosure.
   const processTurns = useMemo(() => {
-    const byIdentity = new Map<string, MessageTurn<IProcessedItem>>();
-    const bySegment = new Map<string, MessageTurn<IProcessedItem>>();
+    const byIdentity = new Map<string, MessageTurn<IProcessedItem> & { isCompleted: boolean }>();
+    const bySegment = new Map<string, MessageTurn<IProcessedItem> & { isCompleted: boolean }>();
     for (const turn of turns) {
       if (turn.kind !== 'turn') continue;
       const identity = turn.turnId ?? turn.id;
       let processTurn = byIdentity.get(identity);
       if (!processTurn) {
-        processTurn = { ...turn, items: [], processItems: [], finalItems: [], sourceMessageIds: [] };
+        processTurn = { ...turn, items: [], processItems: [], finalItems: [], sourceMessageIds: [], isCompleted: true };
         byIdentity.set(identity, processTurn);
       }
+      processTurn.isCompleted &&= turn.state === 'completed';
       processTurn.items.push(...turn.items);
       processTurn.processItems.push(...turn.processItems);
       processTurn.finalItems.push(...turn.finalItems);
@@ -1195,7 +1196,13 @@ const MessageList: React.FC<{
                           className={rowWidthClass}
                           expanded={expanded}
                           isRunning={processTurn.isRunning}
-                          outcome={processTurn.state === 'stopped' ? 'stopped' : undefined}
+                          outcome={
+                            processTurn.state === 'stopped'
+                              ? 'stopped'
+                              : processTurns.get(turn.id)?.isCompleted
+                                ? 'completed'
+                                : undefined
+                          }
                           collapsible={processItems.length > 0 || hasPartialHistory}
                           startedAtMs={startedAtMs}
                           durationMs={durationMs}

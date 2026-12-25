@@ -1,6 +1,7 @@
 {
   "turnProcess": {
     "title": "Ход выполнения",
+    "completed": "Завершено",
     "running": "Выполняется…",
     "cancelled": "Отменено",
     "userCancelled": "Отменено пользователем",

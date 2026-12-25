@@ -1,6 +1,7 @@
 {
   "turnProcess": {
     "title": "روند اجرا",
+    "completed": "تکمیل شد",
     "running": "در حال اجرا…",
     "cancelled": "لغو شد",
     "userCancelled": "توسط کاربر لغو شد",

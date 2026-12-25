@@ -1,6 +1,7 @@
 {
   "turnProcess": {
     "title": "İşlem süreci",
+    "completed": "Tamamlandı",
     "running": "Çalışıyor…",
     "cancelled": "İptal edildi",
     "userCancelled": "Kullanıcı iptal etti",

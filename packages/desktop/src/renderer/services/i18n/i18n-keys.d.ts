@@ -1336,6 +1336,7 @@ export type I18nKey =
   | 'messages.turnProcess.activity.tool'
   | 'messages.turnProcess.activity.waiting'
   | 'messages.turnProcess.cancelled'
+  | 'messages.turnProcess.completed'
   | 'messages.turnProcess.estimatedDuration'
   | 'messages.turnProcess.hourUnit'
   | 'messages.turnProcess.loadFailed'

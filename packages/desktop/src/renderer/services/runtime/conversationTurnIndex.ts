@@ -32,7 +32,27 @@ type TurnMessage = {
   backend_turn_id?: string;
   content?: unknown;
 };
-type TurnIndexStorage = Pick<Storage, 'getItem' | 'setItem'>;
+type TurnIndexStorage = Pick<Storage, 'getItem' | 'setItem'> & Partial<Pick<Storage, 'key' | 'length'>>;
+
+type ConversationTurnScopeIdentity = {
+  desktop: boolean;
+  backendUrl: string;
+  userId?: string;
+  accountBaseUrl?: string;
+  accountEmail?: string;
+};
+
+/** Scope display history to the backend profile and account. */
+export function createConversationTurnScope(identity: ConversationTurnScopeIdentity): string {
+  return JSON.stringify([
+    // Electron already isolates localStorage by its userData profile. The local
+    // backend's ephemeral listening port must not change that profile's history.
+    identity.desktop ? 'desktop-local' : identity.backendUrl,
+    identity.userId ?? 'desktop',
+    identity.accountBaseUrl ?? '',
+    identity.accountEmail ?? '',
+  ]);
+}
 
 export const EMPTY_CONVERSATION_TURN_SNAPSHOT: ConversationTurnSnapshot = {
   records: new Map(),
@@ -125,6 +145,101 @@ function parseSnapshot(value: unknown): ConversationTurnSnapshot {
   };
 }
 
+function parseConversationTurnCache(raw: string | null): Map<string, ConversationTurnSnapshot> {
+  const cached: unknown = JSON.parse(raw ?? 'null');
+  const conversations = new Map<string, ConversationTurnSnapshot>();
+  if (!isRecord(cached) || cached.version !== 1 || !Array.isArray(cached.conversations)) return conversations;
+  for (const entry of cached.conversations.slice(-MAX_CACHED_CONVERSATIONS)) {
+    if (Array.isArray(entry) && entry.length === 2 && isIdentifier(entry[0])) {
+      conversations.set(entry[0], parseSnapshot(entry[1]));
+    }
+  }
+  return conversations;
+}
+
+function mergeConversationTurnSnapshots(
+  previous: ConversationTurnSnapshot,
+  incoming: ConversationTurnSnapshot
+): ConversationTurnSnapshot {
+  const records = new Map(previous.records);
+  for (const [turnId, next] of incoming.records) {
+    const current = records.get(turnId);
+    if (!current) {
+      records.set(turnId, next);
+      continue;
+    }
+    const currentTime = Math.max(current.startedAt ?? 0, current.completedAt ?? 0, current.userCancelledAt ?? 0);
+    const nextTime = Math.max(next.startedAt ?? 0, next.completedAt ?? 0, next.userCancelledAt ?? 0);
+    const record = nextTime >= currentTime ? { ...current, ...next } : { ...next, ...current };
+    let cancelledRecord = current.userCancelledAt !== undefined ? current : undefined;
+    if (
+      next.userCancelledAt !== undefined &&
+      (current.userCancelledAt === undefined || next.userCancelledAt < current.userCancelledAt)
+    )
+      cancelledRecord = next;
+    // An ordinary completion in another old port's cache cannot undo a confirmed stop.
+    records.set(turnId, cancelledRecord ? { ...record, ...cancelledRecord, state: 'stopped' } : record);
+  }
+  return parseSnapshot({
+    records: [...records.values()],
+    messageTurnIds: [...new Map([...previous.messageTurnIds, ...incoming.messageTurnIds])],
+    toolTurnIds: [...new Map([...previous.toolTurnIds, ...incoming.toolTurnIds])],
+    backendTurnIds: [...new Map([...previous.backendTurnIds, ...incoming.backendTurnIds])],
+  });
+}
+
+function restoreLegacyDesktopTurnCache(
+  storage: TurnIndexStorage,
+  scope: string
+): Map<string, ConversationTurnSnapshot> {
+  if (!scope.startsWith('[')) return new Map();
+  const identity: unknown = JSON.parse(scope);
+  if (
+    !Array.isArray(identity) ||
+    identity.length !== 4 ||
+    identity[0] !== 'desktop-local' ||
+    !isIdentifier(identity[2]) ||
+    !isIdentifier(identity[3]) ||
+    !storage.key ||
+    storage.length === undefined
+  )
+    return new Map();
+
+  const candidates: Array<{ key: string; updatedAt: number; conversations: Map<string, ConversationTurnSnapshot> }> =
+    [];
+  for (let index = 0; index < storage.length; index++) {
+    const key = storage.key(index);
+    if (!key?.startsWith(STORAGE_PREFIX)) continue;
+    try {
+      const oldIdentity: unknown = JSON.parse(key.slice(STORAGE_PREFIX.length));
+      if (!Array.isArray(oldIdentity) || oldIdentity.length !== 4 || typeof oldIdentity[0] !== 'string') continue;
+      const port = /^http:\/\/127\.0\.0\.1:([0-9]+)$/.exec(oldIdentity[0])?.[1];
+      if (!port || Number(port) < 1 || Number(port) > 65535) continue;
+      if (oldIdentity.slice(1).some((value, identityIndex) => value !== identity[identityIndex + 1])) continue;
+      const conversations = parseConversationTurnCache(storage.getItem(key));
+      let updatedAt = 0;
+      for (const snapshot of conversations.values()) {
+        for (const record of snapshot.records.values()) {
+          updatedAt = Math.max(updatedAt, record.startedAt ?? 0, record.completedAt ?? 0, record.userCancelledAt ?? 0);
+        }
+      }
+      candidates.push({ key, updatedAt, conversations });
+    } catch {
+      // One malformed legacy entry must not prevent recovery from the other ports.
+    }
+  }
+  candidates.sort((left, right) => left.updatedAt - right.updatedAt || left.key.localeCompare(right.key));
+  const restored = new Map<string, ConversationTurnSnapshot>();
+  for (const candidate of candidates) {
+    for (const [conversationId, snapshot] of candidate.conversations) {
+      const previous = restored.get(conversationId);
+      restored.delete(conversationId);
+      restored.set(conversationId, previous ? mergeConversationTurnSnapshots(previous, snapshot) : snapshot);
+    }
+  }
+  return new Map([...restored].slice(-MAX_CACHED_CONVERSATIONS));
+}
+
 /** Collect UI-only metadata without storing message bodies or changing backend history. */
 export function createConversationTurnIndex(storage?: TurnIndexStorage) {
   const conversations = new Map<string, ConversationTurnSnapshot>();
@@ -199,14 +314,12 @@ export function createConversationTurnIndex(storage?: TurnIndexStorage) {
       if (scope) {
         try {
           const target = storage ?? globalThis.localStorage;
-          const cached: unknown = JSON.parse(target.getItem(STORAGE_PREFIX + scope) ?? 'null');
-          if (isRecord(cached) && cached.version === 1 && Array.isArray(cached.conversations)) {
-            for (const entry of cached.conversations.slice(-MAX_CACHED_CONVERSATIONS)) {
-              if (Array.isArray(entry) && entry.length === 2 && isIdentifier(entry[0])) {
-                conversations.set(entry[0], parseSnapshot(entry[1]));
-              }
-            }
-          }
+          const cached = target.getItem(STORAGE_PREFIX + scope);
+          const restored =
+            cached === null ? restoreLegacyDesktopTurnCache(target, scope) : parseConversationTurnCache(cached);
+          for (const [conversationId, snapshot] of restored) conversations.set(conversationId, snapshot);
+          // Keep legacy keys intact; only seed a stable key that does not exist yet.
+          if (cached === null && restored.size > 0) persist();
         } catch {
           // Old or malformed local data falls back to server history grouping.
         }

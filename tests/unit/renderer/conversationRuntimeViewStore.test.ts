@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IConversationTurnCompletedEvent, IResponseMessage } from '@/common/adapter/ipcBridge';
 import { transformMessage } from '@/common/chat/chatLib';
+import { getBaseUrl } from '@/common/adapter/httpBridge';
+import { groupMessageTurns, type TurnTimelineItem } from '@/renderer/pages/conversation/Messages/MessageList/turns';
 import {
   createConversationTurnIndex,
+  createConversationTurnScope,
   getConversationTurnSnapshot,
   resolveConversationMessageTurnId,
 } from '@/renderer/services/runtime/conversationTurnIndex';
@@ -330,12 +333,20 @@ function completed(
 function memoryStorage() {
   const values = new Map<string, string>();
   return {
+    get length() {
+      return values.size;
+    },
+    key: (index: number) => [...values.keys()][index] ?? null,
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => values.set(key, value),
   };
 }
 
 describe('conversation turn metadata', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it('keeps the server turn id when a text frame becomes a renderer message', () => {
     const message = transformMessage(frame('content', 'turn-1', 'reply'));
     expect(message?.turn_id).toBe('turn-1');
@@ -432,6 +443,212 @@ describe('conversation turn metadata', () => {
       completedAt: 20,
       userCancelledAt: 20,
     });
+  });
+
+  it('restores a cancelled transcript after a desktop restart chooses another backend port', () => {
+    const storage = memoryStorage();
+    const account = {
+      desktop: true,
+      userId: 'local-user',
+      accountBaseUrl: 'https://accounts.example.test',
+      accountEmail: 'reader@example.test',
+    };
+    vi.stubGlobal('window', { __backendPort: 31001 });
+    const firstStartup = createConversationTurnIndex(storage);
+    firstStartup.setScope(createConversationTurnScope({ ...account, backendUrl: getBaseUrl() }));
+    firstStartup.accepted('conversation-1', 'turn-1', 'canonical-user-message', 10);
+    firstStartup.stream(
+      {
+        ...frame('acp_tool_call', 'turn-1', { update: { tool_call_id: 'read-1' } }, 'assistant-message'),
+        backend_turn_id: 'backend-turn-1',
+      },
+      15
+    );
+    firstStartup.cancelled('conversation-1', 'turn-1', 20);
+    firstStartup.setScope(null);
+
+    vi.stubGlobal('window', { __backendPort: 31099 });
+    const secondStartup = createConversationTurnIndex(storage);
+    secondStartup.setScope(createConversationTurnScope({ ...account, backendUrl: getBaseUrl() }));
+    const snapshot = secondStartup.getSnapshot('conversation-1');
+    const messages: (TurnTimelineItem & { backend_turn_id?: string })[] = [
+      { id: 'user-row', msg_id: 'canonical-user-message', type: 'text', position: 'right' },
+      { id: 'progress', msg_id: 'assistant-message', type: 'text', content: { content: 'Checking files' } },
+      { id: 'tool-row', type: 'acp_tool_call', content: { update: { tool_call_id: 'read-1' } } },
+      { id: 'backend-row', type: 'thinking', backend_turn_id: 'backend-turn-1' },
+    ];
+    const turns = groupMessageTurns(messages, {
+      isProcessing: false,
+      resolveTurnId: (item) => resolveConversationMessageTurnId(item, snapshot),
+      getTurnState: (id) => snapshot.records.get(id)?.state,
+    });
+
+    expect(snapshot.records.get('turn-1')).toMatchObject({ state: 'stopped', userCancelledAt: 20 });
+    expect(messages.map((message) => resolveConversationMessageTurnId(message, snapshot))).toEqual([
+      'turn-1',
+      'turn-1',
+      'turn-1',
+      'turn-1',
+    ]);
+    expect(turns.filter((turn) => turn.kind === 'turn')).toEqual([
+      expect.objectContaining({ state: 'stopped', isRunning: false, finalItems: [], processItems: messages.slice(1) }),
+    ]);
+  });
+
+  it.each([
+    { userId: 'another-local-user' },
+    { accountBaseUrl: 'https://another-account-service.example.test' },
+    { accountEmail: 'another-reader@example.test' },
+  ])('isolates desktop cancellation history when account identity changes: %j', (changedIdentity) => {
+    const storage = memoryStorage();
+    const identity = {
+      desktop: true,
+      backendUrl: 'http://127.0.0.1:31001',
+      userId: 'local-user',
+      accountBaseUrl: 'https://accounts.example.test',
+      accountEmail: 'reader@example.test',
+    };
+    const original = createConversationTurnIndex(storage);
+    original.setScope(createConversationTurnScope(identity));
+    original.accepted('conversation-1', 'turn-1', 'user-1', 10);
+    original.cancelled('conversation-1', 'turn-1', 20);
+
+    const switched = createConversationTurnIndex(storage);
+    switched.setScope(createConversationTurnScope({ ...identity, ...changedIdentity }));
+    expect(switched.getSnapshot('conversation-1').records.size).toBe(0);
+    switched.setScope(createConversationTurnScope(identity));
+    expect(switched.getSnapshot('conversation-1').records.get('turn-1')?.state).toBe('stopped');
+  });
+
+  it.each(['http://web.example.test:31099', 'http://another-web.example.test:31001'])(
+    'does not restore WebUI cancellation history on another origin: %s',
+    (backendUrl) => {
+      const storage = memoryStorage();
+      const identity = { desktop: false, backendUrl: 'http://web.example.test:31001', userId: 'web-user' };
+      const original = createConversationTurnIndex(storage);
+      original.setScope(createConversationTurnScope(identity));
+      original.accepted('conversation-1', 'turn-1', 'user-1', 10);
+      original.cancelled('conversation-1', 'turn-1', 20);
+
+      const anotherOrigin = createConversationTurnIndex(storage);
+      anotherOrigin.setScope(createConversationTurnScope({ ...identity, backendUrl }));
+      expect(anotherOrigin.getSnapshot('conversation-1').records.size).toBe(0);
+      anotherOrigin.setScope(createConversationTurnScope(identity));
+      expect(anotherOrigin.getSnapshot('conversation-1').records.get('turn-1')?.state).toBe('stopped');
+    }
+  );
+
+  it('migrates matching old desktop ports once without losing cancellation or message links', () => {
+    const storage = memoryStorage();
+    const account = ['local-user', 'https://accounts.example.test', 'reader@example.test'];
+    const oldScope = JSON.stringify(['http://127.0.0.1:31001', ...account]);
+    const legacy = createConversationTurnIndex(storage);
+    legacy.setScope(oldScope);
+    legacy.accepted('conversation-1', 'turn-1', 'user-1', 10);
+    legacy.stream(frame('acp_tool_call', 'turn-1', { update: { tool_call_id: 'read-1' } }), 15);
+    legacy.cancelled('conversation-1', 'turn-1', 20);
+    const oldPayload = storage.getItem(`aionui.conversation-turns.v1:${oldScope}`);
+    const laterPort = createConversationTurnIndex(storage);
+    laterPort.setScope(JSON.stringify(['http://127.0.0.1:31002', ...account]));
+    laterPort.accepted('conversation-1', 'turn-1', 'later-message', 10);
+    laterPort.completed(completed('turn-1'), 30);
+    const stableScope = createConversationTurnScope({
+      desktop: true,
+      backendUrl: 'http://127.0.0.1:31099',
+      userId: account[0],
+      accountBaseUrl: account[1],
+      accountEmail: account[2],
+    });
+    const migrated = createConversationTurnIndex(storage);
+    migrated.setScope(stableScope);
+    const snapshot = migrated.getSnapshot('conversation-1');
+
+    expect(snapshot.records.get('turn-1')).toMatchObject({ state: 'stopped', userCancelledAt: 20 });
+    expect([
+      resolveConversationMessageTurnId({ type: 'text', msg_id: 'user-1' }, snapshot),
+      resolveConversationMessageTurnId({ type: 'text', msg_id: 'later-message' }, snapshot),
+      resolveConversationMessageTurnId(
+        { type: 'acp_tool_call', content: { update: { tool_call_id: 'read-1' } } },
+        snapshot
+      ),
+    ]).toEqual(['turn-1', 'turn-1', 'turn-1']);
+    expect(storage.getItem(`aionui.conversation-turns.v1:${oldScope}`)).toBe(oldPayload);
+    const save = vi.spyOn(storage, 'setItem');
+    const restarted = createConversationTurnIndex(storage);
+    restarted.setScope(stableScope);
+    expect(restarted.getSnapshot('conversation-1').records.get('turn-1')?.state).toBe('stopped');
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { backendUrl: 'http://remote.example.test:31001' },
+    { userId: 'another-local-user' },
+    { accountBaseUrl: 'https://another-service.example.test' },
+    { accountEmail: 'another-reader@example.test' },
+  ])('does not import an old cache belonging to another origin or account: %j', (legacyIdentity) => {
+    const storage = memoryStorage();
+    const identity = {
+      desktop: true,
+      backendUrl: 'http://127.0.0.1:31099',
+      userId: 'local-user',
+      accountBaseUrl: 'https://accounts.example.test',
+      accountEmail: 'reader@example.test',
+    };
+    const source = { ...identity, backendUrl: 'http://127.0.0.1:31001', ...legacyIdentity };
+    const legacy = createConversationTurnIndex(storage);
+    legacy.setScope(JSON.stringify([source.backendUrl, source.userId, source.accountBaseUrl, source.accountEmail]));
+    legacy.cancelled('conversation-1', 'turn-1', 20);
+
+    const migrated = createConversationTurnIndex(storage);
+    migrated.setScope(createConversationTurnScope(identity));
+    expect(migrated.getSnapshot('conversation-1').records.size).toBe(0);
+  });
+
+  it.each([
+    { accountBaseUrl: '', accountEmail: 'reader@example.test' },
+    { accountBaseUrl: 'https://accounts.example.test', accountEmail: '' },
+  ])('does not migrate an old desktop cache before the account is known: %j', (account) => {
+    const storage = memoryStorage();
+    const legacy = createConversationTurnIndex(storage);
+    legacy.setScope(
+      JSON.stringify(['http://127.0.0.1:31001', 'local-user', account.accountBaseUrl, account.accountEmail])
+    );
+    legacy.cancelled('conversation-1', 'turn-1', 20);
+    const restored = createConversationTurnIndex(storage);
+    restored.setScope(
+      createConversationTurnScope({
+        ...account,
+        desktop: true,
+        backendUrl: 'http://127.0.0.1:31099',
+        userId: 'local-user',
+      })
+    );
+    expect(restored.getSnapshot('conversation-1').records.size).toBe(0);
+  });
+
+  it('keeps an existing empty stable cache authoritative instead of resurrecting old cancellations', () => {
+    const storage = memoryStorage();
+    const identity = {
+      desktop: true,
+      backendUrl: 'http://127.0.0.1:31099',
+      userId: 'local-user',
+      accountBaseUrl: 'https://accounts.example.test',
+      accountEmail: 'reader@example.test',
+    };
+    const legacy = createConversationTurnIndex(storage);
+    legacy.setScope(
+      JSON.stringify(['http://127.0.0.1:31001', identity.userId, identity.accountBaseUrl, identity.accountEmail])
+    );
+    legacy.cancelled('conversation-1', 'turn-1', 20);
+    const stableScope = createConversationTurnScope(identity);
+    storage.setItem(`aionui.conversation-turns.v1:${stableScope}`, JSON.stringify({ version: 1, conversations: [] }));
+
+    const restored = createConversationTurnIndex(storage);
+    restored.setScope(stableScope);
+    expect(restored.getSnapshot('conversation-1').records.size).toBe(0);
+    const restarted = createConversationTurnIndex(storage);
+    restarted.setScope(stableScope);
+    expect(restarted.getSnapshot('conversation-1').records.size).toBe(0);
   });
 
   it('rejects a malformed cancellation timestamp from stored display metadata', () => {
