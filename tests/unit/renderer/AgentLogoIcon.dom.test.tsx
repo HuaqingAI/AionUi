@@ -82,4 +82,12 @@ describe('AgentLogoIcon', () => {
 
     expect(screen.getByTestId('robot-fallback')).toBeInTheDocument();
   });
+
+  it('renders the requested 20px size used by conversation headers', () => {
+    useAgentLogosMock.mockReturnValue({});
+
+    const { container } = render(<AgentLogoIcon agentLogo='🤖' agentLogoIsEmoji size={20} />);
+
+    expect(container.firstElementChild).toHaveStyle({ width: '20px', height: '20px' });
+  });
 });

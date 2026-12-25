@@ -93,7 +93,7 @@ const ConversationRow: React.FC<ConversationRowProps> = (props) => {
     const leadingMark = resolveConversationLeadingMark(conversation, assistantInfo, logos);
     if (leadingMark.kind === 'emoji') {
       return (
-        <span className={classNames('text-24px leading-none flex-shrink-0', composedClass)}>{leadingMark.value}</span>
+        <span className={classNames('text-20px leading-none flex-shrink-0', composedClass)}>{leadingMark.value}</span>
       );
     }
     if (leadingMark.kind === 'image') {
@@ -101,7 +101,7 @@ const ConversationRow: React.FC<ConversationRowProps> = (props) => {
         <ThemedLogo
           src={leadingMark.value}
           alt={leadingMark.label}
-          className={classNames('w-24px h-24px rounded-50% flex-shrink-0', composedClass)}
+          className={classNames('w-20px h-20px rounded-50% flex-shrink-0', composedClass)}
         />
       );
     }
@@ -109,7 +109,7 @@ const ConversationRow: React.FC<ConversationRowProps> = (props) => {
       return (
         <Robot
           theme='outline'
-          size='24'
+          size='20'
           className={classNames('line-height-0 flex-shrink-0 text-t-secondary', composedClass)}
         />
       );
@@ -118,7 +118,7 @@ const ConversationRow: React.FC<ConversationRowProps> = (props) => {
     return (
       <MessageOne
         theme='outline'
-        size='24'
+        size='20'
         className={classNames('line-height-0 flex-shrink-0 text-t-secondary', composedClass)}
       />
     );
@@ -194,7 +194,7 @@ const ConversationRow: React.FC<ConversationRowProps> = (props) => {
             <Checkbox checked={checked} />
           </span>
         )}
-        <span className='size-24px flex items-center justify-center shrink-0 relative'>
+        <span className='size-20px flex items-center justify-center shrink-0 relative'>
           {showWaitingConfirmation ? (
             <Attention
               theme='filled'

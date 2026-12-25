@@ -77,6 +77,13 @@ describe('ConversationRow leading icon', () => {
     expect(container.querySelector('.arco-spin')).toBeNull();
   });
 
+  it('uses the same 20px leading-icon slot as the assistant selector', () => {
+    const { container } = renderRow({ isWaitingConfirmation: false, isGenerating: false });
+
+    expect(container.querySelector('.size-20px')).not.toBeNull();
+    expect(container.querySelector('.size-24px')).toBeNull();
+  });
+
   it('does not show the waiting icon in batch mode (selection UI takes over)', () => {
     renderRow({ isWaitingConfirmation: true, batchMode: true });
     expect(screen.queryByTestId('conversation-waiting-confirmation-conv-1')).toBeNull();
