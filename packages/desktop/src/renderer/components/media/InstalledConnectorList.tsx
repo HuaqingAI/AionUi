@@ -47,7 +47,7 @@ const InstalledConnectorList: React.FC<{ items: ConnectorInstalledItem[]; showSe
               <Checkbox
                 checked
                 disabled
-                className='min-w-0 !flex !w-full !flex-row-reverse !gap-8px [&_.arco-checkbox-text]:min-w-0 [&_.arco-checkbox-text]:flex-1 [&_.arco-checkbox-text]:!p-0'
+                className='min-w-0 !flex !w-full !flex-row-reverse items-center !gap-8px [&_.arco-checkbox-mask-wrapper]:top-0 [&_.arco-checkbox-text]:min-w-0 [&_.arco-checkbox-text]:flex-1 [&_.arco-checkbox-text]:!p-0'
               >
                 {label}
               </Checkbox>
