@@ -7,6 +7,7 @@
 import { ipcBridge } from '@/common';
 import type { IConversationTurnCompletedEvent, IResponseMessage } from '@/common/adapter/ipcBridge';
 import { useCallback, useSyncExternalStore } from 'react';
+import { recordConversationOrderAccepted, recordConversationOrderCancelled } from './ConversationOrder';
 
 export type ConversationTurnRecord = {
   turnId: string;
@@ -465,11 +466,13 @@ export function observeConversationTurns(scope: string): () => void {
 /** Associate the canonical user message with its accepted host turn. */
 export function recordConversationTurnAccepted(conversationId: string, turnId: string, msgId?: string): void {
   conversationTurnIndex.accepted(conversationId, turnId, msgId);
+  recordConversationOrderAccepted(conversationId, turnId, msgId);
 }
 
 /** Archive a user-confirmed cancellation without releasing the backend runtime gate. */
 export function recordConversationTurnCancelled(conversationId: string, turnId: string): void {
   conversationTurnIndex.cancelled(conversationId, turnId);
+  recordConversationOrderCancelled(conversationId, turnId);
 }
 
 /** Read immutable display metadata without changing the backend runtime. */

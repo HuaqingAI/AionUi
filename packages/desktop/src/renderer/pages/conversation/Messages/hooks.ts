@@ -16,6 +16,7 @@ import {
   sanitizeAcpToolCallContent,
 } from '@/common/chat/chatLib';
 import { useCallback, useEffect, useRef } from 'react';
+import { isContiguousStreamingBlock } from '@/renderer/services/runtime/ConversationOrder';
 import { createContext } from '@renderer/utils/ui/createContext';
 import {
   DEFAULT_MESSAGE_PAGE_LIMIT,
@@ -308,7 +309,7 @@ export function composeMessageWithIndex(
       }
     }
 
-    if (last.type === 'text' && last.msg_id === message.msg_id) {
+    if (last.type === 'text' && isContiguousStreamingBlock(last, message)) {
       const newList = list.slice();
       newList[newList.length - 1] = {
         ...last,
@@ -346,7 +347,7 @@ export function composeMessageWithIndex(
       }
     }
 
-    if (last.type === 'thinking' && last.msg_id === message.msg_id) {
+    if (last.type === 'thinking' && isContiguousStreamingBlock(last, message)) {
       const newList = list.slice();
       newList[newList.length - 1] = {
         ...last,

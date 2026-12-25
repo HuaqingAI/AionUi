@@ -9,6 +9,7 @@ import type { TChatConversation } from '@/common/config/storage';
 import FlexFullContainer from '@/renderer/components/layout/FlexFullContainer';
 import { CronJobIndicator, useCronJobsMap } from '@/renderer/pages/cron';
 import { refreshConversationCache } from '@/renderer/pages/conversation/utils/conversationCache';
+import { prepareConversationOrderDeletion } from '@/renderer/services/runtime/ConversationOrder';
 import { addEventListener, emitter } from '@/renderer/utils/emitter';
 import { blockMobileInputFocus, blurActiveElement } from '@/renderer/utils/ui/focus';
 import { cleanupSiderTooltips, getSiderTooltipProps } from '@/renderer/utils/ui/siderTooltip';
@@ -126,10 +127,12 @@ const ChatHistory: React.FC<{ onSessionClick?: () => void; collapsed?: boolean }
   }, [isConversation]);
 
   const handleRemoveConversation = (id: string) => {
+    const clearOrder = prepareConversationOrderDeletion([id]);
     void ipcBridge.conversation.remove
       .invoke({ id })
-      .then((success) => {
+      .then(async (success) => {
         if (success) {
+          await clearOrder();
           // Trigger refresh to reload from database
           emitter.emit('chat.history.refresh');
           void Promise.resolve(navigate('/')).catch((error) => {

@@ -26,6 +26,7 @@ import { getActivityTime } from '@/renderer/utils/chat/timeline';
 import { mutate } from 'swr';
 import { getConversationRuntimeWorkspaceErrorMessage } from '@renderer/pages/conversation/utils/conversationCreateError';
 import { emitter } from '@/renderer/utils/emitter';
+import { prepareConversationOrderDeletion } from '@/renderer/services/runtime/ConversationOrder';
 
 const resolveTeamId = (conversation: TChatConversation): string | undefined => {
   const extra = conversation.extra as { team_id?: unknown; teamId?: unknown } | undefined;
@@ -232,8 +233,10 @@ const TaskDetailPage: React.FC = () => {
   }, []);
 
   const removeHistoryConversation = useCallback(async (conversationId: string): Promise<boolean> => {
+    const clearOrder = prepareConversationOrderDeletion([conversationId]);
     const success = await ipcBridge.conversation.remove.invoke({ id: conversationId });
     if (success) {
+      await clearOrder();
       emitter.emit('conversation.deleted', conversationId);
     }
     return success;

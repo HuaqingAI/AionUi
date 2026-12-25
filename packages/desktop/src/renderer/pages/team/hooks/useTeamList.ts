@@ -5,6 +5,7 @@ import type { TTeam } from '@/common/types/team/teamTypes';
 import { useCallback, useEffect } from 'react';
 import useSWR from 'swr';
 import { getConversationOrNull } from '@/renderer/pages/conversation/utils/conversationCache';
+import { prepareConversationOrderDeletion } from '@/renderer/services/runtime/ConversationOrder';
 import { removeTeamWithCronCleanup } from '../utils/removeTeamAssistantWithCronCleanup';
 import { pruneOrphanTeamStorage } from '../utils/teamStorage';
 
@@ -52,6 +53,9 @@ export function useTeamList() {
   const removeTeam = useCallback(
     async (id: string) => {
       const team = teams.find((item) => item.id === id);
+      const clearOrder = prepareConversationOrderDeletion(
+        team?.assistants.map((assistant) => assistant.conversation_id) ?? []
+      );
       if (team) {
         await removeTeamWithCronCleanup({
           team,
@@ -62,6 +66,7 @@ export function useTeamList() {
       } else {
         await ipcBridge.team.remove.invoke({ id });
       }
+      await clearOrder();
       localStorage.removeItem(`team-active-slot-${id}`);
       await mutate();
     },

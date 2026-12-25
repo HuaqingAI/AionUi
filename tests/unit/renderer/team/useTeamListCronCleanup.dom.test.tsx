@@ -6,9 +6,15 @@ import type { TChatConversation } from '@/common/config/storage';
 import type { TTeam } from '@/common/types/team/teamTypes';
 import { useTeamList } from '@/renderer/pages/team/hooks/useTeamList';
 
-const { getConversationOrNullMock, eventChannel } = vi.hoisted(() => ({
+const { getConversationOrNullMock, eventChannel, prepareDeletionMock, clearOrderMock } = vi.hoisted(() => ({
   getConversationOrNullMock: vi.fn(),
   eventChannel: { on: vi.fn(() => () => {}) },
+  prepareDeletionMock: vi.fn(),
+  clearOrderMock: vi.fn(),
+}));
+
+vi.mock('@/renderer/services/runtime/ConversationOrder', () => ({
+  prepareConversationOrderDeletion: prepareDeletionMock,
 }));
 
 vi.mock('@/renderer/hooks/context/AuthContext', () => ({
@@ -44,6 +50,8 @@ describe('useTeamList cron cleanup', () => {
     vi.mocked(ipcBridge.team.list.invoke).mockResolvedValue([team()]);
     vi.mocked(ipcBridge.team.remove.invoke).mockResolvedValue(undefined);
     vi.mocked(ipcBridge.cron.removeJob.invoke).mockResolvedValue(undefined);
+    clearOrderMock.mockResolvedValue(undefined);
+    prepareDeletionMock.mockImplementation((ids: string[]) => () => clearOrderMock(ids));
   });
 
   it('removes leader and member cron jobs before removing a team', async () => {
@@ -70,6 +78,17 @@ describe('useTeamList cron cleanup', () => {
       vi.mocked(ipcBridge.team.remove.invoke).mock.invocationCallOrder[0]
     );
     expect(localStorage.getItem('team-active-slot-team-1')).toBeNull();
+    expect(clearOrderMock).toHaveBeenCalledWith(['leader-conv', 'member-conv']);
+  });
+
+  it('retains member order logs when deleting the team fails', async () => {
+    getConversationOrNullMock.mockResolvedValue(null);
+    vi.mocked(ipcBridge.team.remove.invoke).mockRejectedValue(new Error('team deletion failed'));
+    const { result } = renderHook(() => useTeamList(), { wrapper: swrWrapper });
+    await waitFor(() => expect(result.current.teams).toHaveLength(1));
+
+    await expect(result.current.removeTeam('team-1')).rejects.toThrow('team deletion failed');
+    expect(clearOrderMock).not.toHaveBeenCalled();
   });
 });
 

@@ -16,6 +16,10 @@ import {
   resolveConversationMessageTurnId,
   useConversationTurnIndex,
 } from '@/renderer/services/runtime/conversationTurnIndex';
+import {
+  useConversationOrderProjection,
+  type ProjectedOrderMessage,
+} from '@/renderer/services/runtime/ConversationOrder';
 import { Image } from '@arco-design/web-react';
 import { Down } from '@icon-park/react';
 import MessageAcpPermission from '@renderer/pages/conversation/Messages/acp/MessageAcpPermission';
@@ -27,7 +31,6 @@ import classNames from 'classnames';
 import React, { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
-import { uuid } from '@renderer/utils/common';
 import '../messages.css';
 import HOC from '@renderer/utils/ui/HOC';
 import type { FileChangeInfo } from '../MessageFileChanges';
@@ -128,7 +131,8 @@ const getProcessedItemSourceMessageIds = (item: IProcessedItem): string[] => {
   if ('type' in item && item.type === 'file_summary') {
     return item.sourceMessageIds;
   }
-  return 'id' in item ? [item.id] : [];
+  const sourceIds = (item as ProjectedOrderMessage).sourceMessageIds;
+  return sourceIds?.length ? [...new Set([item.id, ...sourceIds])] : [item.id];
 };
 
 const matchesTargetMessage = (item: IProcessedItem, targetMessageId?: string): boolean => {
@@ -139,8 +143,8 @@ const matchesTargetMessage = (item: IProcessedItem, targetMessageId?: string): b
 };
 
 const getProcessedItemAnchorId = (item: IProcessedItem): string => {
-  const sourceIds = getProcessedItemSourceMessageIds(item);
-  return sourceIds[0] || ('id' in item ? item.id : uuid());
+  if (item.type === 'tool_summary' || item.type === 'file_summary') return item.sourceMessageIds[0] || item.id;
+  return item.id;
 };
 
 const getProcessedItemCreatedAt = (item: IProcessedItem): number => {
@@ -380,6 +384,27 @@ const MessageList: React.FC<{
   const [isLoadingPreviousPage, setIsLoadingPreviousPage] = useState(false);
   const [pendingTurnHistoryMessageId, setPendingTurnHistoryMessageId] = useState<string>();
   const automaticHistoryCursorsRef = useRef(new Set<string>());
+  const preserveProjectionPositionRef = useRef<() => void>(() => {});
+  const projectionAnchorRef = useRef<{ messageId: string; top: number } | undefined>(undefined);
+  const beforeOrderProjection = useCallback(() => {
+    const scroller = scrollerElementRef.current;
+    if (!scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 100) return;
+    const top = scroller.getBoundingClientRect().top;
+    const anchor = Array.from(scroller.querySelectorAll<HTMLElement>('[id^="message-"]')).find(
+      (element) => element.getBoundingClientRect().bottom > top
+    );
+    if (anchor)
+      projectionAnchorRef.current = {
+        messageId: anchor.id.slice('message-'.length),
+        top: anchor.getBoundingClientRect().top,
+      };
+    preserveProjectionPositionRef.current();
+  }, []);
+  const { messages: orderedList } = useConversationOrderProjection(
+    conversationContext?.conversation_id ?? '',
+    list,
+    beforeOrderProjection
+  );
 
   // Pre-process message list to group tool outputs into summary cards
   const processedList = useMemo(() => {
@@ -417,7 +442,7 @@ const MessageList: React.FC<{
         });
       }
       toolList.push(message);
-      toolSourceMessageIds.push(message.id);
+      toolSourceMessageIds.push(...getProcessedItemSourceMessageIds(message));
       diffsChanges = [];
       diffsSourceMessageIds = [];
     };
@@ -430,8 +455,8 @@ const MessageList: React.FC<{
     };
 
     let previousTurnId: string | undefined;
-    for (let i = 0, len = list.length; i < len; i++) {
-      const message = list[i];
+    for (let i = 0, len = orderedList.length; i < len; i++) {
+      const message = orderedList[i];
       // Skip hidden and available_commands messages
       if (message.hidden) continue;
       if (message.type === 'available_commands') continue;
@@ -490,16 +515,25 @@ const MessageList: React.FC<{
         created_at: artifact.created_at,
       }));
 
-    return [...result, ...visibleArtifacts].toSorted(
-      (a, b) => getProcessedItemCreatedAt(a) - getProcessedItemCreatedAt(b)
-    );
-  }, [artifacts, list, turnIndex]);
+    // Artifacts have no observed message order. Insert them by time while
+    // preserving the relative order of all projected messages and summaries.
+    const timeline: IProcessedItem[] = [...result];
+    for (const artifact of visibleArtifacts.toSorted((left, right) => left.created_at - right.created_at)) {
+      const index = timeline.findIndex((item) => getProcessedItemCreatedAt(item) > artifact.created_at);
+      if (index < 0) timeline.push(artifact);
+      else timeline.splice(index, 0, artifact);
+    }
+    return timeline;
+  }, [artifacts, orderedList, turnIndex]);
   const processedListRef = useRef(processedList);
   processedListRef.current = processedList;
 
   const turns = useMemo(() => {
     const sourceTurns = new Map(
-      list.map((message) => [message.id, resolveConversationMessageTurnId(message, turnIndex)])
+      orderedList.flatMap((message) => {
+        const turnId = resolveConversationMessageTurnId(message, turnIndex);
+        return getProcessedItemSourceMessageIds(message).map((id) => [id, turnId] as const);
+      })
     );
     return groupMessageTurns(processedList, {
       isProcessing,
@@ -518,7 +552,28 @@ const MessageList: React.FC<{
         return state === 'running' && (!isProcessing || (activeTurnId && id !== activeTurnId)) ? undefined : state;
       },
     });
-  }, [activeTurnId, isProcessing, list, pagination.hasMoreAfter, processedList, turnIndex]);
+  }, [activeTurnId, isProcessing, orderedList, pagination.hasMoreAfter, processedList, turnIndex]);
+
+  useLayoutEffect(() => {
+    const anchor = projectionAnchorRef.current;
+    const scroller = scrollerElementRef.current;
+    if (!anchor || !scroller) return;
+    projectionAnchorRef.current = undefined;
+    if (document.getElementById(`message-${anchor.messageId}`)) return;
+    // A verified split may move the original parent into a folded process.
+    // Preserve its visible descendant, or the process header, in that case.
+    let replacement: HTMLElement | null = null;
+    for (const item of processedList) {
+      if (matchesTargetMessage(item, anchor.messageId))
+        replacement = document.getElementById(`message-${getProcessedItemAnchorId(item)}`);
+      if (replacement) break;
+    }
+    if (!replacement) {
+      const turn = turns.find((entry) => entry.sourceMessageIds.includes(anchor.messageId));
+      if (turn) replacement = document.getElementById(`turn-${turn.id}`);
+    }
+    if (replacement) scroller.scrollTop += replacement.getBoundingClientRect().top - anchor.top;
+  }, [orderedList, processedList, turns]);
 
   // Follow-up user messages split display rows, but share one execution disclosure.
   const processTurns = useMemo(() => {
@@ -625,6 +680,7 @@ const MessageList: React.FC<{
     );
     preserveScrollAnchor?.(anchor ?? null);
   }, [preserveScrollAnchor]);
+  preserveProjectionPositionRef.current = preserveReadingPosition;
   const loadPreviousMessagePage = useLoadPreviousMessagePage(
     conversationContext?.conversation_id,
     preserveReadingPosition
@@ -1174,7 +1230,7 @@ const MessageList: React.FC<{
                 const sourceIds = new Set(processTurn.sourceMessageIds);
                 const activity = showActivity
                   ? getTurnActivity(
-                      list.filter((message) => {
+                      orderedList.filter((message) => {
                         if (message.hidden) return false;
                         const messageTurnId = resolveConversationMessageTurnId(message, turnIndex);
                         return processTurn.turnId && messageTurnId

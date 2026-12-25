@@ -9,6 +9,7 @@ import type { TChatConversation } from '@/common/config/storage';
 import { requestConversationSendBoxPrefill } from '@/renderer/hooks/chat/useSendBoxDraft';
 import { refreshConversationCache } from '@/renderer/pages/conversation/utils/conversationCache';
 import { isLegacyReadOnlyConversationType } from '@/renderer/pages/conversation/utils/conversationRuntime';
+import { prepareConversationOrderDeletion } from '@/renderer/services/runtime/ConversationOrder';
 import { emitter } from '@/renderer/utils/emitter';
 import { blockMobileInputFocus, blurActiveElement } from '@/renderer/utils/ui/focus';
 import { Message, Modal } from '@arco-design/web-react';
@@ -81,11 +82,13 @@ export const useConversationActions = ({
 
   const removeConversation = useCallback(
     async (conversation_id: string) => {
+      const clearOrder = prepareConversationOrderDeletion([conversation_id]);
       const success = await ipcBridge.conversation.remove.invoke({ id: conversation_id });
       if (!success) {
         return false;
       }
 
+      await clearOrder();
       emitter.emit('conversation.deleted', conversation_id);
       if (id === conversation_id) {
         void navigate('/');

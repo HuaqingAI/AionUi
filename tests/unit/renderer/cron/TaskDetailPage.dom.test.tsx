@@ -22,8 +22,14 @@ const getConversationInvokeMock = vi.fn();
 const removeConversationInvokeMock = vi.fn();
 const updateConversationInvokeMock = vi.fn();
 const navigateMock = vi.fn();
-const { useCronJobConversationsMock } = vi.hoisted(() => ({
+const { useCronJobConversationsMock, prepareDeletionMock, clearOrderMock } = vi.hoisted(() => ({
   useCronJobConversationsMock: vi.fn(),
+  prepareDeletionMock: vi.fn(),
+  clearOrderMock: vi.fn(),
+}));
+
+vi.mock('@/renderer/services/runtime/ConversationOrder', () => ({
+  prepareConversationOrderDeletion: prepareDeletionMock,
 }));
 
 vi.mock('react-i18next', () => ({
@@ -136,6 +142,8 @@ describe('TaskDetailPage', () => {
     navigateMock.mockReset();
     useCronJobConversationsMock.mockReset();
     useCronJobConversationsMock.mockReturnValue({ conversations: [] });
+    clearOrderMock.mockReset().mockResolvedValue(undefined);
+    prepareDeletionMock.mockReset().mockImplementation((ids: string[]) => () => clearOrderMock(ids));
   });
 
   it('triggers run-now only once when the button is clicked twice in quick succession', async () => {
@@ -425,6 +433,33 @@ describe('TaskDetailPage', () => {
       expect(removeConversationInvokeMock).toHaveBeenCalledWith({ id: 'conv-run-2' });
     });
     expect(removeJobInvokeMock).not.toHaveBeenCalled();
+    expect(clearOrderMock.mock.calls).toEqual([[['conv-run-1']], [['conv-run-2']]]);
+  });
+
+  it('keeps the order log of a failed history deletion while clearing successful selections', async () => {
+    useCronJobConversationsMock.mockReturnValue({
+      conversations: [
+        conversation({ id: 'conv-ok', name: 'Deleted run' }),
+        conversation({ id: 'conv-failed', name: 'Remaining run' }),
+      ],
+      refetch: vi.fn(),
+    });
+    removeConversationInvokeMock.mockImplementation(({ id }: { id: string }) => Promise.resolve(id === 'conv-ok'));
+    render(
+      <MemoryRouter initialEntries={['/scheduled/job-1']}>
+        <Routes>
+          <Route path='/scheduled/:job_id' element={<TaskDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    fireEvent.click(await screen.findByText('conversation.history.batchManage'));
+    fireEvent.click(screen.getByText('conversation.history.selectAll'));
+    const button = screen.getByText('conversation.history.batchDelete').closest('button');
+    await waitFor(() => expect(button).not.toBeDisabled());
+    fireEvent.click(button!);
+
+    await waitFor(() => expect(removeConversationInvokeMock).toHaveBeenCalledTimes(2));
+    expect(clearOrderMock.mock.calls).toEqual([[['conv-ok']]]);
   });
 });
 

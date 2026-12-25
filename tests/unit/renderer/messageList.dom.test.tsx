@@ -9,6 +9,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ipcBridge } from '@/common';
 import type { IMessageAcpToolCall, IMessageText, IMessageToolGroup, TMessage } from '@/common/chat/chatLib';
+import type { IConversationArtifact } from '@/common/adapter/ipcBridge';
 import type { MessageFileChangesProps } from '@/renderer/pages/conversation/Messages/MessageFileChanges';
 import {
   MessageListLoadingProvider,
@@ -39,15 +40,18 @@ const {
   scrollElementIntoViewMock,
   preserveScrollAnchorMock,
   loadMessagePageMock,
+  orderProjectionMock,
 } = vi.hoisted(() => ({
   parseDiffMock: vi.fn(),
   useTeamPermissionMock: vi.fn(),
   scrollElementIntoViewMock: vi.fn(),
   preserveScrollAnchorMock: vi.fn(),
   loadMessagePageMock: vi.fn(),
+  orderProjectionMock: vi.fn(),
 }));
 let mockLocationState: { targetMessageId?: string } = {};
 let mockTurnSnapshot: ConversationTurnSnapshot;
+let mockArtifacts: IConversationArtifact[] = [];
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -109,7 +113,13 @@ vi.mock('@/renderer/services/runtime/conversationTurnIndex', async (importOrigin
 }));
 
 vi.mock('@/renderer/pages/conversation/Messages/artifacts', () => ({
-  useConversationArtifacts: () => [],
+  useConversationArtifacts: () => mockArtifacts,
+}));
+
+vi.mock('@/renderer/services/runtime/ConversationOrder', () => ({
+  useConversationOrderProjection: orderProjectionMock,
+  recordConversationOrderAccepted: vi.fn(),
+  recordConversationOrderCancelled: vi.fn(),
 }));
 
 vi.mock('@/renderer/pages/conversation/Messages/anchorRail', () => ({
@@ -344,6 +354,11 @@ describe('MessageList', () => {
     mockPendingConfirmations = 0;
     mockActiveTurnId = null;
     mockLocationState = {};
+    mockArtifacts = [];
+    orderProjectionMock.mockReset().mockImplementation((_conversationId: string, messages: TMessage[]) => ({
+      messages: messages.toSorted((left, right) => (left.created_at ?? 0) - (right.created_at ?? 0)),
+      coverage: 'unavailable',
+    }));
     mockTurnSnapshot = {
       records: new Map(),
       messageTurnIds: new Map(),
@@ -669,6 +684,158 @@ describe('MessageList', () => {
     expect(screen.getByText('checking results')).toBeInTheDocument();
     fireEvent.keyDown(disclosure, { key: ' ' });
     expect(screen.queryByText('checking files')).not.toBeInTheDocument();
+  });
+
+  it('keeps the recovered answer after tools even when history timestamps place it earlier', () => {
+    const progress = { ...createTextMessage(), id: 'progress', content: { content: 'checking files' }, created_at: 1 };
+    const answer = { ...createTextMessage(), id: 'answer', content: { content: 'final result' }, created_at: 2 };
+    const tool = { ...createAcpToolCall(), id: 'read-a', created_at: 3 };
+    orderProjectionMock.mockReturnValue({ messages: [progress, tool, answer], coverage: 'verified' });
+    render(<MessageList />, {
+      wrapper: ({ children }) => <Wrapper messages={[progress, answer, tool]}>{children}</Wrapper>,
+    });
+
+    expect(screen.getByTestId('msgtext-answer')).toHaveAttribute('data-copy-texts', 'final result');
+    expect(screen.queryByText('checking files')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'messages.turnProcess.completed' }));
+    const toolElement = screen.getByTestId('tool-summary');
+    const answerElement = screen.getByTestId('msgtext-answer');
+    expect(toolElement.compareDocumentPosition(answerElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('locates a recovered text segment by its hidden source without duplicating message anchors', async () => {
+    const parent = { ...createTextMessage(), id: 'parent-text', content: { content: 'progress and final result' } };
+    const hidden = { ...createTextMessage(), id: 'hidden-answer', hidden: true, content: { content: 'hidden source' } };
+    const progress = {
+      ...parent,
+      content: { content: 'progress' },
+      sourceMessageIds: ['parent-text'],
+    };
+    const answer = {
+      ...parent,
+      id: 'view-answer',
+      content: { content: 'final result' },
+      sourceMessageIds: ['parent-text', 'hidden-answer'],
+    };
+    orderProjectionMock.mockReturnValue({
+      messages: [progress, createAcpToolCall(), answer, hidden],
+      coverage: 'verified',
+    });
+    mockLocationState = { targetMessageId: 'hidden-answer' };
+    const { container } = render(<MessageList />, {
+      wrapper: ({ children }) => <Wrapper messages={[parent, createAcpToolCall(), hidden]}>{children}</Wrapper>,
+    });
+
+    await waitFor(() =>
+      expect(scrollElementIntoViewMock.mock.calls.at(-1)?.[0]).toHaveAttribute('id', 'message-view-answer')
+    );
+    const ids = [...container.querySelectorAll('[id^="message-"]')].map((element) => element.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(screen.queryByText('hidden source')).not.toBeInTheDocument();
+  });
+
+  it('inserts artifacts without changing the relative order of recovered messages', () => {
+    const messages = [
+      { ...createTextMessage(), id: 'first-user', position: 'right', created_at: 10 },
+      { ...createTextMessage(), id: 'second-user', position: 'right', created_at: 2 },
+      { ...createTextMessage(), id: 'third-user', position: 'right', created_at: 3 },
+    ] as TMessage[];
+    mockArtifacts = [
+      {
+        id: 'schedule-card',
+        conversation_id: 'conversation-1',
+        kind: 'cron_trigger',
+        status: 'active',
+        payload: { cron_job_id: 'job-1', cron_job_name: 'Scheduled task', triggered_at: 5 },
+        created_at: 5,
+        updated_at: 5,
+      },
+    ];
+    orderProjectionMock.mockReturnValue({ messages, coverage: 'verified' });
+    render(<MessageList />, { wrapper: ({ children }) => <Wrapper messages={messages}>{children}</Wrapper> });
+
+    expect(screen.getAllByTestId('message-text-right').map((element) => element.id)).toEqual([
+      'message-first-user',
+      'message-second-user',
+      'message-third-user',
+    ]);
+    expect(screen.getByTestId('conversation-artifact-cron_trigger')).toBeInTheDocument();
+  });
+
+  it('preserves the reading anchor before an asynchronous order projection', () => {
+    render(<MessageList />, { wrapper: Wrapper });
+    const scroller = screen.getByTestId('message-list-scroller');
+    const message = screen.getByTestId('message-text-left');
+    Object.defineProperties(scroller, {
+      scrollHeight: { configurable: true, value: 2000 },
+      clientHeight: { configurable: true, value: 600 },
+      scrollTop: { configurable: true, writable: true, value: 200 },
+    });
+    vi.spyOn(message, 'getBoundingClientRect').mockReturnValue({
+      top: 40,
+      bottom: 100,
+      left: 0,
+      right: 100,
+      width: 100,
+      height: 60,
+      x: 0,
+      y: 40,
+      toJSON: () => ({}),
+    });
+    const beforeProject = orderProjectionMock.mock.calls.at(-1)?.[2] as (() => void) | undefined;
+    act(() => beforeProject?.());
+
+    expect(preserveScrollAnchorMock).toHaveBeenLastCalledWith(message);
+  });
+
+  it('keeps a visible descendant in place when splitting moves the reading anchor into the folded process', () => {
+    const parent = {
+      ...createTextMessage(),
+      id: 'parent-text',
+      content: { content: 'progress and final result' },
+      created_at: 3,
+    };
+    const tool = createAcpToolCall();
+    let projectedMessages: TMessage[] = [tool, parent];
+    orderProjectionMock.mockImplementation(() => ({ messages: projectedMessages, coverage: 'verified' }));
+    const view = render(<MessageList />, {
+      wrapper: ({ children }) => <Wrapper messages={[tool, parent]}>{children}</Wrapper>,
+    });
+    const scroller = screen.getByTestId('message-list-scroller');
+    Object.defineProperties(scroller, {
+      scrollHeight: { configurable: true, value: 2000 },
+      clientHeight: { configurable: true, value: 600 },
+      scrollTop: { configurable: true, writable: true, value: 200 },
+    });
+    const anchor = screen.getByTestId('message-text-left');
+    vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue({
+      top: 80,
+      bottom: 160,
+      left: 0,
+      right: 100,
+      width: 100,
+      height: 80,
+      x: 0,
+      y: 80,
+      toJSON: () => ({}),
+    });
+    const beforeProject = orderProjectionMock.mock.calls.at(-1)?.[2] as (() => void) | undefined;
+    act(() => beforeProject?.());
+    projectedMessages = [
+      { ...parent, content: { content: 'progress' } },
+      tool,
+      {
+        ...parent,
+        id: 'view-answer',
+        content: { content: 'final result' },
+        sourceMessageIds: ['parent-text'],
+      } as TMessage,
+    ];
+    view.rerender(<MessageList />);
+
+    expect(document.getElementById('message-parent-text')).not.toBeInTheDocument();
+    expect(scroller.scrollTop).toBe(120);
+    expect(screen.getByText('final result')).toBeInTheDocument();
   });
 
   it('keeps running tools folded and shows intermediate text until the turn completes', () => {

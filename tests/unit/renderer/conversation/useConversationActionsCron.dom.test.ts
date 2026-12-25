@@ -8,10 +8,21 @@ import type { TChatConversation } from '@/common/config/storage';
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { navigateMock, requestPrefillMock, routeState } = vi.hoisted(() => ({
+const { navigateMock, requestPrefillMock, routeState, archiveMock, prepareDeletionMock } = vi.hoisted(() => ({
   navigateMock: vi.fn(),
   requestPrefillMock: vi.fn(),
   routeState: { id: 'current-conversation' as string | undefined },
+  archiveMock: vi.fn(),
+  prepareDeletionMock: vi.fn(),
+}));
+
+vi.mock('@/renderer/services/runtime/ConversationOrder', () => ({
+  prepareConversationOrderDeletion: prepareDeletionMock,
+}));
+
+vi.mock('@arco-design/web-react', () => ({
+  Message: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
+  Modal: { confirm: vi.fn() },
 }));
 
 vi.mock('react-i18next', () => ({
@@ -31,6 +42,7 @@ vi.mock('react-router-dom', async () => {
 
 vi.mock('@/common', () => ({
   ipcBridge: {
+    sidebar: { archive: { invoke: archiveMock } },
     conversation: {
       remove: { invoke: vi.fn() },
       update: { invoke: vi.fn() },
@@ -84,6 +96,7 @@ describe('create scheduled task conversation action', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     routeState.id = 'current-conversation';
+    archiveMock.mockResolvedValue(undefined);
   });
 
   it('prefills the current editable conversation without navigating', () => {
@@ -124,4 +137,13 @@ describe('create scheduled task conversation action', () => {
       });
     }
   );
+
+  it('retains the local order record when archiving a conversation', async () => {
+    const { result } = renderActions();
+
+    await act(async () => result.current.handleArchive(makeConversation('archived', 'acp')));
+
+    expect(archiveMock).toHaveBeenCalledWith({ item_type: 'conversation', item_id: 'archived' });
+    expect(prepareDeletionMock).not.toHaveBeenCalled();
+  });
 });

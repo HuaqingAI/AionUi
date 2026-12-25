@@ -14,6 +14,7 @@ import {
   createConversationTurnScope,
   observeConversationTurns,
 } from '@/renderer/services/runtime/conversationTurnIndex';
+import { startConversationOrderObserver } from '@/renderer/services/runtime/ConversationOrder';
 import {
   setHTHAssistantSyncScope,
   startHTHAssistantBackgroundSync,
@@ -124,7 +125,12 @@ const ProtectedLayout: React.FC<{ layout: React.ReactElement }> = ({ layout }) =
       accountBaseUrl: hthAuthStatus?.baseUrl,
       accountEmail: hthAuthStatus?.email,
     });
-    return observeConversationTurns(scope);
+    const stopTurns = observeConversationTurns(scope);
+    const stopOrder = startConversationOrderObserver(scope);
+    return () => {
+      stopOrder();
+      stopTurns();
+    };
   }, [isDesktop, status, user?.id, hthAuthStatus?.baseUrl, hthAuthStatus?.email]);
 
   React.useEffect(() => {

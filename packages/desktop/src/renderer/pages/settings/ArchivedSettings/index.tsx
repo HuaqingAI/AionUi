@@ -9,6 +9,7 @@ import { scopeToToken } from '@/common/adapter/sidebarMapper';
 import type { SidebarItem } from '@/common/types/sidebar';
 import { useAgentLogos } from '@/renderer/utils/model/agentLogo';
 import { emitter } from '@/renderer/utils/emitter';
+import { prepareConversationOrderDeletion } from '@/renderer/services/runtime/ConversationOrder';
 import { Button, Checkbox, Empty, Message, Modal, Spin } from '@arco-design/web-react';
 import { DeleteOne, FolderClose, ListCheckbox, MessageOne, Peoples, Robot } from '@icon-park/react';
 import React from 'react';
@@ -43,6 +44,7 @@ type ArchivedRow = {
   key: string;
   item_type: 'conversation' | 'team';
   item_id: string;
+  conversationIds: string[];
   name: string;
   icon: React.ReactElement;
   updatedAt?: number;
@@ -147,6 +149,7 @@ const ArchivedSettings: React.FC = () => {
           key,
           item_type: 'conversation',
           item_id: item.conversation.id,
+          conversationIds: [item.conversation.id],
           name: item.conversation.name || t('conversation.welcome.newConversation'),
           icon: renderConversationIcon(item),
           updatedAt: item.conversation.created_at,
@@ -159,6 +162,7 @@ const ArchivedSettings: React.FC = () => {
         key,
         item_type: 'team',
         item_id: item.team_id,
+        conversationIds: item.member_conversation_ids ?? [],
         name: item.name,
         icon: <Peoples theme='outline' size='16' className='block leading-none text-t-secondary' />,
         updatedAt: item.updated_at,
@@ -332,8 +336,10 @@ const ArchivedSettings: React.FC = () => {
         cancelText: t('common.cancel'),
         okButtonProps: { status: 'danger' },
         onOk: async () => {
+          const clearOrder = prepareConversationOrderDeletion(row.conversationIds);
           try {
             await ipcBridge.sidebar.deleteArchivedItem.invoke({ item_type: row.item_type, item_id: row.item_id });
+            await clearOrder();
             await refresh();
             Message.success(t('settings.archived.deleteSuccess'));
           } catch (error) {
@@ -369,12 +375,16 @@ const ArchivedSettings: React.FC = () => {
           const selectedSingleRows = selectedRows.filter((row) => !projectSelectedKeys.has(row.key));
 
           await Promise.all([
-            ...selectedProjectBlocks.map((block) =>
-              ipcBridge.sidebar.deleteArchivedProject.invoke({ project_id: block.projectId as string })
-            ),
-            ...selectedSingleRows.map((row) =>
-              ipcBridge.sidebar.deleteArchivedItem.invoke({ item_type: row.item_type, item_id: row.item_id })
-            ),
+            ...selectedProjectBlocks.map(async (block) => {
+              const clearOrder = prepareConversationOrderDeletion(block.rows.flatMap((row) => row.conversationIds));
+              await ipcBridge.sidebar.deleteArchivedProject.invoke({ project_id: block.projectId as string });
+              await clearOrder();
+            }),
+            ...selectedSingleRows.map(async (row) => {
+              const clearOrder = prepareConversationOrderDeletion(row.conversationIds);
+              await ipcBridge.sidebar.deleteArchivedItem.invoke({ item_type: row.item_type, item_id: row.item_id });
+              await clearOrder();
+            }),
           ]);
 
           setSelectedKeys(new Set<string>());
