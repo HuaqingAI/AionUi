@@ -95,6 +95,42 @@ function patchElectronBuilderNsisInstaller() {
     patched = patched.replace(oneMoreAttemptLabel, '');
   }
 
+  // Both uninstaller launch paths use $0 and /S. Carry the foreground
+  // update intent through that handoff and never retry a user's cancellation.
+  const uninstallLoop = '  UninstallLoop:';
+  const checkResult = '    CheckResult:';
+  if (!patched.includes('StrCpy $0 "$0 --interactive-update"')) {
+    if (!patched.includes(uninstallLoop) || !patched.includes(checkResult)) {
+      throw new Error('electron-builder NSIS uninstall loop changed; update patchElectronBuilderNsisInstaller.');
+    }
+    patched = patched
+      .replace(
+        uninstallLoop,
+        [
+          '  !ifdef AIONUI_INSTALLER_COMMON_NSH',
+          '    ${If} $AionUiInteractiveUpdate == "1"',
+          '      StrCpy $0 "$0 --interactive-update"',
+          '    ${EndIf}',
+          '  !endif',
+          uninstallLoop,
+        ].join('\n')
+      )
+      .replace(
+        checkResult,
+        [
+          checkResult,
+          '      !ifdef AIONUI_INSTALLER_COMMON_NSH',
+          '        ${If} $AionUiInteractiveUpdate == "1"',
+          '        ${AndIf} $R0 == 1223',
+          '          !insertmacro AIONUI_CLEAR_ACTIVE_INSTALLER_MARKER',
+          '          SetErrorLevel 1223',
+          '          Quit',
+          '        ${EndIf}',
+          '      !endif',
+        ].join('\n')
+      );
+  }
+
   const copiedUninstallerExec = `ExecWait '"$uninstallerFileNameTemp" /S /KEEP_APP_DATA $0 _?=$installationDir' $R0`;
   const copiedUninstallerExecWithLog = `ExecWait '"$uninstallerFileNameTemp" /S /KEEP_APP_DATA $0 --installer-log="$AionUiSessionLogPath" --installer-session="$AionUiSessionId" _?=$installationDir' $R0`;
   if (patched.includes(copiedUninstallerExec)) {

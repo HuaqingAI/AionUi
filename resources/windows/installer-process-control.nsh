@@ -8,6 +8,7 @@ Var /GLOBAL AionUiLockerListZh
 Var /GLOBAL AionUiLockerListEn
 Var /GLOBAL AionUiLockerListFile
 Var /GLOBAL AionUiCurrentOutDir
+Var /GLOBAL AionUiInteractiveUpdate
 
 !macro AIONUI_FIND_APP_PROCESS _RETURN
   nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command "& { \
@@ -255,15 +256,35 @@ Var /GLOBAL AionUiCurrentOutDir
   Pop $9
 !macroend
 
+; The bundled uninstaller is always invoked with /S. An explicit foreground
+; update must still let the user retry or cancel before replacing any files.
+!macro AIONUI_PROMPT_UPDATE_BLOCKED _RETRY
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION|MB_SETFOREGROUND "${AIONUI_MSG_UPDATE_BLOCKED_ZH}$\r$\n$\r$\n$INSTDIR$\r$\n$\r$\n${AIONUI_MSG_UPDATE_BLOCKED_EN}" IDRETRY ${_RETRY}
+  !insertmacro AIONUI_LOG_EVENT "event=update-cancelled phase=files-in-use"
+  !insertmacro AIONUI_CLEAR_ACTIVE_INSTALLER_MARKER
+  SetErrorLevel 1223 ; ERROR_CANCELLED
+  Quit
+!macroend
+
 !macro customCheckAppRunning
   Var /GLOBAL AionUiCheckResult
   Var /GLOBAL AionUiCloseRetries
   InitPluginsDir
   !insertmacro AIONUI_SESSION_BEGIN
+  !ifdef BUILD_UNINSTALLER
+    ${StdUtils.TestParameter} $R9 "interactive-update"
+    ${If} $R9 == "true"
+      StrCpy $AionUiInteractiveUpdate "1"
+    ${EndIf}
+  !endif
 
   !insertmacro AIONUI_WAIT_FOR_UPDATED_APP_EXIT
+  aionui_check_update_processes:
   !insertmacro AIONUI_FIND_APP_PROCESS $AionUiCheckResult
   ${If} $AionUiCheckResult == 0
+    ${If} $AionUiInteractiveUpdate == "1"
+      !insertmacro AIONUI_PROMPT_UPDATE_BLOCKED aionui_check_update_processes
+    ${EndIf}
     MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" /SD IDOK IDOK aionui_do_stop_process
     !insertmacro AIONUI_CLEAR_ACTIVE_INSTALLER_MARKER
     Quit

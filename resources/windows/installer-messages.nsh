@@ -68,6 +68,9 @@
 !define AIONUI_MSG_APP_CANNOT_BE_CLOSED_EN "华青智能助手 could not finish closing or removing the previous version.$\r$\n$\r$\nClose 华青智能助手 and any program that may be using files in the install folder, then click Retry.$\r$\n$\r$\nIf Retry keeps returning here, click Cancel. The installer will show the failed path, any program reported by Windows Restart Manager, and the installer log."
 !define AIONUI_MSG_APP_CANNOT_BE_CLOSED_ZH "华青智能助手 无法完成关闭或移除旧版本。$\r$\n$\r$\n请关闭 华青智能助手 以及任何可能正在使用安装目录中文件的程序，然后点击重试。$\r$\n$\r$\n如果重试后仍然回到这里，请点击取消。安装器会显示失败路径、Windows Restart Manager 报告的占用程序以及安装日志。"
 
+!define AIONUI_MSG_UPDATE_BLOCKED_ZH "暂时无法更新安装目录。请保存工作，退出华青智能助手并关闭使用此目录的程序，然后点击“重试”继续升级。点击“取消”可停止本次升级。"
+!define AIONUI_MSG_UPDATE_BLOCKED_EN "The installer cannot update this folder yet. Save your work, quit 华青智能助手 and close any programs using this folder. Click Retry to continue or Cancel to stop this update."
+
 !define AIONUI_MSG_LOCKER_UNKNOWN_EN "Windows did not identify a specific locking process. Close terminals, editors, and file managers opened in the install folder."
 !define AIONUI_MSG_LOCKER_UNKNOWN_ZH "Windows 未识别出具体占用进程。请关闭打开安装目录的终端、编辑器和文件管理器。"
 !define AIONUI_MSG_UNKNOWN_PROCESS_EN "unknown process"

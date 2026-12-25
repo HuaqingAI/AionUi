@@ -136,6 +136,11 @@
       StrCpy $AionUiAtomicFailedPath "$INSTDIR"
       !insertmacro AIONUI_LOG_ATOMIC_REMOVE_FAILURE
       !insertmacro AIONUI_CAPTURE_FAILED_PATH_LOCKERS "$AionUiAtomicFailedPath"
+      ; The old installation is still intact. Restart Manager cannot always
+      ; identify directory locks, so allow retry even with an empty list.
+      ${If} $AionUiInteractiveUpdate == "1"
+        !insertmacro AIONUI_PROMPT_UPDATE_BLOCKED aionui_retry_atomic_rename
+      ${EndIf}
       ${IfNot} ${Silent}
         !insertmacro AIONUI_PROMPT_FAILED_PATH_LOCKERS "$AionUiAtomicFailedPath" "atomic-failed" aionui_retry_atomic_rename aionui_cancel_atomic_rename aionui_continue_atomic_failed
         aionui_cancel_atomic_rename:

@@ -41,6 +41,7 @@ Var /GLOBAL AionUiActiveMarkerResult
     Pop $AionUiUpdatedAppExitWaitResult
 
     ${If} $AionUiUpdatedAppExitWaitResult != 0
+    ${AndIf} $AionUiInteractiveUpdate != "1"
       !insertmacro AIONUI_SLOG "event=updated-app-exit-wait phase=timeout action=stop"
       !insertmacro AIONUI_STOP_APP_PROCESSES
     ${EndIf}
@@ -201,12 +202,55 @@ Var /GLOBAL AionUiActiveMarkerResult
   ${EndIf}
 !macroend
 
+; Keep the assisted installer's progress page and its normal UAC elevation.
+; electron-updater sets --updated --force-run when the user clicks Install.
+!ifndef BUILD_UNINSTALLER
+  !macro customInstallMode
+    ${If} $AionUiInteractiveUpdate == "1"
+      ${If} $installMode == "all"
+        StrCpy $isForceMachineInstall "1"
+      ${Else}
+        StrCpy $isForceCurrentInstall "1"
+      ${EndIf}
+    ${EndIf}
+  !macroend
+
+  ; The stock instFilesPre appends APP_FILENAME even when the directory page
+  ; was skipped. Keep an existing custom installation path exactly as stored.
+  !macro customPageAfterChangeDir
+    !ifdef allowToChangeInstallationDirectory
+      !undef MUI_PAGE_CUSTOMFUNCTION_PRE
+      !define MUI_PAGE_CUSTOMFUNCTION_PRE AionUiInstFilesPre
+      Function AionUiInstFilesPre
+        ${If} $AionUiInteractiveUpdate == "1"
+        ${AndIf} $AionUiRegistryInstallIsValid == "1"
+        ${AndIf} ${FileExists} "$INSTDIR\${AIONUI_APP_EXECUTABLE_FILENAME}"
+          Return
+        ${EndIf}
+        Call instFilesPre
+      FunctionEnd
+    !endif
+  !macroend
+!endif
+
 !macro customInstall
   !insertmacro AIONUI_VERIFY_CORE_APP_FILES
   !insertmacro AIONUI_VERIFY_BUNDLED_AIONCORE_RESOURCES "${AIONUI_RUNTIME_KEY}"
   !insertmacro AIONUI_LOG_EVENT "verify-install ok instDir=$INSTDIR"
   !insertmacro AIONUI_CLEAR_ACTIVE_INSTALLER_MARKER
   !insertmacro AIONUI_SESSION_SUCCESS
+
+  ; The assisted installer normally launches from the Finish page. Reuse its
+  ; unelevated launch only after both checks passed, then skip that page.
+  !ifndef ONE_CLICK
+    ${If} $AionUiInteractiveUpdate == "1"
+      HideWindow
+      !ifndef HIDE_RUN_AFTER_FINISH
+        Call StartApp
+      !endif
+      !insertmacro quitSuccess
+    ${EndIf}
+  !endif
 !macroend
 
 !endif

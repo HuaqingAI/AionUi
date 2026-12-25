@@ -121,6 +121,30 @@ childProcess.execSync = function mockedExecSync(command) {
     );
   });
 
+  it('reserves the Windows progress-only flow for explicit in-app updates', () => {
+    const init = readFileSync(resolve(repoRoot, 'resources/windows/installer-repair-heal.nsh'), 'utf8');
+    const pages = readFileSync(resolve(repoRoot, 'resources/windows/installer-update-verify.nsh'), 'utf8');
+    const finish = pages.split('!insertmacro AIONUI_SESSION_SUCCESS')[1];
+
+    expect(init.replace(/\s+/g, ' ')).toContain(
+      '${If} ${isUpdated} ${AndIf} ${isForceRun} ${AndIfNot} ${Silent} StrCpy $AionUiInteractiveUpdate "1"'
+    );
+    expect(pages).toMatch(/!macro customInstallMode[^!]*isForceMachineInstall "1"[^!]*isForceCurrentInstall "1"/);
+    expect(finish).toMatch(/\$AionUiInteractiveUpdate == "1"[\s\S]*Call StartApp[\s\S]*!insertmacro quitSuccess/);
+  });
+
+  it('lets users retry or cancel a blocked Windows update without forcing a shutdown', () => {
+    const processes = readFileSync(resolve(repoRoot, 'resources/windows/installer-process-control.nsh'), 'utf8');
+    const update = readFileSync(resolve(repoRoot, 'resources/windows/installer-update-verify.nsh'), 'utf8');
+    const prompt = processes.match(/!macro AIONUI_PROMPT_UPDATE_BLOCKED[\s\S]*?!macroend/)?.[0];
+
+    expect(update.replace(/\s+/g, ' ')).toContain(
+      '${If} $AionUiUpdatedAppExitWaitResult != 0 ${AndIf} $AionUiInteractiveUpdate != "1"'
+    );
+    expect(processes).toContain('!insertmacro AIONUI_PROMPT_UPDATE_BLOCKED aionui_check_update_processes');
+    expect(prompt).toMatch(/MB_RETRYCANCEL[^\n]*IDRETRY [^\n]*[\s\S]*SetErrorLevel 1223[^\n]*\s+Quit/);
+  });
+
   it('uses install-directory ownership checks in the shared Windows NSIS include', () => {
     const script = readFileSync(resolve(repoRoot, 'resources/windows/installer-process-control.nsh'), 'utf8');
 
@@ -197,7 +221,12 @@ childProcess.execSync = function mockedExecSync(command) {
       ['installer-errors-sentry.nsh', [/MessageBox MB_YESNO\|MB_ICONSTOP/]],
       [
         'installer-process-control.nsh',
-        [/AIONUI_MSG_FILE_OR_FOLDER_IN_USE_ZH/, /\$\(appRunning\)/, /AIONUI_MSG_CLOSE_OR_REMOVE_PREVIOUS_ZH/],
+        [
+          /AIONUI_MSG_FILE_OR_FOLDER_IN_USE_ZH/,
+          /AIONUI_MSG_UPDATE_BLOCKED_ZH/,
+          /\$\(appRunning\)/,
+          /AIONUI_MSG_CLOSE_OR_REMOVE_PREVIOUS_ZH/,
+        ],
       ],
     ]);
 

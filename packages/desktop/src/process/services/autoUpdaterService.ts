@@ -992,9 +992,8 @@ class AutoUpdaterService extends EventEmitter {
     log.info('Quitting and installing update...');
     try {
       this.moveCwdOutOfInstallDirForWindowsHandoff();
-      // The first argument maps to electron-updater's silent installer flag.
-      // User-clicked "install now" should show NSIS progress/completion pages;
-      // autoInstallOnAppQuit remains true for background app-quit installs.
+      // On Windows, --updated --force-run without /S keeps progress and
+      // retry prompts visible. The installer skips the wizard and relaunches.
       autoUpdater.quitAndInstall(false, true);
       recordAutoUpdateQuitAndInstall(this.getAutoUpdateDiagnosticOptions());
     } catch (error) {

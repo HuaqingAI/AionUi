@@ -61,18 +61,20 @@ Var /GLOBAL AionUiInnerFailureReadResult
   Pop $AionUiRepairLogResult
 !macroend
 
-!macro AIONUI_REPAIR_INSTALLED_UNINSTALLER
-  Var /GLOBAL AionUiInstalledUninstaller
+!macro AIONUI_STAGE_BUNDLED_UNINSTALLER
   Var /GLOBAL AionUiBundledUninstaller
-  Var /GLOBAL AionUiRepairLogResult
-
-  !insertmacro AIONUI_LOG_UNINSTALLER_REPAIR "before"
-  StrCpy $AionUiInstalledUninstaller "$INSTDIR\${UNINSTALL_FILENAME}"
-
   InitPluginsDir
   StrCpy $AionUiBundledUninstaller "$PLUGINSDIR\${APP_FILENAME}-fixed-uninstaller.exe"
   SetOverwrite on
   File "/oname=$PLUGINSDIR\${APP_FILENAME}-fixed-uninstaller.exe" "${UNINSTALLER_OUT_FILE}"
+!macroend
+
+!macro AIONUI_REPAIR_INSTALLED_UNINSTALLER
+  Var /GLOBAL AionUiInstalledUninstaller
+  Var /GLOBAL AionUiRepairLogResult
+
+  !insertmacro AIONUI_LOG_UNINSTALLER_REPAIR "before"
+  StrCpy $AionUiInstalledUninstaller "$INSTDIR\${UNINSTALL_FILENAME}"
 
   ${If} ${FileExists} "$AionUiInstalledUninstaller"
     ClearErrors
@@ -180,9 +182,19 @@ Var /GLOBAL AionUiInnerFailureReadResult
 !macroend
 
 !macro customInit
+  ${If} ${isUpdated}
+  ${AndIf} ${isForceRun}
+  ${AndIfNot} ${Silent}
+    StrCpy $AionUiInteractiveUpdate "1"
+  ${EndIf}
   !insertmacro AIONUI_HEAL_INSTALL_REGISTRY
   ${If} $AionUiRegistryInstallIsValid == "1"
-    !insertmacro AIONUI_REPAIR_INSTALLED_UNINSTALLER
+    !insertmacro AIONUI_STAGE_BUNDLED_UNINSTALLER
+    ; installUtil uses the staged copy directly. Do not touch the running
+    ; installation or force-close it during repair before the user can cancel.
+    ${If} $AionUiInteractiveUpdate != "1"
+      !insertmacro AIONUI_REPAIR_INSTALLED_UNINSTALLER
+    ${EndIf}
   ${EndIf}
 !macroend
 
