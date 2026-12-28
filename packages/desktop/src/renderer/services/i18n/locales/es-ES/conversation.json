@@ -483,7 +483,9 @@
       "recordingUnsupported": "La grabación en vivo no está disponible aquí. Por favor sube un archivo de audio",
       "transcriptionFailed": "Error en la transcripción de audio",
       "genericError": "Error en la entrada de voz. Por favor intenta de nuevo"
-    }
+    },
+    "quotaApplyOk": "Solicitar cuota",
+    "quotaApplyBody": "La cuota del modelo es insuficiente. Por favor, solicita más cuota."
   },
   "sideQuestion": {
     "title": "Pregunta lateral",

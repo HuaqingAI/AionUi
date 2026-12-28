@@ -467,7 +467,9 @@
       "recordingUnsupported": "Bu ortamda doğrudan kayıt desteklenmiyor. Lütfen bir ses dosyası yükleyin",
       "transcriptionFailed": "Ses yazıya dönüştürülemedi",
       "genericError": "Sesli giriş başarısız oldu. Lütfen tekrar deneyin"
-    }
+    },
+    "quotaApplyOk": "Kota talep et",
+    "quotaApplyBody": "Model kotası yetersiz. Lütfen kota talep edin."
   },
   "sideQuestion": {
     "title": "Kısa Soru",

@@ -482,7 +482,9 @@
       "recordingUnsupported": "현재 환경에서는 직접 녹음할 수 없습니다. 오디오 파일을 업로드해 주세요",
       "transcriptionFailed": "오디오 전사에 실패했습니다",
       "genericError": "음성 입력에 실패했습니다. 다시 시도해 주세요"
-    }
+    },
+    "quotaApplyOk": "할당량 신청",
+    "quotaApplyBody": "모델 할당량이 부족합니다. 할당량을 신청해 주세요"
   },
   "sideQuestion": {
     "title": "잠깐 질문",

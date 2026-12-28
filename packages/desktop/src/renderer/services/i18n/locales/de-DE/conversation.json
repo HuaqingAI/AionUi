@@ -483,7 +483,9 @@
       "recordingUnsupported": "Live-Aufnahme wird hier nicht unterstützt. Bitte lade stattdessen eine Audiodatei hoch",
       "transcriptionFailed": "Audio-Transkription fehlgeschlagen",
       "genericError": "Spracheingabe fehlgeschlagen. Bitte erneut versuchen"
-    }
+    },
+    "quotaApplyOk": "Kontingent beantragen",
+    "quotaApplyBody": "Das Modellkontingent reicht nicht aus. Bitte beantragen Sie ein Kontingent."
   },
   "sideQuestion": {
     "title": "Nebenfrage",

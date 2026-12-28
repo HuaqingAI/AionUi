@@ -484,7 +484,7 @@
       "genericError": "语音输入失败，请重试"
     },
     "quotaApplyTitle": "模型额度不足",
-    "quotaApplyBody": "模型额度不足，请到合思费控中申请额度。",
+    "quotaApplyBody": "模型额度不足，请申请额度",
     "quotaApplyNoLink": "模型额度不足，请到合思费控中申请额度。",
     "quotaApplyOk": "申请额度"
   },

@@ -5,11 +5,27 @@
  */
 
 import type { HTHQuotaSummary } from '@/common/types/hth';
+import { ipcBridge } from '@/common';
 import { Modal } from '@arco-design/web-react';
+import { openExternalUrl } from '@renderer/utils/platform';
 import type { TFunction } from 'i18next';
 
 const QUOTA_PROMPT_DEDUPE_MS = 5000;
 let lastQuotaPromptAt = 0;
+
+export async function openQuotaApplicationPage(): Promise<void> {
+  try {
+    const { baseUrl } = await ipcBridge.hth.authStatus.invoke();
+    if (!baseUrl) throw new Error('Missing HTH server address');
+    const walletUrl = new URL(baseUrl);
+    walletUrl.pathname = `${walletUrl.pathname.replace(/\/+$/, '')}/wallet`;
+    walletUrl.search = '';
+    walletUrl.hash = '';
+    await openExternalUrl(walletUrl.toString());
+  } catch (error) {
+    console.error('[HTHQuota] Failed to open quota application page:', error);
+  }
+}
 
 export async function showQuotaInsufficientPrompt(t: TFunction): Promise<void> {
   const now = Date.now();
@@ -18,10 +34,13 @@ export async function showQuotaInsufficientPrompt(t: TFunction): Promise<void> {
   }
   lastQuotaPromptAt = now;
 
-  Modal.info({
+  Modal.confirm({
     title: t('conversation.chat.quotaApplyTitle'),
-    content: t('conversation.chat.quotaApplyNoLink'),
-    okText: t('common.close'),
+    content: t('conversation.chat.quotaApplyBody'),
+    cancelText: t('common.cancel'),
+    okText: t('conversation.chat.quotaApplyOk'),
+    okButtonProps: { className: '!ms-24px' },
+    onOk: openQuotaApplicationPage,
   });
 }
 

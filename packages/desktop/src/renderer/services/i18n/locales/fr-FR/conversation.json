@@ -482,7 +482,9 @@
       "recordingUnsupported": "L'enregistrement en direct n'est pas pris en charge ici. Veuillez téléverser un fichier audio à la place",
       "transcriptionFailed": "Échec de la transcription audio",
       "genericError": "Échec de la saisie vocale. Veuillez réessayer"
-    }
+    },
+    "quotaApplyOk": "Demander un quota",
+    "quotaApplyBody": "Le quota du modèle est insuffisant. Veuillez demander un quota."
   },
   "sideQuestion": {
     "title": "Question secondaire",

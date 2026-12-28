@@ -13,8 +13,12 @@ import { iconColors } from '@renderer/styles/colors';
 import type { SiderTooltipProps } from '@renderer/utils/ui/siderTooltip';
 import type { HTHCheckinStatus, HTHQuotaSummary } from '@/common/types/hth';
 import { ipcBridge } from '@/common';
-import { showQuotaPromptIfSummaryExhausted } from '@renderer/pages/conversation/platforms/quotaErrorPrompt';
+import {
+  openQuotaApplicationPage,
+  showQuotaPromptIfSummaryExhausted,
+} from '@renderer/pages/conversation/platforms/quotaErrorPrompt';
 import { formatNumber } from '@renderer/services/i18n/format';
+import { isElectronDesktop } from '@renderer/utils/platform';
 
 interface SiderFooterProps {
   isMobile: boolean;
@@ -241,6 +245,30 @@ const SiderFooter: React.FC<SiderFooterProps> = ({
                 )}
               </span>
             </div>
+          </Tooltip>
+        )}
+        {!isSettings && isElectronDesktop() && (
+          <Tooltip {...siderTooltipProps} content={t('conversation.chat.quotaApplyOk')} position='right'>
+            <Button
+              type='text'
+              className={classNames(
+                'shrink-0 !h-34px !text-t-primary',
+                collapsed ? 'w-full !px-0' : 'ml-auto !pl-10px !pr-8px'
+              )}
+              aria-label={t('conversation.chat.quotaApplyOk')}
+              onClick={() => void openQuotaApplicationPage()}
+            >
+              <span className='inline-flex items-center gap-8px'>
+                <span className='size-22px flex items-center justify-center shrink-0 text-t-secondary'>
+                  <Wallet theme='outline' size='16' fill='currentColor' className='block leading-none' />
+                </span>
+                {!collapsed && (
+                  <span className='text-t-primary text-14px font-[500] leading-24px truncate'>
+                    {t('conversation.chat.quotaApplyOk')}
+                  </span>
+                )}
+              </span>
+            </Button>
           </Tooltip>
         )}
       </div>

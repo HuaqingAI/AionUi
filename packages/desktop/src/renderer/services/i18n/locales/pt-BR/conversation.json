@@ -488,7 +488,9 @@
       "recordingUnsupported": "Gravação ao vivo não é suportada aqui. Faça o upload de um arquivo de áudio no lugar.",
       "transcriptionFailed": "A transcrição de áudio falhou",
       "genericError": "Falha na entrada de voz. Por favor, tente novamente"
-    }
+    },
+    "quotaApplyOk": "Solicitar cota",
+    "quotaApplyBody": "A cota do modelo é insuficiente. Por favor, solicite mais cota."
   },
   "sideQuestion": {
     "title": "Pergunta Paralela",

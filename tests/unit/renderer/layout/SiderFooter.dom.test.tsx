@@ -16,6 +16,9 @@ const ipcMocks = vi.hoisted(() => ({
   refreshQuotaSummaryInvoke: vi.fn(),
   checkinStatusInvoke: vi.fn(),
   checkinInvoke: vi.fn(),
+  authStatusInvoke: vi.fn(),
+  openExternalUrl: vi.fn(),
+  isDesktop: true,
   showQuotaPromptIfSummaryExhausted: vi.fn(),
   turnCompletedHandler: undefined as undefined | (() => void),
   turnCompletedUnsubscribe: vi.fn(),
@@ -23,6 +26,11 @@ const ipcMocks = vi.hoisted(() => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en-US' } }),
+}));
+
+vi.mock('@renderer/utils/platform', () => ({
+  openExternalUrl: ipcMocks.openExternalUrl,
+  isElectronDesktop: () => ipcMocks.isDesktop,
 }));
 
 vi.mock('@/common', () => {
@@ -35,6 +43,7 @@ vi.mock('@/common', () => {
     },
     checkinStatus: { invoke: ipcMocks.checkinStatusInvoke },
     checkin: { invoke: ipcMocks.checkinInvoke },
+    authStatus: { invoke: ipcMocks.authStatusInvoke },
   };
 
   return {
@@ -52,7 +61,8 @@ vi.mock('@/common', () => {
   };
 });
 
-vi.mock('@renderer/pages/conversation/platforms/quotaErrorPrompt', () => ({
+vi.mock('@renderer/pages/conversation/platforms/quotaErrorPrompt', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@renderer/pages/conversation/platforms/quotaErrorPrompt')>()),
   showQuotaPromptIfSummaryExhausted: ipcMocks.showQuotaPromptIfSummaryExhausted,
 }));
 
@@ -70,16 +80,18 @@ function quotaSummary(totalAvailable: number): HTHQuotaSummary {
   };
 }
 
-function renderFooter() {
+function renderFooter(collapsed = false, onLogoutClick?: () => void) {
   return render(
     <SiderFooter
       isMobile={false}
       isSettings={false}
-      collapsed={false}
+      collapsed={collapsed}
       theme='light'
       siderTooltipProps={siderTooltipProps}
       onSettingsClick={vi.fn()}
       onThemeToggle={vi.fn()}
+      showLogout={Boolean(onLogoutClick)}
+      onLogoutClick={onLogoutClick}
     />
   );
 }
@@ -87,17 +99,57 @@ function renderFooter() {
 describe('SiderFooter quota refresh', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    ipcMocks.isDesktop = true;
     ipcMocks.turnCompletedHandler = undefined;
     ipcMocks.showQuotaPromptIfSummaryExhausted.mockResolvedValue(false);
     ipcMocks.quotaSummaryInvoke.mockResolvedValue(null);
     ipcMocks.refreshQuotaSummaryInvoke.mockResolvedValue(quotaSummary(100));
     ipcMocks.checkinStatusInvoke.mockResolvedValue({ enabled: true, checked_in_today: false, quota_awarded: 0 });
+    ipcMocks.openExternalUrl.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
     vi.useRealTimers();
+  });
+
+  it('keeps the WebUI logout action and hides the desktop quota entry', async () => {
+    ipcMocks.isDesktop = false;
+    const onLogoutClick = vi.fn();
+    renderFooter(false, onLogoutClick);
+    await act(async () => {});
+
+    expect(screen.getByText('common.settings')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'conversation.chat.quotaApplyOk' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('settings.googleLogout'));
+    expect(onLogoutClick).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['http://127.0.0.1:3001', 'http://127.0.0.1:3001/wallet', false],
+    ['https://hth.huaqing.run/', 'https://hth.huaqing.run/wallet', true],
+    ['https://dev.example.test/hth/', 'https://dev.example.test/hth/wallet', false],
+  ])('opens the wallet for the configured HTH server %s', async (baseUrl, expected, collapsed) => {
+    ipcMocks.authStatusInvoke.mockResolvedValue({ loggedIn: true, baseUrl });
+    ipcMocks.refreshQuotaSummaryInvoke.mockResolvedValue(null);
+    renderFooter(collapsed);
+
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'conversation.chat.quotaApplyOk' })));
+
+    expect(ipcMocks.openExternalUrl).toHaveBeenCalledWith(expected);
+  });
+
+  it('does not open a different environment when the HTH address cannot be read', async () => {
+    const error = new Error('HTH account unavailable');
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    ipcMocks.authStatusInvoke.mockRejectedValue(error);
+    renderFooter();
+
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'conversation.chat.quotaApplyOk' })));
+
+    expect(ipcMocks.openExternalUrl).not.toHaveBeenCalled();
+    expect(consoleError).toHaveBeenCalledWith('[HTHQuota] Failed to open quota application page:', error);
   });
 
   it('displays the refreshed model quota after a conversation turn completes', async () => {

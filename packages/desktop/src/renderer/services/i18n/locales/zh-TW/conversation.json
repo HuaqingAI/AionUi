@@ -482,7 +482,9 @@
       "recordingUnsupported": "目前環境不支援直接錄音，請改為上傳音訊檔案",
       "transcriptionFailed": "音訊轉寫失敗",
       "genericError": "語音輸入失敗，請再試一次"
-    }
+    },
+    "quotaApplyOk": "申請額度",
+    "quotaApplyBody": "模型額度不足，請申請額度"
   },
   "sideQuestion": {
     "title": "順便問一下",
