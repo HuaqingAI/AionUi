@@ -21,7 +21,7 @@ const os = require('os');
 const path = require('path');
 const { verifyBundledAioncoreResources } = require('./verify-bundled-aioncore-resources');
 
-const GITHUB_OWNER = 'iOfficeAI';
+const GITHUB_OWNER = 'HuaqingAI';
 const GITHUB_REPO = 'AionCore';
 const UV_VERSION = '0.11.31';
 
