@@ -27,6 +27,7 @@ import { shouldRunClientHeartbeat } from '@process/services/hth/client/clientEnv
 import { HTHCoreIdentityService } from '@process/services/hth/coreIdentityService';
 import { HTHConfigSyncService } from '@process/services/hth/configSyncService';
 import { HTHWorkspacePreparationServer } from '@process/services/hth/runtime/workspacePreparationServer';
+import { readCodexContextWindow } from '@process/services/hth/runtime/codexContextWindow';
 import { connectorService } from '@process/services/connectors';
 import { HTHQuotaService } from '@process/services/hth/quotaService';
 import { BROWSER_SESSION_PARTITION } from '@/common/config/constants';
@@ -609,6 +610,9 @@ export function initApplicationBridge(): void {
     if (access) await coreIdentityService.establish(access);
     return hthConfigSyncService.getRuntimeModelChoices(request);
   });
+  ipcBridge.hth.codexContextWindow.provider((request) =>
+    readCodexContextWindow(path.join(getSystemDir().workDir, 'runtime', 'codex-home'), request?.modelId)
+  );
   ipcBridge.hth.quotaSummary.provider(() => hthQuotaService.getSummary());
   ipcBridge.hth.refreshQuotaSummary.provider(() => hthQuotaService.refreshSummary());
   ipcBridge.hth.checkinStatus.provider(() => hthQuotaService.getCheckinStatus());

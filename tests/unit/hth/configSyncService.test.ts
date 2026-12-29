@@ -38,6 +38,7 @@ vi.mock('electron', () => ({
 import { HTH_UNAUTHORIZED_ERROR_CODE, type HTHAgentConfigItem, type HTHSyncProgressEvent } from '@/common/types/hth';
 import { HTHAuthService } from '@/process/services/hth/authService';
 import { HTHConfigSyncService } from '@/process/services/hth/configSyncService';
+import { readCodexContextWindow } from '@/process/services/hth/runtime/codexContextWindow';
 import { HTHPackageStore, resolveHTHAssistantId, resolveHTHPackageId } from '@/process/services/hth/packageStore';
 import {
   DEFAULT_MODEL_REASONING_POLICY,
@@ -4209,6 +4210,101 @@ function crc32(data: Buffer): number {
   }
   return (crc ^ 0xffffffff) >>> 0;
 }
+
+describe('Codex context capacity display', () => {
+  let codexHome: string;
+
+  beforeEach(async () => {
+    codexHome = await fs.mkdtemp(path.join(os.tmpdir(), 'aionui-codex-context-'));
+    await fs.writeFile(path.join(codexHome, 'config.toml'), 'model_catalog_json = "models.json"\n');
+  });
+
+  afterEach(async () => {
+    await fs.rm(codexHome, { recursive: true, force: true });
+  });
+
+  it('reads the selected model capacity with the configured effective percentage', async () => {
+    await fs.writeFile(
+      path.join(codexHome, 'models.json'),
+      JSON.stringify({
+        models: [
+          { slug: 'other', context_window: 1000000 },
+          {
+            slug: 'gpt-6.1-sol',
+            context_window: 272000,
+            max_context_window: 1050000,
+            effective_context_window_percent: 95,
+          },
+        ],
+      })
+    );
+
+    expect(await readCodexContextWindow(codexHome, 'gpt-6.1-sol')).toBe(258400);
+    expect(await readCodexContextWindow(codexHome, 'other')).toBe(950000);
+    expect(await readCodexContextWindow(codexHome, 'GPT-6.1-SOL')).toBeNull();
+  });
+
+  it('uses the maximum only when the model has no current context window', async () => {
+    await fs.writeFile(
+      path.join(codexHome, 'models.json'),
+      JSON.stringify({ models: [{ slug: 'gpt-5.6-terra', max_context_window: 1050000 }] })
+    );
+
+    expect(await readCodexContextWindow(codexHome, 'gpt-5.6-terra')).toBe(997500);
+  });
+
+  it.each([
+    [200000, 190000],
+    [1050000, 258400],
+  ])('honors context override %i capped at the catalog maximum', async (contextWindow, expected) => {
+    const catalogPath = path.join(codexHome, 'custom-models.json');
+    await fs.writeFile(
+      path.join(codexHome, 'config.toml'),
+      `model_catalog_json = ${JSON.stringify(catalogPath)}\nmodel_context_window = ${contextWindow}\n`
+    );
+    await fs.writeFile(
+      catalogPath,
+      JSON.stringify({ models: [{ slug: 'selected', context_window: 272000, max_context_window: 272000 }] })
+    );
+
+    expect(await readCodexContextWindow(codexHome, 'selected')).toBe(expected);
+  });
+
+  it.each([
+    { context_window: 0 },
+    { context_window: -1 },
+    { context_window: '272000' },
+    { context_window: Number.MAX_SAFE_INTEGER },
+    { context_window: 272000, effective_context_window_percent: 0 },
+    { context_window: 272000, effective_context_window_percent: 101 },
+    { context_window: 272000, effective_context_window_percent: '95' },
+    {},
+  ])('returns unknown for invalid capacity metadata %j', async (metadata) => {
+    await fs.writeFile(
+      path.join(codexHome, 'models.json'),
+      JSON.stringify({ models: [{ slug: 'selected', ...metadata }] })
+    );
+
+    expect(await readCodexContextWindow(codexHome, 'selected')).toBeNull();
+  });
+
+  it.each([
+    'missing-catalog',
+    'malformed-catalog',
+    'missing-config',
+    'malformed-config',
+    'no-reference',
+    'wrong-shape',
+  ])('returns unknown for %s without leaking configuration contents', async (failure) => {
+    if (failure === 'malformed-catalog') await fs.writeFile(path.join(codexHome, 'models.json'), '{');
+    if (failure === 'missing-config') await fs.rm(path.join(codexHome, 'config.toml'));
+    if (failure === 'malformed-config') await fs.writeFile(path.join(codexHome, 'config.toml'), 'broken = [');
+    if (failure === 'no-reference') await fs.writeFile(path.join(codexHome, 'config.toml'), 'model = "selected"\n');
+    if (failure === 'wrong-shape') await fs.writeFile(path.join(codexHome, 'models.json'), '{"models":null}');
+
+    expect(await readCodexContextWindow(codexHome, 'selected')).toBeNull();
+  });
+});
 
 describe('HTH model reasoning rules', () => {
   it.each([

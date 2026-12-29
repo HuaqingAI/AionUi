@@ -166,109 +166,45 @@ describe('SystemModalContent directory settings', () => {
     showOpenMock.mockResolvedValue(['/new-logs']);
   });
 
-  it('persists a selected log directory and restarts with the updated directory config', async () => {
-    const user = userEvent.setup();
-    const { container } = renderContent();
-
-    await screen.findByText('/logs');
-    const logDirItem = screen.getByText('settings.logDir').closest('.arco-form-item');
-    expect(logDirItem).not.toBeNull();
-
-    const pickButton = within(logDirItem as HTMLElement).getByRole('button');
-    await user.click(pickButton);
-
-    await waitFor(() => {
-      expect(updateSystemInfoMock).toHaveBeenCalledWith({
-        cacheDir: '/cache',
-        workDir: '/work',
-        logDir: '/new-logs',
-      });
-    });
-    expect(restartMock).toHaveBeenCalledTimes(1);
-    expect(container).toHaveTextContent('/new-logs');
-  });
-
-  it('shows the update failure reason when changing a directory fails', async () => {
-    const user = userEvent.setup();
-    updateSystemInfoMock.mockRejectedValueOnce(new Error('permission denied'));
-    showOpenMock.mockResolvedValueOnce(['/new-work']);
-    const { container } = renderContent();
-
-    await screen.findByText('/work');
-    const workDirItem = screen.getByText('settings.workDir').closest('.arco-form-item');
-    expect(workDirItem).not.toBeNull();
-
-    await user.click(within(workDirItem as HTMLElement).getByRole('button'));
-
-    await screen.findByText('permission denied');
-    expect(container).toHaveTextContent('/work');
-    expect(restartMock).not.toHaveBeenCalled();
-  });
-
-  it('opens the directory picker when clicking the work directory field body', async () => {
-    const user = userEvent.setup();
-    showOpenMock.mockResolvedValueOnce(['/new-work']);
+  it.each([
+    { label: 'settings.workDir', path: '/work' },
+    { label: 'settings.logDir', path: '/logs' },
+  ])('displays $label as read-only without a directory change button', async ({ label, path }) => {
     renderContent();
 
-    await screen.findByText('/work');
-    const workDirItem = screen.getByText('settings.workDir').closest('.arco-form-item');
-    expect(workDirItem).not.toBeNull();
-    const fieldBody = (workDirItem as HTMLElement).querySelector('.aion-dir-input');
-    expect(fieldBody).not.toBeNull();
+    const input = await screen.findByDisplayValue(path);
 
-    await user.click(fieldBody as HTMLElement);
-
-    await waitFor(() => {
-      expect(updateSystemInfoMock).toHaveBeenCalledWith({
-        cacheDir: '/cache',
-        workDir: '/new-work',
-        logDir: '/logs',
-      });
-    });
+    expect(input).toHaveAccessibleName(label);
+    expect(input).toHaveAttribute('readonly');
+    expect(within(input.closest('.arco-form-item') as HTMLElement).queryByRole('button')).not.toBeInTheDocument();
   });
 
-  it('tells the user to restart manually when dev mode cannot relaunch automatically', async () => {
-    const user = userEvent.setup();
-    restartMock.mockResolvedValueOnce({ restarted: false, manualRestartRequired: true, reason: 'dev-mode' });
-    const { container } = renderContent();
+  it.each(['/work', '/logs'])(
+    'prevents changes to %s through typing, keyboard activation, and clicks',
+    async (path) => {
+      const user = userEvent.setup();
+      renderContent();
 
-    await screen.findByText('/logs');
-    const logDirItem = screen.getByText('settings.logDir').closest('.arco-form-item');
-    expect(logDirItem).not.toBeNull();
+      const input = await screen.findByDisplayValue(path);
+      await user.click(input);
+      await user.type(input, '/new-directory{Enter} ');
 
-    await user.click(within(logDirItem as HTMLElement).getByRole('button'));
+      expect(input).toHaveValue(path);
+      expect(showOpenMock).not.toHaveBeenCalled();
+      expect(updateSystemInfoMock).not.toHaveBeenCalled();
+      expect(restartMock).not.toHaveBeenCalled();
+    }
+  );
 
-    await waitFor(() => {
-      expect(updateSystemInfoMock).toHaveBeenCalledWith({
-        cacheDir: '/cache',
-        workDir: '/work',
-        logDir: '/new-logs',
-      });
-    });
-    expect(restartMock).toHaveBeenCalledTimes(1);
-    expect(messageInfoMock).toHaveBeenCalledWith('settings.restartManualRequired');
-    expect(container).toHaveTextContent('/new-logs');
-  });
-
-  it('shows field-specific tooltip text when hovering the folder action button', async () => {
-    const user = userEvent.setup();
+  it('keeps both directory fields read-only while system information is loading', () => {
+    systemInfoMock.mockImplementation(() => new Promise<typeof defaultSystemInfo>(() => {}));
     renderContent();
 
-    await screen.findByText('/work');
-    const workDirItem = screen.getByText('settings.workDir').closest('.arco-form-item');
-    const logDirItem = screen.getByText('settings.logDir').closest('.arco-form-item');
-    expect(workDirItem).not.toBeNull();
-    expect(logDirItem).not.toBeNull();
-
-    const workDirButton = within(workDirItem as HTMLElement).getByRole('button');
-    const logDirButton = within(logDirItem as HTMLElement).getByRole('button');
-
-    await user.hover(workDirButton);
-    expect(await screen.findByText('settings.changeWorkDir')).toBeInTheDocument();
-
-    await user.unhover(workDirButton);
-    await user.hover(logDirButton);
-    expect(await screen.findByText('settings.changeLogDir')).toBeInTheDocument();
+    for (const label of ['settings.workDir', 'settings.logDir']) {
+      const input = screen.getByRole('textbox', { name: label });
+      expect(input).toHaveValue('settings.dirNotConfigured');
+      expect(input).toHaveAttribute('readonly');
+    }
   });
 
   it('uses the disabled fallback while close-to-tray settings are loading', async () => {

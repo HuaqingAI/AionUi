@@ -1153,6 +1153,7 @@ const nativeAssistantSyncProgress = bridge.buildEmitter<HTHSyncProgressEvent>('h
 const remoteAssistantSyncListeners = new Set<(event: HTHSyncProgressEvent) => void>();
 
 const nativeCheckin = bridge.buildProvider<HTHCheckinResult, void>('hth.checkin');
+const nativeCodexContextWindow = bridge.buildProvider<number | null, { modelId: string }>('hth.codex-context-window');
 
 export const hth = {
   notifications: {
@@ -1234,6 +1235,11 @@ export const hth = {
     'hth.runtime-model-choices',
     (params) => `/api/remote/runtime-model-choices?assistant_id=${encodeURIComponent(params.assistant_id)}`
   ),
+  codexContextWindow: {
+    ...nativeCodexContextWindow,
+    invoke: (request: { modelId: string }): Promise<number | null> =>
+      isElectronRenderer() ? nativeCodexContextWindow.invoke(request) : Promise.resolve(null),
+  },
   syncAgentConfigsProgress: {
     ...nativeAssistantSyncProgress,
     on(listener: (event: HTHSyncProgressEvent) => void): () => void {

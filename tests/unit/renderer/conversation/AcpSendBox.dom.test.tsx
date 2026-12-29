@@ -54,6 +54,7 @@ const {
   useConversationContextMock,
   runtimeViewHookMock,
   runtimeGetMock,
+  codexContextWindowMock,
   streamListeners,
   completionListeners,
 } = vi.hoisted(() => ({
@@ -98,12 +99,14 @@ const {
   useConversationContextMock: vi.fn(),
   runtimeViewHookMock: vi.fn(),
   runtimeGetMock: vi.fn(),
+  codexContextWindowMock: vi.fn(),
   streamListeners: new Set<(message: IResponseMessage) => void>(),
   completionListeners: new Set<(event: IConversationTurnCompletedEvent) => void>(),
 }));
 
 vi.mock('@/common', () => ({
   ipcBridge: {
+    hth: { codexContextWindow: { invoke: codexContextWindowMock } },
     fs: { listAvailableSkills: { invoke: listAvailableSkillsMock } },
     connectors: { installed: { invoke: vi.fn().mockResolvedValue([]) } },
     acpConversation: {
@@ -358,7 +361,12 @@ vi.mock('@arco-design/web-react', () => ({
     warning: messageWarningMock,
   },
   Tag: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
-  Popover: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+  Popover: ({ children, content }: { children?: React.ReactNode; content?: React.ReactNode }) => (
+    <>
+      {children}
+      {content}
+    </>
+  ),
   Button: ({
     children,
     onClick,
@@ -390,11 +398,29 @@ const makeMessageState = (): UseAcpMessageReturn => ({
   fetchSlashCommands: vi.fn(),
 });
 
+const makeRuntimeConfig = (modelId: string | null = null) => ({
+  setStatus: { state: 'idle' },
+  mode: null,
+  model: modelId ? { id: 'model', currentValue: modelId } : null,
+  thoughtLevel: null,
+  reload: vi.fn(),
+  setConfigOption: vi.fn(),
+});
+
+function pendingContextWindow() {
+  let resolve!: (limit: number | null) => void;
+  const promise = new Promise<number | null>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
 describe('AcpSendBox', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     runtimeViewHookMock.mockImplementation(() => runtimeViewMock);
     runtimeGetMock.mockResolvedValue(null);
+    codexContextWindowMock.mockReset().mockResolvedValue(null);
     stopInvokeMock.mockResolvedValue(undefined);
     isMobileMock.current = false;
     mobileActionSheetEntries.current = [];
@@ -408,14 +434,7 @@ describe('AcpSendBox', () => {
     listAvailableSkillsMock.mockResolvedValue([]);
     useConversationContextMock.mockReturnValue(null);
     useTeamPermissionMock.mockReturnValue(null);
-    useAcpConfigOptionsMock.mockReturnValue({
-      setStatus: { state: 'idle' },
-      mode: null,
-      model: null,
-      thoughtLevel: null,
-      reload: vi.fn(),
-      setConfigOption: vi.fn(),
-    });
+    useAcpConfigOptionsMock.mockReturnValue(makeRuntimeConfig());
   });
 
   it.each([
@@ -533,6 +552,108 @@ describe('AcpSendBox', () => {
       />
     );
     expect(container.querySelector('.context-usage-indicator')).toBeNull();
+  });
+
+  it('uses the current Codex model catalog window until the backend reports its own window', async () => {
+    useAcpConfigOptionsMock.mockReturnValue(makeRuntimeConfig('gpt-6.1-sol'));
+    codexContextWindowMock.mockResolvedValue(100_000);
+    const messageState = { ...makeMessageState(), tokenUsage: { total_tokens: 10_000 } };
+    const { rerender } = render(<AcpSendBox conversation_id='conv-1' backend='codex' messageState={messageState} />);
+
+    expect(await screen.findByText(/10\.0K \/ 100K/)).toBeInTheDocument();
+    expect(codexContextWindowMock).toHaveBeenCalledWith({ modelId: 'gpt-6.1-sol' });
+
+    rerender(
+      <AcpSendBox conversation_id='conv-1' backend='codex' messageState={{ ...messageState, context_limit: 200_000 }} />
+    );
+    expect(screen.getByText(/10\.0K \/ 200K/)).toBeInTheDocument();
+  });
+
+  it.each([
+    { backend: 'gemini', modelId: 'gpt-6.1-sol', contextLimit: 0 },
+    { backend: 'codex', modelId: 'gpt-6.1-sol', contextLimit: 100_000 },
+    { backend: 'codex', modelId: null, contextLimit: 0 },
+  ])(
+    'does not request a catalog window for $backend with model $modelId and limit $contextLimit',
+    ({ backend, modelId, contextLimit }) => {
+      useAcpConfigOptionsMock.mockReturnValue(makeRuntimeConfig(modelId));
+      render(
+        <AcpSendBox
+          conversation_id='conv-1'
+          backend={backend}
+          messageState={{ ...makeMessageState(), tokenUsage: { total_tokens: 10_000 }, context_limit: contextLimit }}
+        />
+      );
+
+      expect(codexContextWindowMock).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['empty', 'failed'])('keeps the window unknown when the catalog lookup is %s', async (result) => {
+    useAcpConfigOptionsMock.mockReturnValue(makeRuntimeConfig('gpt-6.1-sol'));
+    if (result === 'failed') codexContextWindowMock.mockRejectedValue(new Error('IPC unavailable'));
+    await act(async () => {
+      render(
+        <AcpSendBox
+          conversation_id='conv-1'
+          backend='codex'
+          messageState={{ ...makeMessageState(), tokenUsage: { total_tokens: 10_000 } }}
+        />
+      );
+    });
+
+    expect(screen.getByText('Context window size unknown')).toBeInTheDocument();
+  });
+
+  it.each(['conversation', 'model'])(
+    'clears the catalog window on a %s switch and ignores an older response',
+    async (switchType) => {
+      const olderRequest = pendingContextWindow();
+      const currentRequest = pendingContextWindow();
+      codexContextWindowMock
+        .mockResolvedValueOnce(100_000)
+        .mockReturnValueOnce(olderRequest.promise)
+        .mockReturnValueOnce(currentRequest.promise);
+      useAcpConfigOptionsMock.mockReturnValue(makeRuntimeConfig('model-1'));
+      const messageState = { ...makeMessageState(), tokenUsage: { total_tokens: 10_000 } };
+      const { rerender } = render(<AcpSendBox conversation_id='conv-1' backend='codex' messageState={messageState} />);
+      await screen.findByText(/10\.0K \/ 100K/);
+
+      useAcpConfigOptionsMock.mockReturnValue(makeRuntimeConfig(switchType === 'model' ? 'model-2' : 'model-1'));
+      rerender(
+        <AcpSendBox
+          conversation_id={switchType === 'conversation' ? 'conv-2' : 'conv-1'}
+          backend='codex'
+          messageState={messageState}
+        />
+      );
+      expect(screen.getByText('Context window size unknown')).toBeInTheDocument();
+
+      useAcpConfigOptionsMock.mockReturnValue(makeRuntimeConfig(switchType === 'model' ? 'model-3' : 'model-1'));
+      rerender(
+        <AcpSendBox
+          conversation_id={switchType === 'conversation' ? 'conv-3' : 'conv-1'}
+          backend='codex'
+          messageState={messageState}
+        />
+      );
+      await act(async () => currentRequest.resolve(200_000));
+      expect(screen.getByText(/10\.0K \/ 200K/)).toBeInTheDocument();
+
+      await act(async () => olderRequest.resolve(300_000));
+      expect(screen.getByText(/10\.0K \/ 200K/)).toBeInTheDocument();
+    }
+  );
+
+  it('sends messages while the catalog window lookup is pending', async () => {
+    useAcpConfigOptionsMock.mockReturnValue(makeRuntimeConfig('gpt-6.1-sol'));
+    codexContextWindowMock.mockReturnValue(pendingContextWindow().promise);
+    sendMessageInvokeMock.mockResolvedValue({ turn_id: 'turn-1', runtime: null, msg_id: 'msg-1' });
+    render(<AcpSendBox conversation_id='conv-1' backend='codex' messageState={makeMessageState()} />);
+
+    await act(async () => screen.getByRole('button', { name: 'send' }).click());
+
+    expect(runtimeViewMock.markSendAccepted).toHaveBeenCalledWith('turn-1', null, 'msg-1');
   });
 
   it('suppresses internal error cards and loading reset for active-turn busy conflicts', async () => {

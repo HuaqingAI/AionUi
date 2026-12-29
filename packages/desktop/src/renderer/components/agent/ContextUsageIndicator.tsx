@@ -14,7 +14,7 @@ import { formatCurrency, formatNumber } from '@/renderer/services/i18n/format';
 interface ContextUsageIndicatorProps {
   tokenUsage: TokenUsageData | null;
   /**
-   * Agent-reported context window size. Without it (<= 0) the ring stays a
+   * Agent-reported or configured effective context window size. Without it (<= 0) the ring stays a
    * hollow track and the popover shows the raw token count instead of a
    * percentage — never a percentage against a guessed denominator.
    */
@@ -132,8 +132,8 @@ const ContextUsageIndicator: React.FC<ContextUsageIndicatorProps> = ({
     </>
   );
 
-  // Percentages are only honest against an agent-reported window size —
-  // never substitute a hardcoded per-model default here. Without a window
+  // Use an agent-reported window or the current model's configured effective
+  // window, never a hardcoded per-model guess. Without a window
   // the popover reports the raw count and says the window is unknown.
   const popoverContent = hasWindow ? (
     <div className='p-8px min-w-160px'>

@@ -8,7 +8,6 @@ import { ipcBridge } from '@/common';
 import type { IGpuStatus, IStartOnBootStatus } from '@/common/adapter/ipcBridge';
 import { configService } from '@/common/config/configService';
 import AionScrollArea from '@/renderer/components/base/AionScrollArea';
-import FeedbackButton from '@/renderer/components/base/FeedbackButton';
 import LanguageSwitcher from '@/renderer/components/settings/LanguageSwitcher';
 import { useCrossSessionMessageEnabled } from '@/renderer/hooks/chat/useCrossSessionMessageEnabled';
 import { getClientBusinessSetting, setClientBusinessSetting } from '@/renderer/services/clientBusinessSettings';
@@ -20,7 +19,7 @@ import {
 } from '@/renderer/utils/file/previewPayload';
 import { notifyManualRestartRequired } from '@/renderer/utils/appRestart';
 import { isElectronDesktop } from '@/renderer/utils/platform';
-import { Alert, Collapse, Form, InputNumber, Message, Modal, Switch } from '@arco-design/web-react';
+import { Collapse, Form, InputNumber, Message, Modal, Switch } from '@arco-design/web-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import useSWR from 'swr';
@@ -34,18 +33,15 @@ import PreferenceRow from './PreferenceRow';
 /**
  * System settings content component
  *
- * Provides system-level configuration options including language, directory config,
+ * Provides system-level configuration options including language, read-only directory paths,
  * and developer tools (dev mode only).
  */
 const SystemModalContent: React.FC = () => {
   const { t } = useTranslation();
   const isDesktop = isElectronDesktop();
-  const [form] = Form.useForm();
   const [modal, modalContextHolder] = Modal.useModal();
-  const [error, setError] = useState<string | null>(null);
   const viewMode = useSettingsViewMode();
   const isPageMode = viewMode === 'page';
-  const initializingRef = useRef(true);
 
   const [startOnBoot, setStartOnBoot] = useState<IStartOnBootStatus>({
     supported: false,
@@ -343,17 +339,6 @@ const SystemModalContent: React.FC = () => {
   // Get system directory info
   const { data: systemInfo } = useSWR('system.dir.info', () => ipcBridge.application.systemInfo.invoke());
 
-  // Initialize form data
-  useEffect(() => {
-    if (systemInfo) {
-      initializingRef.current = true;
-      form.setFieldsValue({ workDir: systemInfo.workDir, logDir: systemInfo.logDir });
-      requestAnimationFrame(() => {
-        initializingRef.current = false;
-      });
-    }
-  }, [systemInfo, form]);
-
   const preferenceItems = [
     { key: 'language', label: t('settings.language'), component: <LanguageSwitcher /> },
     {
@@ -451,48 +436,6 @@ const SystemModalContent: React.FC = () => {
     },
   ];
 
-  const saveDirConfigValidate = (_values: { workDir: string; logDir: string }): Promise<unknown> => {
-    return new Promise((resolve, reject) => {
-      modal.confirm({
-        title: t('settings.updateConfirm'),
-        content: t('settings.restartConfirm'),
-        onOk: resolve,
-        onCancel: reject,
-      });
-    });
-  };
-
-  const savingRef = useRef(false);
-
-  const handleValuesChange = useCallback(
-    async (_changedValue: unknown, allValues: Record<string, string>) => {
-      if (initializingRef.current || savingRef.current || !systemInfo) return;
-      const { workDir, logDir } = allValues;
-      const needsRestart = workDir !== systemInfo.workDir || logDir !== systemInfo.logDir;
-      if (!needsRestart) return;
-
-      savingRef.current = true;
-      setError(null);
-      try {
-        await saveDirConfigValidate({ workDir, logDir });
-        // Pass systemInfo.cacheDir as-is: cacheDir is no longer user-editable
-        // (removed from UI), but the backend IPC interface still expects it.
-        // Passing the current value ensures existing custom paths are preserved.
-        await ipcBridge.application.updateSystemInfo.invoke({ cacheDir: systemInfo.cacheDir, workDir, logDir });
-        const restartResult = await ipcBridge.application.restart.invoke();
-        notifyManualRestartRequired(restartResult, t);
-      } catch (caughtError: unknown) {
-        form.setFieldsValue({ workDir: systemInfo.workDir, logDir: systemInfo.logDir });
-        if (caughtError) {
-          setError(caughtError instanceof Error ? caughtError.message : String(caughtError));
-        }
-      } finally {
-        savingRef.current = false;
-      }
-    },
-    [systemInfo, form, saveDirConfigValidate, t]
-  );
-
   return (
     <div className='flex flex-col h-full w-full'>
       {modalContextHolder}
@@ -550,21 +493,9 @@ const SystemModalContent: React.FC = () => {
                 )}
               </Collapse.Item>
             </Collapse>
-            <Form form={form} layout='vertical' className='!mt-32px space-y-16px' onValuesChange={handleValuesChange}>
-              <DirInputItem label={t('settings.workDir')} field='workDir' />
-              <DirInputItem label={t('settings.logDir')} field='logDir' />
-              {error && (
-                <Alert
-                  className='mt-16px'
-                  type='error'
-                  content={
-                    <span>
-                      {typeof error === 'string' ? error : JSON.stringify(error)}
-                      <FeedbackButton module='system-settings' className='ms-6px' />
-                    </span>
-                  }
-                />
-              )}
+            <Form layout='vertical' className='!mt-32px space-y-16px'>
+              <DirInputItem label={t('settings.workDir')} value={systemInfo?.workDir} />
+              <DirInputItem label={t('settings.logDir')} value={systemInfo?.logDir} />
             </Form>
           </div>
 

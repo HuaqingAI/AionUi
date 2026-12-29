@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HTHSyncProgressEvent } from '@/common/types/hth';
 
-const nativeInvoke = vi.hoisted(() => vi.fn(async () => ['/native/path']));
+const nativeInvoke = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ['/native/path']));
 const remoteRequest = vi.hoisted(() => vi.fn());
 const nativeProviders = vi.hoisted(
   () => new Map<string, { provider: ReturnType<typeof vi.fn>; invoke: typeof nativeInvoke }>()
@@ -164,6 +164,23 @@ describe('paired-browser desktop read dispatch', () => {
     hth.refreshQuotaSummary.provider(handler);
 
     expect(nativeProviders.get('hth.refresh-quota-summary')?.provider).toHaveBeenCalledWith(handler);
+  });
+
+  it('reads the configured Codex context window through desktop IPC', async () => {
+    const { hth } = await import('@/common/adapter/ipcBridge');
+    setElectron(true);
+    nativeInvoke.mockResolvedValueOnce(258400);
+
+    await expect(hth.codexContextWindow.invoke({ modelId: 'gpt-6.1-sol' })).resolves.toBe(258400);
+    expect(nativeInvoke).toHaveBeenCalledWith({ modelId: 'gpt-6.1-sol' });
+  });
+
+  it('leaves the Codex context window unknown when browser IPC is unavailable', async () => {
+    const { hth } = await import('@/common/adapter/ipcBridge');
+
+    await expect(hth.codexContextWindow.invoke({ modelId: 'gpt-6.1-sol' })).resolves.toBeNull();
+    expect(nativeInvoke).not.toHaveBeenCalled();
+    expect(remoteReads.paths).toEqual([]);
   });
 
   it('submits browser check-in through POST with an empty body and no desktop credentials', async () => {

@@ -178,6 +178,36 @@ const AcpSendBox: React.FC<{
   });
   const runtimeMode = runtimeConfig.mode;
   const runtimeThoughtLevel = runtimeConfig.thoughtLevel;
+  const contextWindowModelId = runtimeConfig.model?.currentValue;
+  const hasAgentContextWindow = context_limit > 0;
+  const [catalogContextWindow, setCatalogContextWindow] = useState<{
+    conversationId: string;
+    modelId: string;
+    limit: number;
+  } | null>(null);
+  useEffect(() => {
+    setCatalogContextWindow(null);
+    if (backend !== 'codex' || hasAgentContextWindow || !contextWindowModelId) return;
+    let cancelled = false;
+    void ipcBridge.hth.codexContextWindow
+      .invoke({ modelId: contextWindowModelId })
+      .then((limit) => {
+        if (cancelled || limit === null || !Number.isFinite(limit) || limit <= 0) return;
+        setCatalogContextWindow({ conversationId: conversation_id, modelId: contextWindowModelId, limit });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [backend, conversation_id, contextWindowModelId, hasAgentContextWindow]);
+  // Key the fallback to its session and model so a switch clears it before the next lookup completes.
+  const catalogContextLimit =
+    backend === 'codex' &&
+    catalogContextWindow?.conversationId === conversation_id &&
+    catalogContextWindow.modelId === contextWindowModelId
+      ? catalogContextWindow.limit
+      : 0;
+  const displayContextLimit = hasAgentContextWindow ? context_limit : catalogContextLimit;
   const handleThoughtLevelSetOption = useCallback(
     async (optionId: string, value: string) => runtimeConfig.setConfigOption(optionId, value),
     [runtimeConfig]
@@ -993,10 +1023,8 @@ Please check your local CLI tool authentication status`,
         allowSendWhileLoading
         compactActions={false}
         sendButtonPrefix={
-          // Agents reporting a window size (UsageUpdate.size) get a progress
-          // ring; agents reporting only a token count get a hollow ring whose
-          // popover shows the raw count — never a percentage against a
-          // guessed denominator. No usage report at all → nothing.
+          // Use the reported window or the current Codex catalog entry. Without
+          // either, keep the raw token count and hollow ring. No usage → nothing.
           <>
             {teamRuntime?.onInterruptSend && content.trim() && (
               <Button
@@ -1009,7 +1037,9 @@ Please check your local CLI tool authentication status`,
                 {t('team.interruptAndSend')}
               </Button>
             )}
-            {tokenUsage ? <ContextUsageIndicator tokenUsage={tokenUsage} context_limit={context_limit} /> : undefined}
+            {tokenUsage ? (
+              <ContextUsageIndicator tokenUsage={tokenUsage} context_limit={displayContextLimit} />
+            ) : undefined}
           </>
         }
         onAddToDraft={handleAddToQueue}
