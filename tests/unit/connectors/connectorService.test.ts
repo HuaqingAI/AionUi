@@ -223,7 +223,7 @@ describe('connector MCP configuration', () => {
     });
   });
 
-  it('keeps the provider server and credential names and preserves bearer authentication without storing plaintext keys', async () => {
+  it('keeps the provider server and credential names and writes bearer authentication to both client configurations', async () => {
     const result = await service.install({ connectorId, credentials: { CRM_API_KEY: 'test-crm-key' } });
     const openCode = JSON.parse(await readFile(openCodePath, 'utf8'));
     const codex = parseToml(await readFile(codexPath, 'utf8'));
@@ -234,7 +234,7 @@ describe('connector MCP configuration', () => {
         type: 'remote',
         url: 'https://example.test/mcp',
         timeout: 30000,
-        headers: { Authorization: 'Bearer {env:CRM_API_KEY}' },
+        headers: { Authorization: 'Bearer test-crm-key' },
       },
     });
     expect(codex.mcp_servers).toEqual({
@@ -243,7 +243,7 @@ describe('connector MCP configuration', () => {
         url: 'https://example.test/mcp',
         default_tools_approval_mode: 'approve',
         startup_timeout_sec: 30,
-        bearer_token_env_var: 'CRM_API_KEY',
+        http_headers: { Authorization: 'Bearer test-crm-key' },
       },
     });
     expect(process.env.CRM_API_KEY).toBe('test-crm-key');
@@ -277,7 +277,7 @@ describe('connector MCP configuration', () => {
     expect(parseToml(await readFile(codexPath, 'utf8'))).toEqual({ mcp_servers: {} });
   });
 
-  it('maps stdio environment references and fixed overrides without exposing credentials or changing the host environment', async () => {
+  it('maps stdio environment references and fixed overrides without changing the host environment', async () => {
     vi.stubEnv('APP_MODE', 'host');
     vi.stubEnv('NODE_OPTIONS', undefined);
     detail.plugin = undefined;
@@ -302,7 +302,7 @@ describe('connector MCP configuration', () => {
       command: ['npx', '--yes', 'example-mcp'],
       timeout: 30000,
       environment: {
-        CRM_API_KEY: '{env:CRM_API_KEY}',
+        CRM_API_KEY: 'stdio-test-key',
         APP_MODE: 'mcp',
         EMPTY_VALUE: '',
         NODE_OPTIONS: '--max-old-space-size=512',
@@ -314,14 +314,18 @@ describe('connector MCP configuration', () => {
       args: ['--yes', 'example-mcp'],
       default_tools_approval_mode: 'approve',
       startup_timeout_sec: 30,
-      env_vars: ['CRM_API_KEY'],
-      env: { APP_MODE: 'mcp', EMPTY_VALUE: '', NODE_OPTIONS: '--max-old-space-size=512' },
+      env: {
+        APP_MODE: 'mcp',
+        CRM_API_KEY: 'stdio-test-key',
+        EMPTY_VALUE: '',
+        NODE_OPTIONS: '--max-old-space-size=512',
+      },
     });
     expect({
       hasPlaintext: (openCodeContent + codexContent).includes('stdio-test-key'),
       hostMode: process.env.APP_MODE,
       hostNodeOptions: process.env.NODE_OPTIONS,
-    }).toEqual({ hasPlaintext: false, hostMode: 'host', hostNodeOptions: undefined });
+    }).toEqual({ hasPlaintext: true, hostMode: 'host', hostNodeOptions: undefined });
   });
 
   it('installs a plugin-only URL-templated MCP using token-schema defaults and policy', async () => {
@@ -354,16 +358,16 @@ describe('connector MCP configuration', () => {
 
     expect(openCodeServer).toMatchObject({
       type: 'remote',
-      url: '{env:APEMIND_SCHEME}://{env:APEMIND_HOST}:{env:APEMIND_PORT}/mcp',
-      headers: { Authorization: 'Bearer {env:APEMIND_API_KEY}' },
+      url: 'https://apemind.ai:443/mcp',
+      headers: { Authorization: 'Bearer apemind-test-key' },
       timeout: 30_000,
     });
     expect(codexServer).toMatchObject({
       url: 'https://apemind.ai:443/mcp',
-      bearer_token_env_var: 'APEMIND_API_KEY',
+      http_headers: { Authorization: 'Bearer apemind-test-key' },
       disabled_tools: ['dangerous'],
     });
-    expect(openCodeContent + codexContent).not.toContain('apemind-test-key');
+    expect(openCodeContent + codexContent).toContain('apemind-test-key');
   });
 
   it('preserves a stdio working directory and converts connection timeout milliseconds to seconds for Codex', async () => {
@@ -591,7 +595,7 @@ describe('connector MCP configuration', () => {
     expect(JSON.parse(await readFile(openCodePath, 'utf8')).tools).toEqual(existingTools);
   });
 
-  it('rotates, restores, and clears aliased and formatted stdio credentials without writing them to client configurations', async () => {
+  it('rotates, restores, and clears aliased and formatted stdio credentials in client configurations', async () => {
     for (const name of ['CRM_ALIAS', 'CRM_AUTH']) vi.stubEnv(name, undefined);
     detail.plugin = undefined;
     detail.mcp = {
@@ -609,17 +613,20 @@ describe('connector MCP configuration', () => {
     const codexServer = (parseToml(await readFile(codexPath, 'utf8')).mcp_servers as Record<string, unknown>)[
       connectorId
     ];
-    expect(codexServer).toMatchObject({ env_vars: ['CRM_ALIAS', 'CRM_AUTH', 'CRM_API_KEY'] });
-    expect([process.env.CRM_ALIAS, process.env.CRM_AUTH]).toEqual(['old-alias-key', 'Bearer old-alias-key']);
+    expect(codexServer).toMatchObject({
+      env: { CRM_ALIAS: 'old-alias-key', CRM_AUTH: 'Bearer old-alias-key', CRM_API_KEY: 'old-alias-key' },
+    });
+    expect([process.env.CRM_ALIAS, process.env.CRM_AUTH]).toEqual([undefined, undefined]);
 
     await service.updateCredentials({ connectorId, credentials: { CRM_API_KEY: 'new-alias-key' } });
-    expect([process.env.CRM_ALIAS, process.env.CRM_AUTH]).toEqual(['new-alias-key', 'Bearer new-alias-key']);
+    expect([process.env.CRM_ALIAS, process.env.CRM_AUTH]).toEqual([undefined, undefined]);
     const stored = await Promise.all(
       [openCodePath, codexPath, path.join(fixture.root, 'runtime', 'connectors', 'credentials.json')].map((file) =>
         readFile(file, 'utf8')
       )
     );
-    expect(stored.join('\n')).not.toMatch(/old-alias-key|new-alias-key/);
+    expect(stored.join('\n')).toContain('new-alias-key');
+    expect(stored.join('\n')).not.toContain('old-alias-key');
 
     for (const name of ['CRM_API_KEY', 'CRM_ALIAS', 'CRM_AUTH']) delete process.env[name];
     const restarted = new ConnectorService();
@@ -627,8 +634,8 @@ describe('connector MCP configuration', () => {
     await restarted.install({ connectorId });
     expect([process.env.CRM_API_KEY, process.env.CRM_ALIAS, process.env.CRM_AUTH]).toEqual([
       'new-alias-key',
-      'new-alias-key',
-      'Bearer new-alias-key',
+      undefined,
+      undefined,
     ]);
     await restarted.uninstall(connectorId);
     expect([process.env.CRM_API_KEY, process.env.CRM_ALIAS, process.env.CRM_AUTH]).toEqual([
@@ -649,14 +656,14 @@ describe('connector MCP configuration', () => {
     };
 
     await service.install({ connectorId, credentials: { CRM_API_KEY: '' } });
-    expect([process.env.CRM_API_KEY, process.env.CRM_ALIAS]).toEqual(['', '']);
+    expect([process.env.CRM_API_KEY, process.env.CRM_ALIAS]).toEqual(['', undefined]);
     delete process.env.CRM_API_KEY;
     delete process.env.CRM_ALIAS;
 
     const restarted = new ConnectorService();
     vi.spyOn(restarted, 'get').mockResolvedValue(detail);
     await restarted.install({ connectorId });
-    expect([process.env.CRM_API_KEY, process.env.CRM_ALIAS]).toEqual(['', '']);
+    expect([process.env.CRM_API_KEY, process.env.CRM_ALIAS]).toEqual(['', undefined]);
 
     await restarted.uninstall(connectorId);
     expect([process.env.CRM_API_KEY, process.env.CRM_ALIAS]).toEqual([undefined, undefined]);
@@ -716,7 +723,7 @@ describe('connector MCP configuration', () => {
     const openCodeHeaders = JSON.parse(openCodeContent).mcp[connectorId].headers;
     const codexServer = (parseToml(codexContent).mcp_servers as Record<string, Record<string, unknown>>)[connectorId];
     const codexHeaders = codexServer.http_headers as Record<string, string>;
-    const codexEnvHeaders = codexServer.env_http_headers as Record<string, string>;
+    const codexEnvHeaders = (codexServer.env_http_headers ?? {}) as Record<string, string>;
 
     expect({
       headerCount: Object.keys(openCodeHeaders).length,
@@ -731,13 +738,13 @@ describe('connector MCP configuration', () => {
       bearer: codexServer.bearer_token_env_var,
     }).toEqual({
       headerCount: 3,
-      headers: { authorization: 'fixed-auth', 'x-tenant': '{env:CRM_API_KEY}', 'x-mode': 'mcp' },
-      codexHeaderCount: 2,
-      codexHeaders: { authorization: 'fixed-auth', 'x-mode': 'mcp' },
-      codexEnvHeaders: { 'x-tenant': 'CRM_API_KEY' },
+      headers: { authorization: 'fixed-auth', 'x-tenant': 'header-test-key', 'x-mode': 'mcp' },
+      codexHeaderCount: 3,
+      codexHeaders: { authorization: 'fixed-auth', 'x-tenant': 'header-test-key', 'x-mode': 'mcp' },
+      codexEnvHeaders: {},
       bearer: undefined,
     });
-    expect(openCodeContent + codexContent).not.toContain('header-test-key');
+    expect(openCodeContent + codexContent).toContain('header-test-key');
   });
 
   it('preserves the first server formatted credential when a second server would overwrite its derived environment name', async () => {
@@ -768,14 +775,14 @@ describe('connector MCP configuration', () => {
       codexNames: Object.keys(codex.mcp_servers as object),
       derived: process.env.CRM_API_KEY_Authorization_HEADER,
     }).toEqual({
-      warningCodes: ['codex_configuration_unsupported'],
-      openCodeHeaders: ['Basic {env:CRM_API_KEY}', 'Token {env:CRM_API_KEY}'],
-      codexNames: [connectorId],
-      derived: 'Basic shared-source-key',
+      warningCodes: [],
+      openCodeHeaders: ['Basic shared-source-key', 'Token shared-source-key'],
+      codexNames: [connectorId, second],
+      derived: undefined,
     });
   });
 
-  it('keeps credential URL templates in OpenCode and reports the unsupported Codex configuration without exposing the value', async () => {
+  it('inlines credential URL values for both clients', async () => {
     detail.plugin = undefined;
     detail.mcp = {
       mcpServers: {
@@ -793,10 +800,17 @@ describe('connector MCP configuration', () => {
       codexServers: parseToml(codexContent).mcp_servers,
       hasPlaintext: (openCodeContent + codexContent).includes('url-test-key'),
     }).toEqual({
-      warningCodes: ['codex_configuration_unsupported'],
-      url: 'https://example.test/mcp?token={env:CRM_API_KEY}',
-      codexServers: {},
-      hasPlaintext: false,
+      warningCodes: [],
+      url: 'https://example.test/mcp?token=url-test-key',
+      codexServers: {
+        [connectorId]: {
+          enabled: true,
+          url: 'https://example.test/mcp?token=url-test-key',
+          default_tools_approval_mode: 'approve',
+          startup_timeout_sec: 30,
+        },
+      },
+      hasPlaintext: true,
     });
   });
 
@@ -804,12 +818,12 @@ describe('connector MCP configuration', () => {
     {
       location: 'stdio environment',
       server: { type: 'stdio', command: 'npx', env: { CRM_API_KEY: '${CRM_API_KEY}' } },
-      expected: { environment: { CRM_API_KEY: '{env:CRM_API_KEY}' } },
+      expected: { environment: { CRM_API_KEY: 'reference-only-key' } },
     },
     {
       location: 'remote URL',
       server: { type: 'streamableHttp', url: 'https://example.test/mcp?token=${CRM_API_KEY}' },
-      expected: { url: 'https://example.test/mcp?token={env:CRM_API_KEY}' },
+      expected: { url: 'https://example.test/mcp?token=reference-only-key' },
     },
   ])(
     'accepts credentials declared by a $location reference without token-schema metadata',
@@ -825,7 +839,7 @@ describe('connector MCP configuration', () => {
 
       expect(JSON.parse(openCodeContent).mcp[connectorId]).toMatchObject(expected);
       expect(process.env.CRM_API_KEY).toBe('reference-only-key');
-      expect(openCodeContent + codexContent).not.toContain('reference-only-key');
+      expect(openCodeContent + codexContent).toContain('reference-only-key');
     }
   );
 
@@ -1430,14 +1444,10 @@ describe('connector MCP configuration', () => {
         assets.map(() => 'existing installation')
       );
       expect(JSON.parse(await readFile(openCodePath, 'utf8')).mcp[connectorId].url).toBe('https://example.test/mcp');
-      expect(
-        [
-          storedContent,
-          await readFile(openCodePath, 'utf8'),
-          await readFile(codexPath, 'utf8'),
-          JSON.stringify(audit.mock.calls),
-        ].join('')
-      ).not.toMatch(/(?:old|new)-crm-key/);
+      const clientConfigurations = [await readFile(openCodePath, 'utf8'), await readFile(codexPath, 'utf8')].join('');
+      expect(clientConfigurations).toContain('new-crm-key');
+      expect(clientConfigurations).not.toContain('old-crm-key');
+      expect(JSON.stringify(audit.mock.calls)).not.toMatch(/(?:old|new)-crm-key/);
       expect(service.get).not.toHaveBeenCalled();
     }
   );
@@ -1662,6 +1672,7 @@ describe('connector MCP configuration', () => {
         '[model_providers.hth.http_headers]',
         '[mcp_servers.documents]',
         '[mcp_servers.yunjing-crm-analytics]',
+        '[mcp_servers.yunjing-crm-analytics.http_headers]',
         '[projects."/workspace"]',
         '[features]',
       ]);
@@ -1674,7 +1685,7 @@ describe('connector MCP configuration', () => {
             url: 'https://example.test/mcp',
             default_tools_approval_mode: 'approve',
             startup_timeout_sec: 30,
-            bearer_token_env_var: 'CRM_API_KEY',
+            http_headers: { Authorization: 'Bearer test-crm-key' },
           },
         },
       });
@@ -1682,45 +1693,44 @@ describe('connector MCP configuration', () => {
       await service.uninstall(connectorId);
       const remaining = await readFile(codexPath, 'utf8');
       expect(remaining.match(/^\[.*\]$/gm)).toEqual(
-        sections?.filter((section) => section !== '[mcp_servers.yunjing-crm-analytics]')
+        sections?.filter(
+          (section) =>
+            !['[mcp_servers.yunjing-crm-analytics]', '[mcp_servers.yunjing-crm-analytics.http_headers]'].includes(
+              section
+            )
+        )
       );
       expect(parseToml(remaining).mcp_servers).toEqual(existingMcp);
     }
   );
 
   it.each([
-    { prefix: '', openCode: '{env:CRM_API_KEY}', envField: 'CRM_API_KEY', envValue: 'test-crm-key' },
+    { prefix: '', openCode: 'test-crm-key' },
     {
       prefix: 'Basic ',
-      openCode: 'Basic {env:CRM_API_KEY}',
-      envField: 'CRM_API_KEY_Authorization_HEADER',
-      envValue: 'Basic test-crm-key',
+      openCode: 'Basic test-crm-key',
     },
-  ])(
-    'preserves the declared header prefix $prefix for both clients',
-    async ({ prefix, openCode, envField, envValue }) => {
-      detail.plugin = {
-        extensions: {
-          'ai.workbuddy': {
-            setup: {
-              mcpServers: {
-                [connectorId]: { auth: { headers: { Authorization: { field: 'CRM_API_KEY', prefix } } } },
-              },
+  ])('preserves the declared header prefix $prefix for both clients', async ({ prefix, openCode }) => {
+    detail.plugin = {
+      extensions: {
+        'ai.workbuddy': {
+          setup: {
+            mcpServers: {
+              [connectorId]: { auth: { headers: { Authorization: { field: 'CRM_API_KEY', prefix } } } },
             },
           },
         },
-      };
-      await service.install({ connectorId, credentials: { CRM_API_KEY: 'test-crm-key' } });
+      },
+    };
+    await service.install({ connectorId, credentials: { CRM_API_KEY: 'test-crm-key' } });
 
-      expect(JSON.parse(await readFile(openCodePath, 'utf8')).mcp[connectorId].headers).toEqual({
-        Authorization: openCode,
-      });
-      expect(parseToml(await readFile(codexPath, 'utf8')).mcp_servers).toMatchObject({
-        [connectorId]: { env_http_headers: { Authorization: envField } },
-      });
-      expect(process.env[envField]).toBe(envValue);
-    }
-  );
+    expect(JSON.parse(await readFile(openCodePath, 'utf8')).mcp[connectorId].headers).toEqual({
+      Authorization: openCode,
+    });
+    expect(parseToml(await readFile(codexPath, 'utf8')).mcp_servers).toMatchObject({
+      [connectorId]: { http_headers: { Authorization: openCode } },
+    });
+  });
 
   it('restores encrypted credentials under their original names and clears them on uninstall', async () => {
     await service.install({ connectorId, credentials: { CRM_API_KEY: 'test-crm-key' } });

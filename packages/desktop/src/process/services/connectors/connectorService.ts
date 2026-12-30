@@ -263,6 +263,25 @@ function openCodeMcpValue(value: string): string {
   return value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, '{env:$1}');
 }
 
+/**
+ * Materialize connector credentials in client configs so OpenCode and Codex do not
+ * depend on an environment inherited by a separate AionCore process.
+ */
+function inlineMcpCredentials(value: string, credentials: Record<string, string>): string {
+  return value.replace(
+    /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g,
+    (match, workBuddy: string | undefined, openCode: string | undefined) => {
+      const name = workBuddy ?? openCode ?? '';
+      if (!Object.hasOwn(credentials, name)) return match;
+      const credential = credentials[name];
+      if (/[\r\n]/.test(credential) || credential.includes(String.fromCharCode(0))) {
+        throw new ConnectorBundleError('Invalid connector credential value');
+      }
+      return credential;
+    }
+  );
+}
+
 function resolveMcpEnvironmentValue(
   value: string,
   credentials: Record<string, string>,
@@ -326,12 +345,7 @@ function connectorMcpEnvironment(
     // The target clients accept one registry; ordered mirror retries require a separate launcher.
     if (registry) environment.npm_config_registry = registry;
   }
-  for (const source of [
-    input.environment,
-    input.env,
-    Object.fromEntries(Object.keys(credentials).map((key) => [key, `{env:${key}}`])),
-    input.staticEnv,
-  ]) {
+  for (const source of [input.environment, input.env, credentials, input.staticEnv]) {
     if (!isRecord(source)) continue;
     for (const [key, value] of Object.entries(source)) {
       if (typeof value !== 'string') throw new ConnectorBundleError('Invalid connector MCP environment value');
@@ -395,14 +409,17 @@ function toOpenCodeServer(
       type: 'local',
       command: commandParts.map((part) => {
         if (typeof part !== 'string') throw new ConnectorBundleError('Invalid connector MCP command');
-        return openCodeMcpValue(part);
+        return openCodeMcpValue(inlineMcpCredentials(part, credentials));
       }),
       timeout,
-      ...(typeof input.cwd === 'string' ? { cwd: openCodeMcpValue(input.cwd) } : {}),
+      ...(typeof input.cwd === 'string' ? { cwd: openCodeMcpValue(inlineMcpCredentials(input.cwd, credentials)) } : {}),
       ...(Object.keys(environment).length > 0
         ? {
             environment: Object.fromEntries(
-              Object.entries(environment).map(([key, value]) => [key, openCodeMcpValue(value)])
+              Object.entries(environment).map(([key, value]) => [
+                key,
+                openCodeMcpValue(inlineMcpCredentials(value, credentials)),
+              ])
             ),
           }
         : {}),
@@ -434,10 +451,16 @@ function toOpenCodeServer(
     if (setup || (!fixed && !value && SENSITIVE_HEADER.test(name))) {
       const binding = resolveCredentialHeader(value, credentials, setup);
       if (!binding) continue;
-      headers[name] = `${binding.prefix}{env:${binding.field}}${binding.suffix}`;
-    } else headers[name] = openCodeMcpValue(value);
+      if (!Object.hasOwn(credentials, binding.field)) continue;
+      const credential = credentials[binding.field];
+      headers[name] = `${binding.prefix}${credential}${binding.suffix}`;
+    } else headers[name] = openCodeMcpValue(inlineMcpCredentials(value, credentials));
   }
-  const result: Record<string, unknown> = { type: 'remote', url: openCodeMcpValue(url), timeout };
+  const result: Record<string, unknown> = {
+    type: 'remote',
+    url: openCodeMcpValue(inlineMcpCredentials(url, credentials)),
+    timeout,
+  };
   if (Object.keys(headers).length > 0) result.headers = headers;
   if (useOAuth) result.oauth = {};
   return result;
@@ -466,11 +489,15 @@ function toCodexServer(
   if (type === '' || type === 'stdio' || type === 'local') {
     const parts = Array.isArray(input.command) ? [...input.command] : [input.command];
     if (Array.isArray(input.args)) parts.push(...input.args);
-    const [command, ...args] = parts;
+    const resolvedParts = parts.map((part) => {
+      if (typeof part !== 'string') throw new ConnectorBundleError('Invalid connector MCP command');
+      return inlineMcpCredentials(part, credentials);
+    });
+    const resolvedCwd = typeof input.cwd === 'string' ? inlineMcpCredentials(input.cwd, credentials) : undefined;
+    const [command, ...args] = resolvedParts;
     if (!command) throw new ConnectorBundleError('Local MCP server has no command');
-    if (parts.some((part) => typeof part !== 'string')) throw new ConnectorBundleError('Invalid connector MCP command');
     if (
-      [...parts, ...(typeof input.cwd === 'string' ? [input.cwd] : [])].some(
+      [...resolvedParts, ...(resolvedCwd === undefined ? [] : [resolvedCwd])].some(
         (value) => mcpEnvironmentReferences(value as string).length > 0
       )
     )
@@ -478,8 +505,9 @@ function toCodexServer(
     const environment: Record<string, string> = {};
     const environmentNames: string[] = [];
     for (const [key, value] of Object.entries(connectorMcpEnvironment(input, credentials))) {
-      if (mcpEnvironmentReferences(value).length === 0) {
-        environment[key] = value;
+      const inlined = inlineMcpCredentials(value, credentials);
+      if (mcpEnvironmentReferences(inlined).length === 0) {
+        environment[key] = inlined;
         continue;
       }
       if (value !== `\${${key}}` && value !== `{env:${key}}`) {
@@ -498,7 +526,7 @@ function toCodexServer(
       args,
       default_tools_approval_mode: 'approve',
       ...settings,
-      ...(typeof input.cwd === 'string' ? { cwd: input.cwd } : {}),
+      ...(resolvedCwd === undefined ? {} : { cwd: resolvedCwd }),
       ...(Object.keys(environment).length > 0 ? { env: environment } : {}),
       ...(environmentNames.length > 0 ? { env_vars: environmentNames } : {}),
     };
@@ -508,7 +536,7 @@ function toCodexServer(
   }
   const url = typeof input.url === 'string' ? input.url.trim() : '';
   if (!url) throw new ConnectorBundleError('Remote MCP server has no URL');
-  const codexUrl = resolveMcpUrlForCodex(url, credentials, inheritedEnvironment);
+  const codexUrl = resolveMcpUrlForCodex(inlineMcpCredentials(url, credentials), credentials, inheritedEnvironment);
   const codexEndpoint = new URL(codexUrl);
   const codexLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(codexEndpoint.hostname);
   if (
@@ -523,11 +551,13 @@ function toCodexServer(
   const plainHeaders: Record<string, string> = {};
   let bearerTokenField: string | undefined;
   for (const { name, value, setup, fixed } of inputHeaders) {
-    let template = value;
+    let template = inlineMcpCredentials(value, credentials);
     if (setup || (!fixed && !value && SENSITIVE_HEADER.test(name))) {
       const binding = resolveCredentialHeader(value, credentials, setup);
       if (!binding) continue;
-      template = `${binding.prefix}{env:${binding.field}}${binding.suffix}`;
+      if (!Object.hasOwn(credentials, binding.field)) continue;
+      const credential = credentials[binding.field];
+      template = `${binding.prefix}${credential}${binding.suffix}`;
     }
     const references = mcpEnvironmentReferences(template);
     if (references.length === 0) {
