@@ -63,78 +63,91 @@ const ConnectorDetailPage: React.FC = () => {
 
   if (isLoading)
     return (
-      <div className='h-full flex items-center justify-center'>
+      <div className={`${skillMarketStyles.page} flex items-center justify-center`}>
         <Spin />
       </div>
     );
-  if (error || !data) return <Empty description={t('settings.connectorMarket.loadFailed')} />;
+  if (error || !data)
+    return (
+      <div className={skillMarketStyles.page}>
+        <Empty description={t('settings.connectorMarket.loadFailed')} />
+      </div>
+    );
 
   return (
-    <div className={`${styles.detailPage} h-full overflow-y-auto`}>
-      <Button
-        type='text'
-        icon={<ArrowLeft size={16} fill='currentColor' />}
-        className={skillMarketStyles.backButton}
-        onClick={() => void navigate('/connectors-market')}
-      >
-        {t('settings.connectorMarket.back')}
-      </Button>
-      <Card className='mt-16px max-w-900px'>
-        <div className={styles.detailHeader}>
-          <div className='size-52px rd-12px bg-fill-2 flex items-center justify-center shrink-0'>
-            {data.iconDataUrl ? (
-              <img src={data.iconDataUrl} alt='' loading='lazy' decoding='async' className='size-40px object-contain' />
-            ) : (
-              <Puzzle theme='outline' size='28' className='text-t-secondary' />
-            )}
-          </div>
-          <div className={`${styles.detailText} min-w-0`}>
-            <h1 className='text-22px font-600 m-0'>{getLocalizedConnectorName(data, i18n.language)}</h1>
-            <p className='text-13px text-t-secondary mt-8px'>
-              {getLocalizedConnectorDescription(data, i18n.language) || t('settings.connectorMarket.noDescription')}
-            </p>
-            <div className='flex flex-wrap gap-6px mt-12px'>
-              {data.hasMcp && <Tag>{t('settings.connectorMarket.mcp')}</Tag>}
-              {data.hasCli && <Tag>{t('settings.connectorMarket.cli')}</Tag>}
-              {data.hasSkills && <Tag>{t('settings.connectorMarket.skillsCount', { count: data.skillCount })}</Tag>}
-              <Tag>
-                {t('settings.connectorMarket.version')} {displayVersion}
-              </Tag>
-              {data.installed && <Tag color='green'>{t('settings.connectorMarket.installed')}</Tag>}
+    <div className={`${skillMarketStyles.page} ${styles.detailPage}`}>
+      <div className='mx-auto w-full max-w-900px'>
+        <Button
+          type='text'
+          icon={<ArrowLeft size={16} fill='currentColor' />}
+          className={skillMarketStyles.backButton}
+          onClick={() => void navigate('/connectors-market')}
+        >
+          {t('settings.connectorMarket.back')}
+        </Button>
+        <Card className='mt-16px'>
+          <div className={styles.detailHeader}>
+            <div className='size-52px rd-12px bg-fill-2 flex items-center justify-center shrink-0'>
+              {data.iconDataUrl ? (
+                <img
+                  src={data.iconDataUrl}
+                  alt=''
+                  loading='lazy'
+                  decoding='async'
+                  className='size-40px object-contain'
+                />
+              ) : (
+                <Puzzle theme='outline' size='28' className='text-t-secondary' />
+              )}
             </div>
-          </div>
-          <Button
-            type='primary'
-            size='small'
-            className={`${styles.detailInstallButton} !h-32px !rounded-8px !px-14px !m-0`}
-            loading={installing}
-            disabled={installing}
-            onClick={() => {
-              if (data.hasTokenSchema) {
-                setCredentialModalVisible(true);
-              } else {
-                void install().catch((): void => {
-                  Message.error(t('settings.connectorMarket.installFailed'));
-                });
-              }
-            }}
-          >
-            {data.installed ? t('settings.connectorMarket.reinstall') : t('settings.connectorMarket.install')}
-          </Button>
-        </div>
-        {examples.length > 0 && (
-          <div className='mt-24px'>
-            <div className='font-500 mb-8px'>{t('settings.connectorMarket.recommendedPrompts')}</div>
-            <div className='flex flex-col gap-6px text-13px text-t-secondary'>
-              {examples.map((example) => (
-                <div key={example} className={`${styles.detailText} px-10px py-8px bg-fill-1 rd-8px`}>
-                  {example}
-                </div>
-              ))}
+            <div className={`${styles.detailText} min-w-0`}>
+              <h1 className='text-22px font-600 m-0'>{getLocalizedConnectorName(data, i18n.language)}</h1>
+              <p className='text-13px text-t-secondary mt-8px'>
+                {getLocalizedConnectorDescription(data, i18n.language) || t('settings.connectorMarket.noDescription')}
+              </p>
+              <div className='flex flex-wrap gap-6px mt-12px'>
+                {data.hasMcp && <Tag>{t('settings.connectorMarket.mcp')}</Tag>}
+                {data.hasCli && <Tag>{t('settings.connectorMarket.cli')}</Tag>}
+                {data.hasSkills && <Tag>{t('settings.connectorMarket.skillsCount', { count: data.skillCount })}</Tag>}
+                <Tag>
+                  {t('settings.connectorMarket.version')} {displayVersion}
+                </Tag>
+                {data.installed && <Tag color='green'>{t('settings.connectorMarket.installed')}</Tag>}
+              </div>
             </div>
+            <Button
+              type='primary'
+              size='small'
+              className={`${styles.detailInstallButton} !h-32px !rounded-8px !px-14px !m-0`}
+              loading={installing}
+              disabled={installing}
+              onClick={() => {
+                if (data.hasTokenSchema) {
+                  setCredentialModalVisible(true);
+                } else {
+                  void install().catch((): void => {
+                    Message.error(t('settings.connectorMarket.installFailed'));
+                  });
+                }
+              }}
+            >
+              {data.installed ? t('settings.connectorMarket.reinstall') : t('settings.connectorMarket.install')}
+            </Button>
           </div>
-        )}
-      </Card>
+          {examples.length > 0 && (
+            <div className='mt-24px'>
+              <div className='font-500 mb-8px'>{t('settings.connectorMarket.recommendedPrompts')}</div>
+              <div className='flex flex-col gap-6px text-13px text-t-secondary'>
+                {examples.map((example) => (
+                  <div key={example} className={`${styles.detailText} px-10px py-8px bg-fill-1 rd-8px`}>
+                    {example}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </Card>
+      </div>
       {credentialModalVisible && (
         <ConnectorCredentialsModal
           key={data.id}

@@ -12,6 +12,10 @@
   gap: 14px;
 }
 
+.card:global(.arco-card) {
+  border-radius: 14px;
+}
+
 .detailPage {
   min-width: 0;
   box-sizing: border-box;

@@ -2,7 +2,7 @@
   height: 100%;
   min-width: 0;
   overflow: auto;
-  background: var(--color-bg-1);
+  background: var(--bg-1);
 }
 
 .content {
@@ -31,7 +31,7 @@
 .toolbar {
   flex-shrink: 0;
   padding: 0 0 20px;
-  background: var(--color-bg-1);
+  background: var(--bg-1);
 }
 
 .results {

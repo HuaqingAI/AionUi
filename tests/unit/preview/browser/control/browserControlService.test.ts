@@ -1,14 +1,18 @@
 import net from 'node:net';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CdpBridgeHandle } from '@/process/resources/builtinMcp/cdpBridge';
 import { BrowserControlService } from '@/process/resources/builtinMcp/browser/BrowserControlService';
+import type { StorageImportTarget } from '@/process/resources/builtinMcp/browser/storageImport';
 import type {
   BrowserControlResponse,
   BrowserOpenRequest,
 } from '@/process/resources/builtinMcp/browser/controlProtocol';
 
 const mocks = vi.hoisted(() => {
-  const browserSession = {};
+  const browserSession = { flushStorageData: vi.fn(), cookies: { flushStore: vi.fn(async () => undefined) } };
   const contents = new Map<
     number,
     {
@@ -62,7 +66,10 @@ const request = (payload: unknown): Promise<BrowserControlResponse> =>
     });
   });
 
-const createService = (requestView: (request: BrowserOpenRequest) => void = () => undefined) => {
+const createService = (
+  requestView: (request: BrowserOpenRequest) => void = () => undefined,
+  createStorageImportTarget?: () => Promise<{ target: StorageImportTarget; dispose: () => Promise<void> }>
+) => {
   let attachedId: number | null = null;
   const attach = vi.fn((id: number) => {
     attachedId = id;
@@ -83,6 +90,7 @@ const createService = (requestView: (request: BrowserOpenRequest) => void = () =
     startBridge: async () => bridge,
     requestView,
     getScriptPath: () => '/bundle/builtin-mcp-browser.js',
+    createStorageImportTarget,
   });
   services.push(service);
   return { service, bridge, attach, close };
@@ -171,6 +179,45 @@ describe('in-app browser control service', () => {
     });
     expect(response).toMatchObject({ ok: true, result: { url: 'https://baidu.com/', ready: true } });
     expect(requested.mock.calls[0][0]).not.toHaveProperty('url');
+  });
+
+  it.each([
+    { name: 'imports state', json: '{"cookies":[],"origins":[]}', ok: true },
+    { name: 'rejects invalid state', json: '{"private-credential":', ok: false },
+  ])('$name without requesting a visible browser view and releases the import target', async ({ json, ok }) => {
+    const requestView = vi.fn();
+    const debuggerTarget = {
+      sendCommand: vi.fn(async () => ({})),
+      on: vi.fn(),
+      removeListener: vi.fn(),
+    };
+    const target: StorageImportTarget = {
+      debugger: debuggerTarget,
+      getURL: () => 'about:blank',
+      loadURL: vi.fn(async () => undefined),
+    };
+    const dispose = vi.fn(async () => undefined);
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'browser-control-test-'));
+    const filePath = path.join(directory, 'state.json');
+    await fs.writeFile(filePath, json);
+    try {
+      const { service } = createService(requestView, async () => ({ target, dispose }));
+      await service.start();
+      const response = await request({
+        token: process.env.AIONUI_BROWSER_CONTROL_TOKEN,
+        method: 'importState',
+        filePath,
+      });
+      expect(response).toMatchObject(
+        ok
+          ? { ok: true, result: { cookiesImported: 0, originsImported: 0, failures: [] } }
+          : { ok: false, error: 'Storage-state file must contain valid JSON.' }
+      );
+      expect(requestView).not.toHaveBeenCalled();
+      expect(dispose).toHaveBeenCalledOnce();
+    } finally {
+      await fs.rm(directory, { recursive: true, force: true });
+    }
   });
 
   it('reports failed page navigation without exposing raw URL details', async () => {

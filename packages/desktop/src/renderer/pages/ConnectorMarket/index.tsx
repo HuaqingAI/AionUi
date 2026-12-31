@@ -31,7 +31,7 @@ const ConnectorCard: React.FC<{ item: ConnectorCatalogItem; onOpen: () => void }
   const name = getLocalizedConnectorName(item, i18n.language);
   const description = getLocalizedConnectorDescription(item, i18n.language) || name;
   return (
-    <Card hoverable className='h-full cursor-pointer' onClick={onOpen}>
+    <Card hoverable className={`${styles.card} h-full cursor-pointer`} onClick={onOpen}>
       <div className='flex items-start gap-12px'>
         <ConnectorIcon item={item} />
         <div className='min-w-0 flex-1'>
@@ -91,7 +91,9 @@ const ConnectorMarket: React.FC = () => {
   }, [error, filteredItems.length, hasMore, isLoading, visibleCount]);
 
   return (
-    <div className={`${marketStyles.content} ${marketStyles.marketContent} h-full min-w-0`}>
+    <div
+      className={`${marketStyles.page} ${marketStyles.marketPage} ${marketStyles.content} ${marketStyles.marketContent} h-full min-w-0`}
+    >
       <div className={`${marketStyles.toolbar} ${marketStyles.header}`}>
         <SettingsPageHeader
           title={t('settings.connectorMarket.title')}

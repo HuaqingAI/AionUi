@@ -9,7 +9,7 @@ import fs from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { session, webContents } from 'electron';
+import { BrowserWindow, session, webContents } from 'electron';
 import { ipcBridge } from '@/common';
 import { BROWSER_SESSION_PARTITION, BUILTIN_BROWSER_MCP_NAME } from '@/common/config/constants';
 import type { ISessionMcpServer } from '@/common/config/storage';
@@ -26,7 +26,7 @@ import {
   type BrowserControlResponse,
   type BrowserOpenRequest,
 } from './controlProtocol';
-import { importBrowserStorageState, setBrowserCookie } from './storageImport';
+import { importBrowserStorageState, setBrowserCookie, type StorageImportTarget } from './storageImport';
 
 type PendingView = {
   resolve: (id: number) => void;
@@ -34,10 +34,16 @@ type PendingView = {
   timeout: ReturnType<typeof setTimeout>;
 };
 
+type StorageImportTargetHandle = {
+  target: StorageImportTarget;
+  dispose: () => Promise<void>;
+};
+
 type BrowserControlDependencies = {
   startBridge: () => Promise<CdpBridgeHandle>;
   requestView: (request: BrowserOpenRequest) => void;
   getScriptPath: () => string;
+  createStorageImportTarget?: () => Promise<StorageImportTargetHandle>;
 };
 
 const validUrl = (value: unknown): value is string => {
@@ -70,6 +76,44 @@ const isRequest = (value: unknown): value is BrowserControlRequest => {
         !candidate.filePath.includes('\0'))) &&
     (candidate.origin === undefined || typeof candidate.origin === 'string')
   );
+};
+
+const createStorageImportTarget = async (): Promise<StorageImportTargetHandle> => {
+  const window = new BrowserWindow({
+    show: false,
+    skipTaskbar: true,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      partition: BROWSER_SESSION_PARTITION,
+      backgroundThrottling: false,
+    },
+  });
+  const contents = window.webContents;
+  try {
+    await contents.loadURL('about:blank');
+    contents.debugger.attach('1.3');
+  } catch (error) {
+    if (!window.isDestroyed()) window.destroy();
+    throw error;
+  }
+  return {
+    target: {
+      debugger: contents.debugger,
+      getURL: () => contents.getURL(),
+      loadURL: (url) => contents.loadURL(url),
+    },
+    dispose: async () => {
+      if (!contents.isDestroyed()) {
+        try {
+          if (contents.debugger.isAttached()) contents.debugger.detach();
+        } catch {
+          // The hidden target may have been torn down by Electron during shutdown.
+        }
+      }
+      if (!window.isDestroyed()) window.destroy();
+    },
+  };
 };
 
 /** Connect standard MCP child processes to the visible in-app browser without involving AionCore APIs. */
@@ -211,6 +255,7 @@ export class BrowserControlService {
   }
 
   private async execute(request: BrowserControlRequest): Promise<unknown> {
+    if (request.method === 'importState') return this.importState(request);
     const id = await this.ensureView(request);
     const contents = webContents.fromId(id);
     if (!contents || contents.isDestroyed()) throw new Error('The in-app browser page was closed.');
@@ -221,18 +266,25 @@ export class BrowserControlService {
         throw new Error('The requested page could not be loaded in the in-app browser.');
       }
     }
-    if (request.method !== 'importState')
-      return { url: contents.getURL(), ready: true, webContentsId: id, targetGeneration: this.targetGeneration };
+    return { url: contents.getURL(), ready: true, webContentsId: id, targetGeneration: this.targetGeneration };
+  }
+
+  private async importState(request: BrowserControlRequest): Promise<unknown> {
     if (!request.filePath) throw new Error('A local storage-state file path is required.');
     const browserSession = session.fromPartition(BROWSER_SESSION_PARTITION);
-    return importBrowserStorageState(request.filePath, request.origin, {
-      target: contents,
-      setCookie: (cookie) => setBrowserCookie(contents, cookie),
-      flush: async () => {
-        browserSession.flushStorageData();
-        await browserSession.cookies.flushStore();
-      },
-    });
+    const target = await (this.dependencies.createStorageImportTarget ?? createStorageImportTarget)();
+    try {
+      return await importBrowserStorageState(request.filePath, request.origin, {
+        target: target.target,
+        setCookie: (cookie) => setBrowserCookie(target.target, cookie),
+        flush: async () => {
+          browserSession.flushStorageData();
+          await browserSession.cookies.flushStore();
+        },
+      });
+    } finally {
+      await target.dispose();
+    }
   }
 
   private accept(socket: net.Socket): void {

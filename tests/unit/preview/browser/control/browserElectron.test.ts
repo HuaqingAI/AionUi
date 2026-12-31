@@ -311,7 +311,26 @@ describe.skipIf(!enabled)('real Electron in-app browser', () => {
           'fill_form',
         ]),
       });
+      const preopenStatePath = path.join(directory, 'preopen-storage-state.json');
+      await fs.writeFile(
+        preopenStatePath,
+        JSON.stringify({
+          cookies: [{ name: 'preopen-session', value: 'preopen-cookie', domain: '127.0.0.1', httpOnly: true }],
+          origins: [{ origin: sites[0].origin, localStorage: [{ name: 'preopen', value: 'preopen-storage' }] }],
+        })
+      );
+      await tool('browser_import_storage_state', { file_path: preopenStatePath });
+      expect(await harness!.request('views')).toBe(0);
       await tool('browser_open', { url: sites[0].origin });
+      expect(await harness!.request('cookies')).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: 'preopen-session', value: 'preopen-cookie', httpOnly: true }),
+        ])
+      );
+      await tool('evaluate_script', {
+        function:
+          '() => { if (localStorage.getItem("preopen") !== "preopen-storage") throw new Error("background Local Storage import failed"); return true; }',
+      });
       const snapshot = await tool('take_snapshot');
       const snapshotText = snapshot.content
         .filter((item) => item.type === 'text')
@@ -403,6 +422,11 @@ describe.skipIf(!enabled)('real Electron in-app browser', () => {
           ]),
         }))
       );
+      await tool('evaluate_script', {
+        function:
+          '() => { if (document.querySelector("#result").textContent !== "agent filled") throw new Error("storage import replaced the visible page"); return true; }',
+      });
+      await tool('browser_open', { url: sites[0].origin });
       const verifyState = async (index: number): Promise<unknown> => {
         const result = await tool('evaluate_script', {
           function:
