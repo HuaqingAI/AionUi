@@ -5,8 +5,58 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
+import PreviewTabs from '@/renderer/pages/conversation/Preview/components/PreviewPanel/PreviewTabs';
+
+type PreviewLayoutState = {
+  isOpen: boolean;
+  isMaximized: boolean;
+  closePreview: () => void;
+  toggleMaximized: () => void;
+};
+
+const previewDefaults = { isOpen: false, isMaximized: false };
+const PreviewLayoutContext = React.createContext<PreviewLayoutState>({
+  ...previewDefaults,
+  closePreview: () => {},
+  toggleMaximized: () => {},
+});
+
+const PreviewLayoutProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [state, setState] = React.useState({ ...previewDefaults });
+  const closePreview = React.useCallback(() => setState({ isOpen: false, isMaximized: false }), []);
+  const toggleMaximized = React.useCallback(
+    () => setState((previous) => ({ ...previous, isMaximized: !previous.isMaximized })),
+    []
+  );
+  return (
+    <PreviewLayoutContext.Provider value={{ ...state, closePreview, toggleMaximized }}>
+      {children}
+    </PreviewLayoutContext.Provider>
+  );
+};
+
+const BrowserPreviewFixture: React.FC = () => {
+  const { isMaximized, toggleMaximized, closePreview } = React.useContext(PreviewLayoutContext);
+  const tabsContainerRef = React.useRef<HTMLDivElement>(null);
+  return (
+    <div data-testid='browser-preview'>
+      <PreviewTabs
+        tabs={[{ id: 'browser-tab', title: 'Browser page' }]}
+        activeTabId='browser-tab'
+        tabFadeState={{ left: false, right: false }}
+        tabsContainerRef={tabsContainerRef}
+        onSwitchTab={() => {}}
+        onCloseTab={() => {}}
+        onContextMenu={() => {}}
+        onClosePanel={closePreview}
+        isMaximized={isMaximized}
+        onToggleMaximize={toggleMaximized}
+      />
+    </div>
+  );
+};
 
 // Mirror the project convention: t() echoes the key so labels/tooltips are assertable.
 vi.mock('react-i18next', () => ({
@@ -32,7 +82,7 @@ vi.mock('react-router-dom', () => ({
   useNavigate: () => navigate,
   useLocation: () => ({ pathname: currentPathname, search: '', hash: '' }),
   useNavigationType: () => 'POP',
-  Outlet: () => null,
+  Outlet: () => <div data-testid='conversation-content'>Conversation content</div>,
 }));
 
 // Hidden devtools easter-egg target (icon) — assert it is independent of navigation.
@@ -70,7 +120,11 @@ vi.mock('@renderer/hooks/ui/useConversationShortcuts', () => ({
 }));
 vi.mock('@renderer/utils/platform', () => ({ isElectronDesktop: platformMocks.isElectronDesktopMock }));
 vi.mock('@renderer/pages/conversation/Preview/context/PreviewContext', () => ({
-  usePreviewContext: () => ({ closePreview: () => {}, isOpen: false }),
+  usePreviewContext: () => React.useContext(PreviewLayoutContext),
+}));
+vi.mock('@renderer/pages/conversation/Preview', () => ({
+  usePreviewContext: () => React.useContext(PreviewLayoutContext),
+  PreviewPanel: () => <BrowserPreviewFixture />,
 }));
 vi.mock('@/renderer/pages/conversation/explorer/ExplorerContainer', () => ({
   ExplorerContainer: ({ projectId }: { projectId: string }) => <div data-testid='explorer'>{projectId}</div>,
@@ -82,12 +136,19 @@ import {
   setCurrentProject,
 } from '@/renderer/pages/conversation/explorer/currentProjectStore';
 
-const renderLayout = () => render(<Layout sider={<div>sider</div>} />);
+const renderLayout = () =>
+  render(
+    <PreviewLayoutProvider>
+      <Layout sider={<div>sider</div>} />
+    </PreviewLayoutProvider>
+  );
 
 const BACK_KEY = 'common.back';
 
 describe('Layout sider brand Home button', () => {
   beforeEach(() => {
+    previewDefaults.isOpen = false;
+    previewDefaults.isMaximized = false;
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
       value: (query: string) => ({
@@ -247,5 +308,114 @@ describe('Layout sider brand Home button', () => {
     } finally {
       window.removeEventListener('aionui-open-update-modal', openListener);
     }
+  });
+});
+
+describe('Layout project preview maximization', () => {
+  const initialViewportWidth = window.innerWidth;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+    resetCurrentProjectForTest();
+    currentPathname = '/conversation/project-chat';
+    setCurrentProject('project-preview');
+    previewDefaults.isOpen = true;
+    previewDefaults.isMaximized = false;
+    platformMocks.isElectronDesktopMock.mockReturnValue(true);
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: (query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }),
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    resetCurrentProjectForTest();
+    previewDefaults.isOpen = false;
+    previewDefaults.isMaximized = false;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: initialViewportWidth });
+  });
+
+  it('expands the browser preview and restores the split without remounting the browser, chat or explorer', () => {
+    const { container } = renderLayout();
+    const chat = container.querySelector<HTMLElement>('.layout-content')!;
+    const preview = container.querySelector<HTMLElement>('[data-project-preview-region]')!;
+    const initialWidth = preview.style.width;
+    const sider = container.querySelector<HTMLElement>('.layout-sider')!;
+    const explorerColumn = container.querySelector<HTMLElement>('[data-explorer-column]')!;
+    const initialSiderWidth = sider.style.width;
+    const initialExplorerWidth = explorerColumn.style.width;
+    const browser = screen.getByTestId('browser-preview');
+    const conversation = screen.getByTestId('conversation-content');
+    const explorer = screen.getByTestId('explorer');
+
+    fireEvent.click(screen.getByTitle('preview.maximizePanel'));
+
+    expect({
+      display: chat.style.display,
+      width: preview.style.width,
+      flexGrow: preview.style.flexGrow,
+      canResizePreview: Boolean(preview.querySelector('.cursor-col-resize')),
+      siderWidth: sider.style.width,
+      explorerWidth: explorerColumn.style.width,
+    }).toEqual({
+      display: 'none',
+      width: 'auto',
+      flexGrow: '1',
+      canResizePreview: false,
+      siderWidth: initialSiderWidth,
+      explorerWidth: initialExplorerWidth,
+    });
+    expect(screen.getByTestId('browser-preview')).toBe(browser);
+    expect(screen.getByTestId('conversation-content')).toBe(conversation);
+    expect(screen.getByTestId('explorer')).toBe(explorer);
+
+    fireEvent.click(screen.getByTitle('preview.restorePanel'));
+
+    expect({
+      display: chat.style.display,
+      width: preview.style.width,
+      flexGrow: preview.style.flexGrow,
+      canResizePreview: Boolean(preview.querySelector('.cursor-col-resize')),
+      siderWidth: sider.style.width,
+      explorerWidth: explorerColumn.style.width,
+    }).toEqual({
+      display: '',
+      width: initialWidth,
+      flexGrow: '0',
+      canResizePreview: true,
+      siderWidth: initialSiderWidth,
+      explorerWidth: initialExplorerWidth,
+    });
+    expect(screen.getByTestId('browser-preview')).toBe(browser);
+  });
+
+  it.each([
+    { name: 'the preview is closed', isOpen: false, projectId: 'project-preview', viewportWidth: 1440 },
+    { name: 'there is no project preview host', isOpen: true, projectId: null, viewportWidth: 1440 },
+    { name: 'the viewport uses the mobile overlay', isOpen: true, projectId: 'project-preview', viewportWidth: 600 },
+  ])('keeps the chat visible when $name even if the maximized flag is set', ({ isOpen, projectId, viewportWidth }) => {
+    previewDefaults.isOpen = isOpen;
+    previewDefaults.isMaximized = true;
+    setCurrentProject(projectId);
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: viewportWidth });
+
+    const { container } = renderLayout();
+
+    expect(container.querySelector<HTMLElement>('.layout-content')?.style.display).not.toBe('none');
+    expect(screen.getByTestId('conversation-content')).toBeVisible();
+    expect(container.querySelector('[data-project-preview-region]')).not.toBeInTheDocument();
   });
 });

@@ -188,6 +188,36 @@ describe('useAutoScroll', () => {
     });
   });
 
+  it('pauses bottom-follow while the scroller has zero height and resumes when it becomes visible', () => {
+    const scroller = createScroller({ scrollTop: 600 });
+    const { result, rerender } = renderHook(({ messages }) => useAutoScroll({ messages, itemCount: messages.length }), {
+      initialProps: { messages: [createLeftMessage('hello')] as TMessage[] },
+    });
+    attachElements(result, scroller, createContent());
+    act(() => vi.runAllTimers());
+    vi.mocked(scroller.scrollTo).mockClear();
+
+    act(() => {
+      scroller.scrollHeight = 1200;
+      rerender({ messages: [createLeftMessage('more output')] });
+    });
+    act(() => {
+      scroller.clientHeight = 0;
+      resizeObserverCallback?.([], {} as ResizeObserver);
+      vi.runAllTimers();
+    });
+
+    expect(scroller.scrollTo).not.toHaveBeenCalled();
+
+    act(() => {
+      scroller.clientHeight = 400;
+      resizeObserverCallback?.([], {} as ResizeObserver);
+      vi.runAllTimers();
+    });
+
+    expect(scroller.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 800, behavior: 'auto' });
+  });
+
   it('auto-follows newly appended assistant messages without forcing manual scroll state', () => {
     const scroller = createScroller({ scrollTop: 600 });
     const content = createContent();
@@ -261,6 +291,38 @@ describe('useAutoScroll', () => {
       top: 600,
       behavior: 'auto',
     });
+    expect(result.current.showScrollButton).toBe(true);
+  });
+
+  it('keeps the reading position when hidden output arrives and the scroller becomes visible again', () => {
+    const scroller = createScroller({ scrollTop: 600 });
+    const { result, rerender } = renderHook(({ messages }) => useAutoScroll({ messages, itemCount: messages.length }), {
+      initialProps: { messages: [createLeftMessage('hello')] as TMessage[] },
+    });
+    attachElements(result, scroller, createContent());
+    act(() => vi.runAllTimers());
+    vi.mocked(scroller.scrollTo).mockClear();
+    vi.setSystemTime(new Date('2026-05-26T12:00:00.250Z'));
+    fireScroll(result.current.handleScroll, scroller, 480);
+
+    act(() => {
+      scroller.clientHeight = 0;
+      scroller.scrollHeight = 0;
+      scroller.scrollTop = 0;
+      resizeObserverCallback?.([], {} as ResizeObserver);
+    });
+    act(() => rerender({ messages: [createLeftMessage('more output while hidden')] }));
+    act(() => vi.runAllTimers());
+    act(() => {
+      scroller.clientHeight = 400;
+      scroller.scrollHeight = 1200;
+      scroller.scrollTop = 480;
+      resizeObserverCallback?.([], {} as ResizeObserver);
+      vi.runAllTimers();
+    });
+
+    expect(scroller.scrollTo).not.toHaveBeenCalled();
+    expect(scroller.scrollTop).toBe(480);
     expect(result.current.showScrollButton).toBe(true);
   });
 

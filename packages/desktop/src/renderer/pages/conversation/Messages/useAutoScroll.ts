@@ -105,7 +105,7 @@ export function useAutoScroll({ messages, itemCount }: UseAutoScrollOptions): Us
 
     pendingAutoFollowFrameRef.current = requestAnimationFrame(() => {
       pendingAutoFollowFrameRef.current = null;
-      if (!scrollerEl || userScrolledRef.current) return;
+      if (!scrollerEl || scrollerEl.clientHeight <= 0 || userScrolledRef.current) return;
 
       const gap = getBottomGap(scrollerEl);
       if (gap > 2) {
@@ -213,6 +213,7 @@ export function useAutoScroll({ messages, itemCount }: UseAutoScrollOptions): Us
     if (!scrollerEl || !contentEl) return;
 
     const observer = new ResizeObserver(() => {
+      if (scrollerEl.clientHeight <= 0) return;
       scheduleAutoFollow();
       updateBottomState(scrollerEl);
     });

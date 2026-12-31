@@ -166,7 +166,11 @@ const Layout: React.FC<{
   // Use closePreview directly — closePreviewIfWorkspaceChanged skips the call
   // when lastWorkspaceRef is already null (e.g. on team routes where it was
   // never updated), which would leave the panel open.
-  const { closePreview: closePreviewOnRouteChange, isOpen: isPreviewOpen } = usePreviewContext();
+  const {
+    closePreview: closePreviewOnRouteChange,
+    isOpen: isPreviewOpen,
+    isMaximized: isPreviewMaximized,
+  } = usePreviewContext();
   const currentProject = useCurrentProject();
   const { containerRef: mainRowRef, containerWidth: mainRowWidth } = useContainerWidth();
   const explorerActive = Boolean(currentProject) && !isMobile;
@@ -185,6 +189,7 @@ const Layout: React.FC<{
   }, []);
   const explorerMobileWidthPx = Math.min(420, Math.max(280, Math.round(viewportWidth * 0.85)));
   const previewRegionActive = Boolean(currentProject) && !isMobile && isPreviewOpen;
+  const previewRegionMaximized = previewRegionActive && isPreviewMaximized;
   const { widthPx: previewWidthPx, createDragHandle: createPreviewRegionDragHandle } = useProjectPreviewRegionWidth(
     mainRowWidth,
     explorerCollapsed ? 0 : explorerWidthPx,
@@ -467,13 +472,10 @@ const Layout: React.FC<{
                 onClick={() => {
                   if (isMobile && !collapsed) setCollapsed(true);
                 }}
-                style={
-                  isMobile
-                    ? {
-                        width: '100%',
-                      }
-                    : undefined
-                }
+                style={{
+                  width: isMobile ? '100%' : undefined,
+                  display: previewRegionMaximized ? 'none' : undefined,
+                }}
               >
                 <Outlet />
                 <PwaPullToRefresh />
@@ -486,22 +488,24 @@ const Layout: React.FC<{
                   data-project-preview-region
                   className='preview-panel flex flex-col relative overflow-visible rounded-[15px] mb-[12px] mr-[12px] ml-[8px]'
                   style={{
-                    width: `${Math.round(previewWidthPx)}px`,
-                    flexGrow: 0,
-                    flexShrink: 0,
+                    width: previewRegionMaximized ? 'auto' : `${Math.round(previewWidthPx)}px`,
+                    flexGrow: previewRegionMaximized ? 1 : 0,
+                    flexShrink: previewRegionMaximized ? 1 : 0,
+                    flexBasis: previewRegionMaximized ? 0 : undefined,
                     border: '1px solid var(--bg-3)',
                     minWidth: `${MIN_PREVIEW_PANEL_PX}px`,
                     boxSizing: 'border-box',
                   }}
                 >
-                  {createPreviewRegionDragHandle({
-                    className: 'absolute top-0 bottom-0 z-30',
-                    style: { width: '20px', left: '-20px' },
-                    reverse: true,
-                    linePlacement: 'end',
-                    lineClassName: 'opacity-30 group-hover:opacity-100 group-active:opacity-100',
-                    lineStyle: { width: '2px' },
-                  })}
+                  {!previewRegionMaximized &&
+                    createPreviewRegionDragHandle({
+                      className: 'absolute top-0 bottom-0 z-30',
+                      style: { width: '20px', left: '-20px' },
+                      reverse: true,
+                      linePlacement: 'end',
+                      lineClassName: 'opacity-30 group-hover:opacity-100 group-active:opacity-100',
+                      lineStyle: { width: '2px' },
+                    })}
                   <div className='h-full w-full overflow-hidden rounded-[15px]'>
                     <PreviewPanel />
                   </div>
